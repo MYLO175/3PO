@@ -58,6 +58,7 @@ enum EvaluationLaunchGuard {
         "--cleanup-request-markers",
         "--preview-calendar-drag",
         "--preview-calendar-scroll",
+        "--preview-chat-send",
         "--preview-design",
         "--preview-images",
         "--preview-life-and-plans",

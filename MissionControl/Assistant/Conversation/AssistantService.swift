@@ -374,6 +374,18 @@ import Observation
         allConversations=[feed];activeID=feed.id
         transcriptRevision=UUID()
     }
+    /// `--preview-chat-send`: a made-up chat of one question and a reply too long for the widget, last
+    /// written nine hours ago, so the next message starts a new chat; `--recent` makes it ten minutes old.
+    func seedChatSendPreview(recent:Bool) {
+        guard ProcessInfo.processInfo.arguments.contains("--preview-chat-send") else { return }
+        var feed=AssistantConversation(accountID:connection.activeID,title:"Preview PA");feed.isPrimary=true
+        let last=Date.now.addingTimeInterval(recent ? -600 : -9*3600)
+        let paragraph="Design studio is at 10:00 in Room 2.14, then lunch with Alex at 13:00. The fictional essay is due Friday, so Thursday afternoon is the last free block before it. The parcel needs collecting before 17:30, and the library closes at 19:00."
+        feed.turns=[.init(role:"user",content:"Fictional question: what does the rest of my week look like, and what should I move?",completed:true,created:last.addingTimeInterval(-20)),
+                    .init(role:"assistant",content:Array(repeating:paragraph,count:5).joined(separator:"\n\n"),completed:true,created:last.addingTimeInterval(-20))]
+        allConversations=[feed];activeID=feed.id
+        _=save()
+    }
     func seedWorkflowPreview() {
         guard ProcessInfo.processInfo.arguments.contains("--preview-projects") else { return }
         var feed=AssistantConversation(accountID:connection.activeID,title:"Preview PA");feed.isPrimary=true
