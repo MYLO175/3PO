@@ -386,6 +386,12 @@ import Observation
         allConversations=[feed];activeID=feed.id
         _=save()
     }
+    /// `--preview-chat-send`: makes the chat nine hours older, so the next message starts a new chat.
+    func ageChatSendPreview() {
+        guard ProcessInfo.processInfo.arguments.contains("--preview-chat-send"),!busy,let c=allConversations.firstIndex(where:{$0.id == feed?.id}) else { return }
+        for t in allConversations[c].turns.indices { allConversations[c].turns[t].created=allConversations[c].turns[t].created?.addingTimeInterval(-9*3600) }
+        _=save()
+    }
     func seedWorkflowPreview() {
         guard ProcessInfo.processInfo.arguments.contains("--preview-projects") else { return }
         var feed=AssistantConversation(accountID:connection.activeID,title:"Preview PA");feed.isPrimary=true

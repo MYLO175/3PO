@@ -3,11 +3,11 @@ import SwiftUI
 import AppKit
 
 /// An offline stand-in for the AI. Like a real reply it starts with a few words, reads the preview's
-/// own memory once, then streams a short made-up answer word by word.
+/// own memory once, then streams a made-up answer too long for the widget, a few words at a time.
 @MainActor final class ChatSendPreviewInference: PAInferenceConnection {
     var activeID = "fictional-chat-send", selectedModel = "fictional-model"
     var busy = false, usagePaused = false, inferenceVerified = true, hasSession = true
-    static let reply = "Here is a fictional reply. Tomorrow starts with the design studio at 10:00, then lunch with Alex. Nothing else needs doing tonight."
+    static let reply = Array(repeating: "Here is a fictional reply. Tomorrow starts with the design studio at 10:00 in Room 2.14, then lunch with Alex at 13:00. The parcel still needs collecting before 17:30.", count: 5).joined(separator: "\n\n")
     private var rounds = 0
     func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
         throw ActionFailure.message("The chat-send preview only answers chat requests.")
@@ -19,19 +19,21 @@ import AppKit
             let call = PAFunctionCall(id: "fictional-read-memory-\(rounds)", name: "read_memory", namespace: "pa", arguments: "{\"query\":\"tomorrow\"}")
             return .init(text: "", output: [["type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments]], calls: [call])
         }
-        for (index, word) in Self.reply.split(separator: " ").enumerated() {
-            try await Task.sleep(for: .milliseconds(60))
-            onDelta((index == 0 ? "" : " ") + word)
+        let words = Self.reply.split(separator: " ", omittingEmptySubsequences: false)
+        for start in stride(from: 0, to: words.count, by: 4) {
+            try await Task.sleep(for: .milliseconds(40))
+            onDelta((start == 0 ? "" : " ") + words[start..<min(start + 4, words.count)].joined(separator: " "))
         }
         return .init(text: Self.reply, output: [], calls: [])
     }
 }
 
 /// `--preview-chat-send`: the real dashboard with a long made-up chat and the offline stand-in AI, to
-/// try sending a message. By default the chat's last message is nine hours old, so sending starts a
-/// new chat; `--recent` keeps it in the same chat. Storage is disposable; sources, helpers and real AI
-/// never start. `--snapshot` sends one message by itself and writes window images and scroll
-/// positions to /tmp, then quits.
+/// try sending messages. The chat's last message is nine hours old, and after each reply it is made
+/// nine hours old again, so every send starts a new chat; `--recent` keeps everything in one chat.
+/// Storage is disposable; sources, helpers and real AI never start. `--snapshot` sends several
+/// messages by itself and writes window images, scroll positions and whether the chat showed any
+/// text to /tmp, then quits.
 struct ChatSendPreview: View {
     @Bindable var model: DashboardModel
     init(model: DashboardModel) {
@@ -41,6 +43,9 @@ struct ChatSendPreview: View {
     }
     var body: some View {
         WorkspaceView(model: model).environment(\.calendarPreviewSnapshot, DesignFixtures.events)
+            .onChange(of: model.assistant.busy) { _, busy in
+                if !busy && !ProcessInfo.processInfo.arguments.contains("--recent") { model.assistant.ageChatSendPreview() }
+            }
     }
     @MainActor private static var prepared = false
     @MainActor static func prepare(_ model: DashboardModel) {
@@ -84,6 +89,15 @@ struct ChatSendPreview: View {
                 context.cgContext.translateBy(x: 0, y: hosting.bounds.height); context.cgContext.scaleBy(x: 1, y: -1)
                 layer.render(in: context.cgContext)
                 try? bitmap.representation(using: .png, properties: [:])?.write(to: EvaluationOutput.url("/tmp/missioncontrol-chat-send-\(step)-layers.png"), options: .atomic)
+                // The chat transcript is the rightmost tall scroll view; a blank one has no light text.
+                if let chat = scrollViews(hosting).filter({ $0.bounds.height > 100 }).max(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) {
+                    let frame = chat.convert(chat.bounds, to: hosting)
+                    var light = 0
+                    for y in stride(from: Int(frame.minY), to: Int(frame.maxY), by: 2) {
+                        for x in stride(from: Int(frame.minX), to: Int(frame.maxX), by: 2) where (bitmap.colorAt(x: x, y: y)?.brightnessComponent ?? 0) > 0.7 { light += 1 }
+                    }
+                    log.append("\(step) chat text pixels on screen: \(light)")
+                }
             }
             hosting.layoutSubtreeIfNeeded(); hosting.displayIfNeeded()
             if let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
@@ -92,23 +106,24 @@ struct ChatSendPreview: View {
             }
         }
         try? await Task.sleep(for: .seconds(2))
-        capture("1-before")
-        // Type into the real message box a word at a time, then press Return, as a person would.
+        capture("0-before")
         guard let composer = composers(hosting).first else { log.append("no message box"); return finish(log) }
         window.makeFirstResponder(composer)
-        for word in "Fictional question: what is left for tomorrow, and is there anything I should move so that Thursday afternoon stays free for the essay?".split(separator: " ") {
-            composer.insertText(word + " ", replacementRange: composer.selectedRange())
-            try? await Task.sleep(for: .milliseconds(30))
+        for send in 1...5 {
+            // Type into the real message box a word at a time, then press Return, as a person would.
+            for word in "Fictional question \(send): what is left for tomorrow, and is there anything I should move so that Thursday afternoon stays free for the essay?".split(separator: " ") {
+                composer.insertText(word + " ", replacementRange: composer.selectedRange())
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            composer.insertNewline(nil)
+            try? await Task.sleep(for: .milliseconds(350))
+            capture("\(send)a-replying")
+            for _ in 0..<100 where model.assistant.busy { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .milliseconds(600))
+            capture("\(send)b-replied")
+            log.append("send \(send): busy \(model.assistant.busy), error \(model.assistant.error ?? "none")")
         }
-        try? await Task.sleep(for: .milliseconds(300))
-        capture("2-typed")
-        composer.insertNewline(nil)
-        log.append("sent: busy \(model.assistant.busy), error \(model.assistant.error ?? "none")")
-        try? await Task.sleep(for: .milliseconds(400))
-        capture("3-replying")
-        try? await Task.sleep(for: .seconds(5))
-        capture("4-replied")
-        log.append("done: busy \(model.assistant.busy), error \(model.assistant.error ?? "none")")
         finish(log)
     }
     @MainActor private static func finish(_ log: [String]) {
