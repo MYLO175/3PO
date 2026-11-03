@@ -91,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if ProcessInfo.processInfo.arguments.contains("--preview-widget-sizes") && ProcessInfo.processInfo.arguments.contains("--sample") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await WidgetSizesPreview.render(dashboard); NSApp.terminate(nil) } }
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
+            DispatchQueue.main.async { Task { await ChatSendPreview.render(dashboard) } }
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await SettingsContextPreview.render(dashboard) } }
         }
@@ -114,6 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 DesignPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-widget-sizes") {
                 WidgetSizesPreview(model:model)
+            } else if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") {
+                // --snapshot draws its own window; one chat at a time keeps the run like the real app.
+                if ProcessInfo.processInfo.arguments.contains("--snapshot") { Text("Rendering the chat-send preview…").padding() } else { ChatSendPreview(model:model) }
             } else if ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") {
                 if ProcessInfo.processInfo.arguments.contains("--heartbeat-progress-preview") {HeartbeatProgressPreviewScreen(model:model)}
                 else if ProcessInfo.processInfo.arguments.contains("--workspace-colours-preview") {WorkspaceThemePreview()}

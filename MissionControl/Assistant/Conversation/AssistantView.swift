@@ -473,10 +473,12 @@ struct AssistantPanel: View {
                 .onChange(of:page.lastVisibleTurn?.id) { if transcriptScroll.followsBottom,let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }
                 .onChange(of:selectedID) { visibleTurnLimit=40;transcriptScroll.reset();if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }
                 .onChange(of:selectedTopicID) { visibleTurnLimit=40;transcriptScroll.reset();if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }
-                .onChange(of:displayedSessionID) { visibleTurnLimit=40;transcriptScroll.reset();if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }
-                .onChange(of:viewingHistory) { visibleTurnLimit=40;transcriptScroll.reset();if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }
                 .onAppear { if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }
             }
+            // Another chat (a new one, one that starts after a quiet spell, or history) replaces every
+            // row, so it gets a fresh scroll view, as reopening the dashboard gives. Reusing the old one
+            // left the transcript blank after a quiet-spell send until the dashboard was reopened (2 November).
+            .id(displayedSessionID)
             }
             if viewingHistory { historicalDraft }
             if model.memoryLearning.canUndoQuestion(model.inference.activeID) { HStack { Text("Question dismissed").font(.caption).foregroundStyle(.secondary); Button("Undo") { model.memoryLearning.undoQuestion(model.inference.activeID) }.controlSize(.small); Spacer() } }
@@ -567,7 +569,8 @@ struct AssistantPanel: View {
         }.onDisappear { assistant.drafts.hide(widget:imageDraftWidget); assistant.drafts.flush() }
         .onChange(of:selectedID) { historySelection=nil;showHistory=false;historyEntries=[];showDraft() }
         .onChange(of:selectedTopicID) { showProfileSetup=false; showDraft() }
-        .onChange(of:currentSessionID) { visibleTurnLimit=40;transcriptScroll.reset();showDraft() }
+        .onChange(of:currentSessionID) { showDraft() }
+        .onChange(of:displayedSessionID) { visibleTurnLimit=40;transcriptScroll.reset() }
         .onChange(of:model.inference.activeID) { assistant.drafts.flush(); assistant.openPA(); historySelection=nil;historyEntries=[];showHistory=false;showMemory = false; showSupportingFacts = false; inspectingContext=nil;showProfileSetup=false;sourceDiscovery=nil; showDraft() }
         .onChange(of:sourceDiscovery.map{model.proactive.visible($0,model:model)}) { _,available in if available == false {sourceDiscovery=nil} }
         .onChange(of:model.inference.usagePaused) { _, paused in
