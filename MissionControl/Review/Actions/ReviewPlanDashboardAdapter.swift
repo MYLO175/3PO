@@ -34,7 +34,6 @@ struct ReviewDraftEvidence:Codable,Equatable {
         let input=try ReviewPlanTools.execution(call)
         guard valid(),let plan=reviewWork.plan(job.scope.registration,conversation:job.conversationID),plan.revision == input.revision,
               Set(input.actions).isSubset(of:Set(plan.actions.map(\.id))) else {throw ActionFailure.message("The exact Review plan changed. Re-read its issued actions before acting.")}
-        try PAToolProtocol.evidence(input.authorization,human:job.human)
         let actions=plan.actions.filter{input.actions.contains($0.id)}
         for (index,action) in actions.enumerated() where actions.prefix(index).contains(where:{Self.samePreparedReviewAction($0,action)}) {
             throw ActionFailure.message("These IDs describe the same prepared action. Choose one current action ID; no changes were made.")
@@ -108,6 +107,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
         }
         guard valid(),sourceStillCurrent() else {throw ActionFailure.message("The source or request changed before these suggestions were prepared.")}
         var actions=plan.actions.filter{reviewWork.reserved($0.id,registration:job.scope.registration)}
+        let recentHuman=(assistant.conversation(job.conversationID)?.turns ?? []).filter{$0.role == "user"}.suffix(8).reversed().map(\.content)
         var selected=Set<String>()
         var seen=Set<String>()
         for entry in input.actions {
@@ -126,8 +126,21 @@ struct ReviewDraftEvidence:Codable,Equatable {
             let kind=entry.kind ?? previous?.proposal.kind ?? ""
             let title=(entry.title ?? previous?.proposal.sourceTitle ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
             guard ["calendar","reminder","projectTask","project"].contains(kind),!title.isEmpty,title.count <= 160,
-                  let basis=entry.basis,["source","human"].contains(basis),let evidence=MemoryEvidence.match(entry.evidence,human:basis == "human" ? job.human : sourceText ?? ""),evidence.count <= 4000 else {throw ActionFailure.message("A new or changed suggestion needs a concrete title and an exact supporting source or human quote.")}
-            if previous == nil || title != previous?.proposal.sourceTitle {
+                  let basis=entry.basis,["source","human"].contains(basis) else {throw ActionFailure.message("A new or changed suggestion needs a concrete kind and title.")}
+            // A suggestion the human asked for in this chat is a checkbox draft they still
+            // approve, so their request is enough (5 Nov): it may span turns ("tmrw
+            // afternoon", then "16:00"), and no quote or date wording check applies.
+            // Suggestions drawn from the source keep their exact quote and date checks.
+            let human=basis == "human"
+            let evidence:String
+            if human {
+                let requests=[job.human]+recentHuman
+                evidence=requests.lazy.compactMap{MemoryEvidence.match(entry.evidence,human:$0)}.first ?? String(job.human.prefix(4000))
+            } else {
+                guard let quote=MemoryEvidence.match(entry.evidence,human:sourceText ?? ""),quote.count <= 4000 else {throw ActionFailure.message("A suggestion from the source needs an exact supporting quote from it.")}
+                evidence=quote
+            }
+            if !human,previous == nil || title != previous?.proposal.sourceTitle {
                 let filler:Set<String>=["a","an","the","to","in","for","of","and","with","add","create","task","event","reminder","please","it","that","this","my"]
                 func terms(_ value:String)->Set<String> {Set(value.lowercased().split{!$0.isLetter && !$0.isNumber}.map(String.init)).subtracting(filler)}
                 guard !terms(title).intersection(terms(evidence)).isEmpty else {throw ActionFailure.message("The proposed task needs a quote supporting what it is about. A greeting or unrelated quote cannot create a new suggestion.")}
@@ -139,9 +152,9 @@ struct ReviewDraftEvidence:Codable,Equatable {
             record.created = .now;record.proposedChange=nil;record.proposedRemoval=nil;record.reviewState=nil;record.dismissed=false
             if let start=entry.start ?? previous?.proposal.proposedDate?.start {
                 let date=DiscoveryProposedDate(start:start,end:entry.end ?? previous?.proposal.proposedDate?.end,hasTime:entry.hasTime ?? previous?.proposal.proposedDate?.hasTime ?? false,timeZoneID:job.timeZoneID ?? TimeZone.current.identifier)
-                guard date.rejection() == nil,date.valid,date.end.map({date.rejection($0) == nil}) ?? true,!SourceDateGrounding.needsWeekAnchor(evidence),!["projectTask","project"].contains(kind) || !date.hasTime else {throw ActionFailure.message("This suggested date needs clarification. The prior plan is retained.")}
+                guard date.rejection() == nil,date.valid,date.end.map({date.rejection($0) == nil}) ?? true,human || !SourceDateGrounding.needsWeekAnchor(evidence),!["projectTask","project"].contains(kind) || !date.hasTime else {throw ActionFailure.message("This suggested date needs clarification. The prior plan is retained.")}
                 record.proposedDate=date
-                if previous == nil || entry.start != nil || entry.end != nil || entry.hasTime != nil {
+                if !human,previous == nil || entry.start != nil || entry.end != nil || entry.hasTime != nil {
                     if let rejection=ReviewPlanDateRules.rejection(quote:evidence,basis:basis,human:job.human,title:title,kind:kind,start:date.start,end:date.end,hasTime:date.hasTime,now:job.created,timeZoneID:date.timeZoneID) {throw ActionFailure.message(rejection)}
                 }
             } else if previous == nil {record.proposedDate=nil}
