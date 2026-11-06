@@ -43,6 +43,8 @@ struct AIActivityPill: View {
         let successColour=scheme == .dark ? Color(red:0.44,green:0.83,blue:0.55) : Color(red:0.10,green:0.43,blue:0.22)
         let needsYou=active == nil && (displayed?.needsAttention == true || store.error != nil)
         let statusColour:Color=success ? successColour : failed || needsYou ? .red : palette[.text]
+        let tint:Color=success ? successColour : failed || attention ? .red : palette[.accent]
+        let dark=scheme == .dark
         let progress:Double?=nil
         let mood:VoiceBars.Mood=active.map{$0.kind == .heartbeat ? .working($0.progress) : .thinking} ?? (busy ? .thinking : success ? .done : failed || needsYou || attention ? .attention : .ready)
         let message=store.error ?? confirmation.map{PAProse.display($0.message)} ?? displayed.map{AIActivityPresentation.message($0,compact:true)} ?? "3PO is ready"
@@ -95,10 +97,18 @@ struct AIActivityPill: View {
         }
         .padding(.horizontal,4)
         .padding(.vertical,2)
-        .background(success ? successColour.opacity(0.08) : .clear, in: Capsule())
-        .background(palette[.widget].opacity(surface == WorkspaceSurface.glass.rawValue ? 0.62 : 0.92), in: Capsule())
-        .background(surface == WorkspaceSurface.glass.rawValue ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: Capsule())
-        .overlay(Capsule().stroke(success ? successColour.opacity(0.4) : failed || attention ? Color.red.opacity(0.45) : palette[.text].opacity(0.13), lineWidth: 0.75))
+        // Tinted with the theme accent (or the outcome colour) so the pill reads as a lit control over the toolbar,
+        // with the widgets' light top edge and a soft glow that stays inside the toolbar item's height.
+        .background {
+            ZStack {
+                if surface == WorkspaceSurface.glass.rawValue { Capsule().fill(.ultraThinMaterial) }
+                Capsule().fill(palette[.widget].opacity(surface == WorkspaceSurface.glass.rawValue ? 0.62 : 0.92))
+                Capsule().fill(LinearGradient(colors:[tint.opacity(dark ? 0.26 : 0.18),tint.opacity(dark ? 0.1 : 0.06)],startPoint:.top,endPoint:.bottom))
+                Capsule().fill(LinearGradient(colors:[.white.opacity(dark ? 0.08 : 0.35),.white.opacity(0)],startPoint:.top,endPoint:.center))
+            }
+            .shadow(color:tint.opacity(dark ? 0.35 : 0.25),radius:6)
+        }
+        .overlay(Capsule().strokeBorder(LinearGradient(colors:[tint.opacity(0.85),tint.opacity(0.35)],startPoint:.top,endPoint:.bottom),lineWidth:1))
         .task(id:expiry) {
             guard let expiry else {return}
             let remaining=expiry.timeIntervalSinceNow
