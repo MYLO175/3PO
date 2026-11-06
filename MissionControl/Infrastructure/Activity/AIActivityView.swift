@@ -14,7 +14,6 @@ struct AIActivityPill: View {
     var presentation:(AIActivityRecord)->AIActivityRecord = {$0}
     /// A chat reply is being written; it has no activity record but the orb should look busy.
     var busy = false
-    var look = AIActivityPillLook.softGlow
     @State private var activityOpen = false
     @AppStorage(WorkspaceStyleKey.motion) private var motion = WorkspaceMotion.full.rawValue
     @AppStorage(WorkspaceStyleKey.surface) private var surface = WorkspaceSurface.glass.rawValue
@@ -47,7 +46,6 @@ struct AIActivityPill: View {
         let tint:Color=success ? successColour : failed || attention ? .red : palette[.accent]
         let dark=scheme == .dark
         let outcome=success || failed || attention
-        let spec=look.spec(dark:dark)
         let glass=surface == WorkspaceSurface.glass.rawValue
         let progress:Double?=nil
         let mood:VoiceBars.Mood=active.map{$0.kind == .heartbeat ? .working($0.progress) : .thinking} ?? (busy ? .thinking : success ? .done : failed || needsYou || attention ? .attention : .ready)
@@ -56,9 +54,7 @@ struct AIActivityPill: View {
         HStack(spacing: 0) {
             Button(action: openChat) {
                 VoiceBars(mood:mood,accent:palette[.accent],height:17,reduceMotion:motion == WorkspaceMotion.reduced.rawValue)
-                    .frame(width: 34, height: 30)
-                    .background { if spec.orbChip { Circle().fill(tint.opacity(dark ? 0.2 : 0.14)).overlay(Circle().strokeBorder(tint.opacity(0.35),lineWidth:0.75)).frame(width:28,height:28) } }
-                    .contentShape(Circle())
+                    .frame(width: 34, height: 30).contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help("Open 3PO chat")
@@ -75,7 +71,7 @@ struct AIActivityPill: View {
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(success ? successColour : failed || attention ? Color.red : palette[.accent].opacity(0.8))
                     }
-                }.foregroundStyle(spec.accentText && !outcome ? palette[.accent] : statusColour).padding(.leading, 9).padding(.trailing, 7)
+                }.foregroundStyle(statusColour).padding(.leading, 9).padding(.trailing, 7)
                     .frame(width: dismissible == nil ? 290 : 266, height: 30).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -103,22 +99,16 @@ struct AIActivityPill: View {
         }
         .padding(.horizontal,4)
         .padding(.vertical,2)
-        // Each look tints the pill with the theme accent in its own way; outcomes always show their semantic colour.
+        // A wash of the theme accent (or the outcome colour) over the widget colour, like the widgets' own tint,
+        // so the pill stands apart from the toolbar without a glow.
         .background {
             ZStack {
                 if glass { Capsule().fill(.ultraThinMaterial) }
                 Capsule().fill(palette[.widget].opacity(glass ? 0.62 : 0.92))
-                Capsule().fill(LinearGradient(colors:[tint.opacity(max(spec.fill.0,outcome ? 0.08 : 0)),tint.opacity(max(spec.fill.1,outcome ? 0.08 : 0))],startPoint:.top,endPoint:.bottom))
-                if spec.shine { Capsule().fill(LinearGradient(colors:[.white.opacity(dark ? 0.07 : 0.3),.white.opacity(0)],startPoint:.top,endPoint:.center)) }
+                Capsule().fill(LinearGradient(colors:[tint.opacity(outcome ? 0.08 : dark ? 0.11 : 0.08),tint.opacity(outcome ? 0.08 : dark ? 0.08 : 0.06)],startPoint:.top,endPoint:.bottom))
             }
-            .shadow(color:tint.opacity(spec.glow),radius:4)
-            .shadow(color:.black.opacity(spec.lift ? (dark ? 0.4 : 0.1) : 0),radius:3,y:1.5)
         }
-        .overlay {
-            if let stroke=spec.stroke { Capsule().strokeBorder(LinearGradient(colors:[tint.opacity(stroke.0),tint.opacity(stroke.1)],startPoint:.top,endPoint:.bottom),lineWidth:1) }
-            else { Capsule().strokeBorder(outcome ? tint.opacity(0.4) : palette[.text].opacity(0.13),lineWidth:0.75) }
-            if spec.shine { Capsule().strokeBorder(LinearGradient(colors:[.white.opacity(dark ? 0.14 : 0.6),.white.opacity(0)],startPoint:.top,endPoint:.center),lineWidth:0.75) }
-        }
+        .overlay(Capsule().strokeBorder(outcome ? tint.opacity(success ? 0.4 : 0.45) : palette[.text].opacity(0.13),lineWidth:0.75))
         .task(id:expiry) {
             guard let expiry else {return}
             let remaining=expiry.timeIntervalSinceNow
@@ -127,40 +117,6 @@ struct AIActivityPill: View {
             outcomeClock = .now
         }
 
-    }
-}
-
-/// Pill looks on trial (6 November): the human picks one, then the others are removed.
-enum AIActivityPillLook: String, CaseIterable, Identifiable {
-    case before, hairline, wash, raised, orbChip, accentText, softGlow
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .before: "Before"
-        case .hairline: "A · Gold outline"
-        case .wash: "B · Gold wash"
-        case .raised: "C · Raised glass"
-        case .orbChip: "D · Lit orb"
-        case .accentText: "E · Gold text"
-        case .softGlow: "F · Soft glow"
-        }
-    }
-    struct Spec {
-        var fill: (Double, Double) = (0, 0)
-        var stroke: (Double, Double)? = nil
-        var glow = 0.0
-        var shine = false, lift = false, orbChip = false, accentText = false
-    }
-    func spec(dark: Bool) -> Spec {
-        switch self {
-        case .before: Spec()
-        case .hairline: Spec(stroke: (0.55, 0.4))
-        case .wash: Spec(fill: dark ? (0.11, 0.08) : (0.08, 0.06))
-        case .raised: Spec(shine: true, lift: true)
-        case .orbChip: Spec(orbChip: true)
-        case .accentText: Spec(stroke: (0.3, 0.2), accentText: true)
-        case .softGlow: Spec(fill: dark ? (0.1, 0.04) : (0.07, 0.03), stroke: (0.45, 0.2), glow: dark ? 0.16 : 0.1, shine: true)
-        }
     }
 }
 
