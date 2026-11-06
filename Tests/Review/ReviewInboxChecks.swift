@@ -45,7 +45,8 @@ import Foundation
         func reject(_ text:String,_ targets:[String:DiscoveryNativeTarget] = ["reminder_0":target]) {do {_=try decode(text,targets);fatalError("Unexpected proposal accepted")}catch{}}
         reject(json.replacingOccurrences(of:"reminder_0",with:"invented"))
         reject(json.replacingOccurrences(of:"2026-10-20",with:"2026-02-30"))
-        reject(json.replacingOccurrences(of:quote,with:"invented evidence"))
+        let paraphrasedChange=try decode(json.replacingOccurrences(of:quote,with:"Deadline moved"))
+        precondition(paraphrasedChange.first?.proposedChange != nil,"A change quote is display evidence; the human checks the exact target and date (6 Nov)")
         reject(json.replacingOccurrences(of:"\"change\"",with:"\"delete\""))
         var readOnly=target;readOnly.writable=false;reject(json,["reminder_0":readOnly])
         reject(json.replacingOccurrences(of:"2026-10-20",with:"2026-10-16"))
@@ -96,7 +97,9 @@ import Foundation
         rejectRemoval(removalJSON.replacingOccurrences(of:"occurrence",with:"futureEvents"))
         rejectRemoval(try withoutField(removalJSON,"scope"))
         rejectRemoval(removalJSON.replacingOccurrences(of:#""scope":"occurrence""#,with:#""scope":"occurrence","newDate":"2026-10-20""#))
-        rejectRemoval(removalJSON.replacingOccurrences(of:cancellation,with:"Invented cancellation"))
+        // The human sees the exact event before approving a removal; its quote is display evidence (6 Nov).
+        let paraphrasedRemoval=try decodeRemoval(removalJSON.replacingOccurrences(of:cancellation,with:"Lecture cancelled"))
+        precondition(paraphrasedRemoval.first?.proposedRemoval != nil)
         precondition(removalRecord.nativeTarget!.matches(events:[event],reminders:[],excludedCalendars:[],excludedLists:[]))
         var externalEvent=event;externalEvent.location="Room 2"
         precondition(!removalRecord.nativeTarget!.matches(events:[externalEvent],reminders:[],excludedCalendars:[],excludedLists:[]))
@@ -122,9 +125,6 @@ import Foundation
         rejectRemoval(replacementJSON,earlier:["review_0":unchangedUpdate])
         let removalRoundtrip=try JSONDecoder().decode(ProactiveState.self,from:JSONEncoder().encode(ProactiveState(records:[removalRecord])))
         precondition(removalRoundtrip.records == [removalRecord])
-        var ambiguousRemoval=removalRecord;ambiguousRemoval.evidence=weekQuoteForRemoval()
-        precondition(ProactiveRules.reviewProjection(ambiguousRemoval).proposedRemoval == nil)
-        func weekQuoteForRemoval()->String {"The Orion lecture on Wednesday of week one is cancelled."}
         let versions=Dictionary(uniqueKeysWithValues:(0..<8).map{(ProactiveRules.sourceKey("whatsapp",String($0)),"v1")})
         let firstKeys=Set((0..<3).map{ProactiveRules.sourceKey("whatsapp",String($0))})
         let limited=ProactiveRules.completing(many,versions:versions,context:"epoch",limited:true,reportedKeys:firstKeys)
@@ -145,15 +145,8 @@ import Foundation
         var weekCandidate=candidate;weekCandidate.sourceText=weekQuote
         let weekJSON=json.replacingOccurrences(of:quote,with:weekQuote)
         let grounded=try ProactiveRules.decode(weekJSON,candidates:[weekCandidate],registration:"account",scope:"scope",now:now,targets:["reminder_0":target])[0]
-        precondition(grounded.kind == "update" && grounded.proposedChange == nil && grounded.message.contains("Date needs clarification"))
+        precondition(grounded.kind == "change" && grounded.proposedChange != nil,"A week-only quote keeps the proposed change for the human to check (6 Nov)")
         precondition(grounded.evidence == weekQuote && grounded.sourceRevision == candidate.sourceRevision)
-        var oldWeek=record;oldWeek.evidence=weekQuote
-        let projected=ProactiveRules.reviewProjection(oldWeek)
-        precondition(projected.id == oldWeek.id && projected.kind == "update" && projected.proposedChange == nil && oldWeek.proposedChange != nil)
-        precondition(projected.sourceAssessmentRevision == oldWeek.sourceAssessmentRevision && projected.evidence == oldWeek.evidence)
-        oldWeek.reviewState="pending";precondition(ProactiveRules.reviewProjection(oldWeek) == oldWeek,"An uncertain save receipt must remain inspectable")
-        oldWeek.reviewState="approved";precondition(ProactiveRules.reviewProjection(oldWeek) == oldWeek,"An approved receipt must never be rewritten")
-        precondition(ProactiveRules.reviewProjection(record) == record,"An explicitly dated source remains reviewable")
         // A source stays pending across capped responses, exhausted allowance and
         // restart. Simulated responses use the real decoder and persisted receipts.
         var review=PAHeartbeatAccount(),timeline=ProactiveState(accounts:["fixture":.init()])

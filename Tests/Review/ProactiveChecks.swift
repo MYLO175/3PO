@@ -26,7 +26,9 @@ import CoreFoundation
         precondition(records.count == 1 && records[0].mailID == "real-A" && records[0].deliveryID.hasPrefix("discovery:"))
         func rejected(_ text: String) { do { _ = try ProactiveRules.decode(text,candidates:candidates,registration:"A",scope:"s",now:.now); fatalError("Unexpected acceptance") } catch {} }
         rejected(good.replacingOccurrences(of:"mail_0",with:"invented"))
-        rejected(good.replacingOccurrences(of:"Please register by 10 October.",with:"Invented deadline"))
+        // New-item quotes are display evidence the human checks; they need not match the source.
+        let paraphrased=try ProactiveRules.decode(good.replacingOccurrences(of:"Please register by 10 October.",with:"Register soon"),candidates:candidates,registration:"A",scope:"s",now:.now)
+        precondition(paraphrased.first?.evidence == "Register soon")
         rejected(good.replacingOccurrences(of:"\"reminder\"",with:"\"send_email\""))
         rejected(#"{"suggestions":[{"mailID":"mail_0","kind":"calendar","message":"Hi","evidence":""}]}"#)
         let referenced = #"{"suggestions":[{"mailID":"mail_0","kind":"reminder","message":"Review registration","evidenceID":"mail_0:primary"}]}"#
@@ -36,7 +38,8 @@ import CoreFoundation
         precondition(followup.first?.evidence == candidates[0].followUpEvidence)
         rejected(referenced.replacingOccurrences(of:"mail_0:primary",with:"mail_1:primary"))
         rejected(referenced.replacingOccurrences(of:"mail_0:primary",with:"invented"))
-        rejected(#"{"suggestions":[{"mailID":"mail_0","kind":"reminder","message":"Review registration","evidenceID":"mail_0:primary","evidence":"invented quote"}]}"#)
+        let issuedWins=try ProactiveRules.decode(#"{"suggestions":[{"mailID":"mail_0","kind":"reminder","message":"Review registration","evidenceID":"mail_0:primary","evidence":"paraphrase"}]}"#,candidates:candidates,registration:"A",scope:"s",now:.now)
+        precondition(issuedWins.first?.evidence == candidates[0].evidence,"An issued evidence reference wins over a paraphrase")
         precondition(ProactiveRules.unreported(records,prior:records,budget:3).isEmpty)
         let project=DiscoveryProjectTarget(id:UUID(),revision:UUID(),title:"Orion engineering project")
         let quotes=["Technical report submission: 4:00 pm, Thursday 21 January 2027.","Final report submission: 4:00 pm, Monday 31 May 2027.","Final presentation: Friday 4 June 2027 (Week 5)."]
@@ -55,7 +58,7 @@ import CoreFoundation
         let separate=try actionDecode(actions)
         precondition(separate.count == 6 && Set(separate.map(\.id)).count == 6,"One email retains three dates and both destinations")
         precondition(separate[1].proposedProjectTask?.target == project && separate[1].proposedDate?.localDay == "2027-01-21")
-        precondition(separate[4].proposedDate?.hasTime == false && !separate[4].needsDateClarification,"Explicit date with week annotation remains usable")
+        precondition(separate[4].proposedDate?.hasTime == false,"Explicit date with week annotation remains usable")
         precondition(ProactiveRules.unreported(separate,prior:separate).isEmpty,"Reruns do not duplicate compound actions")
         var oneDismissed=separate[0];oneDismissed.dismissed=true
         precondition(ProactiveRules.unreported(separate,prior:[oneDismissed]).count == 5,"Dismiss one destination preserves siblings")
@@ -147,7 +150,8 @@ import CoreFoundation
         diagnostic(.suggestions,0,.endDate,.endBeforeStart) {_ = try actionDecode([invalidAction])}
         var unresolved=compound;unresolved.actionEvidence=["Final presentation in week five."]
         var unresolvedRow=actions[0];unresolvedRow["evidenceID"]="mail_0:action_0"
-        diagnostic(.suggestions,0,.newDate,.unanchoredWeek) {_ = try ProactiveRules.decode(String(decoding:JSONSerialization.data(withJSONObject:["suggestions":[unresolvedRow]]),as:UTF8.self),candidates:[unresolved],registration:"A",scope:"s",now:.now)}
+        let weekOnly=try ProactiveRules.decode(String(decoding:JSONSerialization.data(withJSONObject:["suggestions":[unresolvedRow]]),as:UTF8.self),candidates:[unresolved],registration:"A",scope:"s",now:.now)
+        precondition(weekOnly.first?.proposedDate != nil,"A week-only quote keeps the AI's date for the human to check (6 Nov)")
         invalidAction=actions[0];invalidAction["newDate"]="2027-02-30";invalidAction["hasTime"]=false
         let diagnosticResponse=String(decoding:try JSONSerialization.data(withJSONObject:["suggestions":[actions[0],invalidAction],"handled":[],"resolved":[],"retirements":[]]),as:UTF8.self)
         let detailed=try ProactiveResultRules.validatedRows(diagnosticResponse,section:.suggestions,sources:["mail_0":("exact-source","Orion project schedule")]) {try ProactiveRules.decode($0,candidates:[compound],registration:"A",scope:"s",now:.now)}
@@ -363,7 +367,8 @@ import CoreFoundation
         access.chats=[];precondition(!ProactiveRules.permittedWhatsApp(wa,access:access,identity:"linked",messages:[message]))
         var changed=wa;changed.sourceRevision="changed"
         precondition(ProactiveRules.unreported([changed],prior:[wa],budget:1).count == 1)
-        do { _=try ProactiveRules.decode(response.replacingOccurrences(of:"please book the train for Friday.",with:"invented evidence"),candidates:[candidate],registration:"A",scope:"s",now:.now);fatalError("Invented WhatsApp evidence accepted") } catch {}
+        let paraphrasedWA=try ProactiveRules.decode(response.replacingOccurrences(of:"please book the train for Friday.",with:"book the Friday train"),candidates:[candidate],registration:"A",scope:"s",now:.now)
+        precondition(paraphrasedWA.first?.evidence == "book the Friday train","New-item WhatsApp evidence is shown, not matched")
         let waReference = #"{"suggestions":[{"mailID":"wa_0","kind":"reminder","message":"Review booking","evidenceID":"wa_0:primary"}]}"#
         do { _=try ProactiveRules.decode(waReference,candidates:[candidate],registration:"A",scope:"s",now:.now);fatalError("Mail evidence reference accepted for WhatsApp") } catch {}
         let reply=try EmailReplyDraftRules.decode(#"{"draft":"Thanks for the invitation. [Confirm availability]"}"#);precondition(reply.contains("[Confirm availability]"))
@@ -379,7 +384,8 @@ import CoreFoundation
         precondition(ProactiveRules.unreported(localReplies,prior:localReplies).isEmpty)
         let savedReply=try JSONDecoder().decode(PADiscovery.self,from:JSONEncoder().encode(localReplies[0]))
         precondition(savedReply == localReplies[0])
-        do {_ = try ProactiveRules.decode(replyPayload.replacingOccurrences(of:"Could you confirm whether you can join our project meeting?",with:"invented quote"),candidates:[replyCandidate],registration:"account",scope:"scope",now:.now);preconditionFailure("Ungrounded reply accepted")} catch {}
+        let paraphrasedReply=try ProactiveRules.decode(replyPayload.replacingOccurrences(of:"Could you confirm whether you can join our project meeting?",with:"can you join the meeting"),candidates:[replyCandidate],registration:"account",scope:"scope",now:.now)
+        precondition(paraphrasedReply.count == 1,"A reply draft's quote is shown, not matched")
         // Retirement archives the suggestion only, retaining exact evidence and source provenance.
         let covered=records[0]
         let coverage=DiscoveryRetirementEvidence(kind:"reminder",id:"existing-reminder",revision:"native-v7")
@@ -502,8 +508,7 @@ import CoreFoundation
         legacyObject.removeValue(forKey:"contextPageDependencies");legacyObject.removeValue(forKey:"reviewPolicy")
         let legacyAdvice=try JSONDecoder().decode(PADiscovery.self,from:JSONSerialization.data(withJSONObject:legacyObject))
         precondition(legacyAdvice.contextPageDependencies == nil && legacyAdvice.reviewPolicy == nil && legacyAdvice.message == pageAdvice.message)
-        let projected=ProactiveRules.reviewProjection(pageAdvice)
-        precondition(projected.id == pageAdvice.id && projected.contextPageDependencies == pageVersions,"Prepared projection preserves exact stored provenance without rebuilding pages")
+        precondition(pageAdvice.contextPageDependencies == pageVersions,"Prepared advice keeps exact stored provenance without rebuilding pages")
         print("PASS automatic page capture: purpose payload, no directory/unreferenced prose, data-only equality, persisted advice/policy receipts and legacy prepared projection")
         print("PASS typed review transport, safe field diagnostics, 32000-byte boundary and proactive rules: grounded aliases/quotes, prohibited kinds, account dedup/dismissal, daily budget, pause/cooldown/persistence and conservative current-thread latest-suggestion review references.")
     }

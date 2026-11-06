@@ -99,7 +99,7 @@ struct PreparedReviewAccess {
         let admitted=Set(highlights.filter{EmailHighlightRules.needsReview($0.1,replied:$0.0.replied,now:now)}.map{$0.0.id})
         // Mail suggestions follow their email's current verdict and stay saved while hidden.
         // Proposed changes to an existing Calendar or Reminders item always concern the human.
-        let discoveries=proactive.state.records.filter{!reviewDiscoveryCompleted($0) && proactive.preparedReviewAvailable($0,model:self,access:access) && ($0.sourceKind == "whatsapp" || $0.nativeTarget != nil || admitted.contains($0.mailID))}.map(ProactiveRules.reviewProjection)
+        let discoveries=proactive.state.records.filter{!reviewDiscoveryCompleted($0) && proactive.preparedReviewAvailable($0,model:self,access:access) && ($0.sourceKind == "whatsapp" || $0.nativeTarget != nil || admitted.contains($0.mailID))}
         let emails=highlights.filter{admitted.contains($0.0.id) && handled($0.1) == nil && resolved($0.1) == nil}
         let actionable=Set(emails.map{$0.0.id})
         let grouped=Dictionary(grouping:discoveries.filter{$0.sourceKind != "whatsapp"},by:{$0.mailID})

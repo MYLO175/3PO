@@ -167,7 +167,7 @@ struct ReviewPreparedRow:Identifiable {
             } else if record.kind == "reply",let draft=record.replyDraft,!draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
                 payload.localDraft=draft;row.title="Copy reply draft";row.destination="Clipboard · Unsent draft";row.detail=draft+"\nThis copies the draft. No email is sent."
             } else if let request=preparedCreationRequest(record) {
-                guard !record.needsDateClarification,request.kind != .event || request.suggestedStart != nil else {row.error="The Calendar date needs clarification. Ask below before approving it.";return row}
+                guard request.kind != .event || request.suggestedStart != nil else {row.error="The Calendar date needs clarification. Ask below before approving it.";return row}
                 let scope=reviewWorkScope()
                 let session:NativeEditSession
                 #if DEBUG
@@ -237,7 +237,7 @@ struct ReviewPreparedRow:Identifiable {
         guard proposal.nativeTarget == nil else {return false}
         if let draft=payload.localDraft {return proposal.kind == "reply" && proposal.replyDraft == draft && !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
         if let request=payload.nativeRequest,let fields=payload.nativeFields {
-            guard ["calendar","reminder"].contains(proposal.kind),!proposal.needsDateClarification,
+            guard ["calendar","reminder"].contains(proposal.kind),
                   request.id == identity,request.registration == proposal.registration,request.discoveryID == proposal.id,
                   request.discoveryApproval == payload.approval,fields.kind == request.kind,
                   request.kind == (proposal.kind == "calendar" ? NativeItemKind.event : .reminder),

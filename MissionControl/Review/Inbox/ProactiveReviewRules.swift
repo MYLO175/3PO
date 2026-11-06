@@ -8,8 +8,8 @@ enum ProactiveReviewRules {
         if let removal=record.proposedRemoval {return removal.target.kind == "event" && removal.target.writable && removal.target.start != nil && removal.target.end != nil && removal.scope == "occurrence"}
         if let change=record.proposedChange {return change.target.writable && DiscoveryProposedDate(start:change.newDate,hasTime:change.hasTime,timeZoneID:change.timeZoneID).valid}
         switch record.kind {
-        case "calendar":return !record.needsDateClarification && record.proposedDate?.valid == true
-        case "reminder":return !record.needsDateClarification && (record.proposedDate == nil || record.proposedDate?.valid == true)
+        case "calendar":return record.proposedDate?.valid == true
+        case "reminder":return (record.proposedDate == nil || record.proposedDate?.valid == true)
         case "project":return true
         case "projectTask":return record.proposedProjectTask != nil
         case "projectChange":return record.proposedProjectChange.map{DiscoveryProposedDate(start:$0.newDue,hasTime:false,timeZoneID:TimeZone.current.identifier).valid} == true

@@ -957,7 +957,9 @@ import Observation
                             if let c=allConversations.firstIndex(where:{$0.id == id}),let t=allConversations[c].turns.firstIndex(where:{$0.id == response.id}) {
                                 var errors=allConversations[c].turns[t].toolErrors ?? [];errors.append(note)
                                 allConversations[c].turns[t].toolErrors=Array(errors.suffix(PAToolProtocol.maxStoredToolErrors))
-                                let routineDecision=(error as? PAIntentFailure)?.kind == .refused
+                                // A refused checkbox draft changes nothing and the model sees why;
+                                // it is a preparation note, not a failure shown under the reply.
+                                let routineDecision=(error as? PAIntentFailure)?.kind == .refused || call.name == "prepare_review_actions"
                                 var unresolved=allConversations[c].turns[t].unresolvedToolErrors ?? []
                                 if !routineDecision {unresolved.append(note)}
                                 if routineDecision {

@@ -34,7 +34,6 @@ struct ReviewDraftEvidence:Codable,Equatable {
         let input=try ReviewPlanTools.execution(call)
         guard valid(),let plan=reviewWork.plan(job.scope.registration,conversation:job.conversationID),plan.revision == input.revision,
               Set(input.actions).isSubset(of:Set(plan.actions.map(\.id))) else {throw ActionFailure.message("The exact Review plan changed. Re-read its issued actions before acting.")}
-        try PAToolProtocol.evidence(input.authorization,human:job.human)
         let actions=plan.actions.filter{input.actions.contains($0.id)}
         for (index,action) in actions.enumerated() where actions.prefix(index).contains(where:{Self.samePreparedReviewAction($0,action)}) {
             throw ActionFailure.message("These IDs describe the same prepared action. Choose one current action ID; no changes were made.")
@@ -90,14 +89,12 @@ struct ReviewDraftEvidence:Codable,Equatable {
         guard input.revision == plan.revision,input.actions.count <= 24 else {throw ActionFailure.message("The checkbox choices changed while this reply was running. The newer plan is retained.")}
         var sourceText:String?
         var sourceRevision:String?
-        var sourceStillCurrent:()->Bool={true}
         if input.actions.contains(where:{$0.basis == "source"}) {
             if job.source.kind == "whatsapp" {
                 guard let message=whatsapp.messages.first(where:{$0.id == job.source.messageID && $0.chat == job.source.chatID}) else {throw ActionFailure.message("The exact source message is unavailable for new advice.")}
                 sourceText=message.text
                 let revision=SourceContextRules.revision(message)
                 sourceRevision=revision
-                sourceStillCurrent={self.whatsapp.messages.contains{$0.id == message.id && $0.chat == message.chat && SourceContextRules.revision($0) == revision}}
             } else {
                 guard let message=mailData.messages.first(where:{$0.id == job.source.messageID && $0.accountID == job.source.accountID}) else {throw ActionFailure.message("The exact email is unavailable for new advice.")}
                 #if DEBUG
@@ -107,11 +104,11 @@ struct ReviewDraftEvidence:Codable,Equatable {
                 sourceRevision=revision
                 let body=try await mail.body(accountID:message.accountID,messageID:message.messageID,expectedInternetMessageID:message.internetMessageID,mailboxName:message.mailboxName)
                 sourceText=String(body.prefix(16000))
-                sourceStillCurrent={self.mailData.messages.contains{$0.id == message.id && ReviewInferenceGuard.mailSource($0) == revision}}
             }
         }
-        guard valid(),sourceStillCurrent() else {throw ActionFailure.message("The source or request changed before these suggestions were prepared.")}
+        guard valid() else {throw ActionFailure.message("The request changed before these suggestions were prepared.")}
         var actions=plan.actions.filter{reviewWork.reserved($0.id,registration:job.scope.registration)}
+        let recentHuman=(assistant.conversation(job.conversationID)?.turns ?? []).filter{$0.role == "user"}.suffix(8).reversed().map(\.content)
         var selected=Set<String>()
         var seen=Set<String>()
         for entry in input.actions {
@@ -130,12 +127,13 @@ struct ReviewDraftEvidence:Codable,Equatable {
             let kind=entry.kind ?? previous?.proposal.kind ?? ""
             let title=(entry.title ?? previous?.proposal.sourceTitle ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
             guard ["calendar","reminder","projectTask","project"].contains(kind),!title.isEmpty,title.count <= 160,
-                  let basis=entry.basis,["source","human"].contains(basis),let evidence=MemoryEvidence.match(entry.evidence,human:basis == "human" ? job.human : sourceText ?? ""),evidence.count <= 4000 else {throw ActionFailure.message("A new or changed suggestion needs a concrete title and an exact supporting source or human quote.")}
-            if previous == nil || title != previous?.proposal.sourceTitle {
-                let filler:Set<String>=["a","an","the","to","in","for","of","and","with","add","create","task","event","reminder","please","it","that","this","my"]
-                func terms(_ value:String)->Set<String> {Set(value.lowercased().split{!$0.isLetter && !$0.isNumber}.map(String.init)).subtracting(filler)}
-                guard !terms(title).intersection(terms(evidence)).isEmpty else {throw ActionFailure.message("The proposed task needs a quote supporting what it is about. A greeting or unrelated quote cannot create a new suggestion.")}
-            }
+                  let basis=entry.basis,["source","human"].contains(basis) else {throw ActionFailure.message("A new or changed suggestion needs a concrete kind and title.")}
+            // Every suggestion is a checkbox draft the human reads and approves, so no quote
+            // or date wording check applies (5 Nov). An exact match only normalises the quote
+            // shown as evidence; a human request may span turns ("tmrw afternoon", "16:00").
+            let human=basis == "human"
+            let quote=entry.evidence?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+            let evidence=String(((human ? [job.human]+recentHuman : [sourceText ?? ""]).lazy.compactMap{MemoryEvidence.match(entry.evidence,human:$0)}.first ?? (quote.isEmpty && human ? job.human : quote)).prefix(4000))
             var record=previous?.proposal ?? PADiscovery(id:UUID().uuidString,registration:job.scope.registration,mailID:job.source.messageID ?? "",kind:kind,message:"",evidence:evidence,created:.now,scope:job.scope.sourceChoices)
             // A changed draft has a fresh operation identity; captured/submitted payloads remain immutable.
             record.id=UUID().uuidString;record.kind=kind;record.sourceTitle=title;record.message=basis == "human" ? "Requested in this Review conversation." : "Suggested from the source; choose whether to add it."
@@ -143,11 +141,8 @@ struct ReviewDraftEvidence:Codable,Equatable {
             record.created = .now;record.proposedChange=nil;record.proposedRemoval=nil;record.reviewState=nil;record.dismissed=false
             if let start=entry.start ?? previous?.proposal.proposedDate?.start {
                 let date=DiscoveryProposedDate(start:start,end:entry.end ?? previous?.proposal.proposedDate?.end,hasTime:entry.hasTime ?? previous?.proposal.proposedDate?.hasTime ?? false,timeZoneID:job.timeZoneID ?? TimeZone.current.identifier)
-                guard date.rejection() == nil,date.valid,date.end.map({date.rejection($0) == nil}) ?? true,!SourceDateGrounding.needsWeekAnchor(evidence),!["projectTask","project"].contains(kind) || !date.hasTime else {throw ActionFailure.message("This suggested date needs clarification. The prior plan is retained.")}
+                guard date.rejection() == nil,date.valid,date.end.map({date.rejection($0) == nil}) ?? true,!["projectTask","project"].contains(kind) || !date.hasTime else {throw ActionFailure.message("This suggested date needs clarification. The prior plan is retained.")}
                 record.proposedDate=date
-                if previous == nil || entry.start != nil || entry.end != nil || entry.hasTime != nil {
-                    if let rejection=ReviewPlanDateRules.rejection(quote:evidence,basis:basis,human:job.human,title:title,kind:kind,start:date.start,end:date.end,hasTime:date.hasTime,now:job.created,timeZoneID:date.timeZoneID) {throw ActionFailure.message(rejection)}
-                }
             } else if previous == nil {record.proposedDate=nil}
             if kind == "calendar",record.proposedDate == nil {throw ActionFailure.message("A Calendar suggestion needs a concrete date.")}
             if kind == "projectTask" {
@@ -163,7 +158,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
             let dependencies=MemoryDependencyRules.capture(selection.records.filter{($0["id"].flatMap(UUID.init(uuidString:))).map(chosen.contains) == true})
             record.memoryDependencies=dependencies;record.sourceRevision=basis == "source" ? sourceRevision : nil;record.sourceAssessmentRevision=nil
             let row=await prepareReviewRow(record,capturedDraft:true)
-            guard valid(),sourceStillCurrent(),reviewWork.plan(job.scope.registration,conversation:job.conversationID)?.revision == plan.revision,
+            guard valid(),reviewWork.plan(job.scope.registration,conversation:job.conversationID)?.revision == plan.revision,
                   let action=row.action else {throw ActionFailure.message(row.error ?? "This request changed while preparing the suggestions.")}
             var captured=action
             var payload=try JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)
@@ -171,7 +166,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
             let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys];captured.payload=try encoder.encode(payload)
             actions.append(captured)
         }
-        guard actions.count <= 24,valid(),sourceStillCurrent() else {throw ActionFailure.message("This plan is unavailable or too large. The prior suggestions are retained.")}
+        guard actions.count <= 24,valid() else {throw ActionFailure.message("This plan is unavailable or too large. The prior suggestions are retained.")}
         var updated=ReviewWorkPlan(conversationID:plan.conversationID,scope:job.scope,source:job.source,actions:actions,selected:selected.sorted())
         updated.presentationVersion=ReviewSelectionRules.version;updated.seenProposalIDs=plan.seenProposalIDs ?? reviewActionRecords(job.source).map(\.id);updated.unpreparedProposalIDs=[]
         guard reviewWork.savePlan(updated,expected:plan.revision) else {throw ActionFailure.message(reviewWork.error ?? "The suggestions could not be saved.")}

@@ -113,7 +113,7 @@ import Foundation
                 try model.proactive.seedAdviceFixture([pending],model:model)
                 if mode == "undo-independent" {
                     restoredProposal=model.proactive.state.records.first
-                    model.proactive.dismiss(ProactiveRules.reviewProjection(model.proactive.state.records[0]),model:model)
+                    model.proactive.dismiss(model.proactive.state.records[0],model:model)
                 } else {
                     let duplicate:[String:Any]=["mailID":"mail_0","kind":"reminder","title":"Prepare Orion prototype","message":"Original pending concern","evidenceID":"mail_0:action_0"]
                     let sibling:[String:Any]=["mailID":"mail_0","kind":"reminder","title":"Calibrate Orion sensors","message":"Calibrate the prototype sensors.","evidenceID":"mail_0:action_1"]
@@ -158,7 +158,7 @@ import Foundation
                 model.emailSummaries.dismiss(source.id,model:model,expectedRegistration:owner,expectedVersion:ReviewAcknowledgementRules.emailVersion(source,target))
                 dismissedSummary=model.emailSummaries.records.first{$0.id == source.id}
             case "individual-dismiss":
-                model.proactive.dismiss(ProactiveRules.reviewProjection(model.proactive.state.records[0]),model:model)
+                model.proactive.dismiss(model.proactive.state.records[0],model:model)
                 dismissedProposal=model.proactive.state.records.first
             case "undo-independent":model.proactive.undo(model)
             case "memory-controls-cycle":store.enabled=false;store.enabled=true

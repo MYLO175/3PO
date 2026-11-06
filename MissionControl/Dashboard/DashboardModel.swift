@@ -728,7 +728,7 @@ struct CalendarRemovalReviewSession:Identifiable {
         editTarget = .create(NativeCreationRequest(kind:kind,registration:inference.activeID,preferredDate:date))
     }
     func reviewDiscovery(_ record:PADiscovery,as kind:NativeItemKind? = nil) {
-        guard proactive.preparedReviewAvailable(record,model:self),currentPreparedApproval(record),!record.needsDateClarification,record.registration == inference.activeID,let id=UUID(uuidString:record.id) else { return }
+        guard proactive.preparedReviewAvailable(record,model:self),currentPreparedApproval(record),record.registration == inference.activeID,let id=UUID(uuidString:record.id) else { return }
         if let removal=record.proposedRemoval,let event=(paOrientation?.calendar ?? calendarData).events.first(where:{$0.id == removal.target.itemID}) {
             editTarget = .event(event);return
         }
