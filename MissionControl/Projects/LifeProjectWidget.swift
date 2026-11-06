@@ -715,7 +715,9 @@ struct LifeItemEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text((expected == nil ? "New " : "Edit ") + item.kind.title.lowercased()).font(.title2.weight(.semibold))
             Form {
-                TextField("Name", text: $item.title)
+                // Grouped forms right-align a labelled field's text, which hides a trailing space
+                // until the next letter; a labelled row around a left-aligned field avoids that.
+                LabeledContent("Name") { TextField("Name", text: $item.title).labelsHidden().multilineTextAlignment(.leading) }
                 Picker("Type", selection: Binding(get: { item.kind.workspaceKind }, set: { kind in
                     // Opening an old course/project as a space keeps its exact memory association.
                     if kind != item.kind.workspaceKind { item.kind = kind }
@@ -736,7 +738,7 @@ struct LifeItemEditor: View {
                 }
                 Toggle("Deadline", isOn: $dueEnabled)
                 if dueEnabled { DatePicker("Due", selection: $dueDate, displayedComponents: .date) }
-                TextField("Estimate (minutes, optional)", text: $estimate)
+                LabeledContent("Estimate") { TextField("Estimate", text: $estimate, prompt: Text("Minutes, optional")).labelsHidden().multilineTextAlignment(.leading) }
                 Menu {
                     ForEach(LifeArea.allCases.filter { $0 != .unsorted }) { area in
                         Toggle(area.title, isOn: Binding(get: { item.areas.contains(area) }, set: { selected in
@@ -744,7 +746,7 @@ struct LifeItemEditor: View {
                         }))
                     }
                 } label: { LabeledContent("Life areas", value: item.areas.isEmpty ? "None" : item.areas.map(\.title).joined(separator: ", ")) }
-                TextField("Notes", text: $item.notes, axis: .vertical).lineLimit(4...8)
+                LabeledContent("Notes") { TextField("Notes", text: $item.notes, axis: .vertical).lineLimit(4...8).labelsHidden().multilineTextAlignment(.leading) }
             }.formStyle(.grouped).disabled(saving)
             if item.kind.isWork { Text("Project tasks are separate from Apple Reminders.").font(.caption).foregroundStyle(.secondary) }
             if let error { Text(error).foregroundStyle(.orange).font(.callout) }
