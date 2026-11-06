@@ -100,15 +100,16 @@ struct AIActivityPill: View {
         .padding(.horizontal,4)
         .padding(.vertical,2)
         // A wash of the theme accent (or the outcome colour) over the widget colour, like the widgets' own tint,
-        // so the pill stands apart from the toolbar without a glow.
+        // so the pill stands apart from the toolbar without a glow. Circular capsules: a continuous capsule's
+        // border draws a stray vertical line at each end.
         .background {
             ZStack {
-                if glass { Capsule().fill(.ultraThinMaterial) }
-                Capsule().fill(palette[.widget].opacity(glass ? 0.62 : 0.92))
-                Capsule().fill(LinearGradient(colors:[tint.opacity(outcome ? 0.08 : dark ? 0.11 : 0.08),tint.opacity(outcome ? 0.08 : dark ? 0.08 : 0.06)],startPoint:.top,endPoint:.bottom))
+                if glass { Capsule(style: .circular).fill(.ultraThinMaterial) }
+                Capsule(style: .circular).fill(palette[.widget].opacity(glass ? 0.62 : 0.92))
+                Capsule(style: .circular).fill(LinearGradient(colors:[tint.opacity(outcome ? 0.08 : dark ? 0.11 : 0.08),tint.opacity(outcome ? 0.08 : dark ? 0.08 : 0.06)],startPoint:.top,endPoint:.bottom))
             }
         }
-        .overlay(Capsule().strokeBorder(outcome ? tint.opacity(success ? 0.4 : 0.45) : palette[.text].opacity(0.13),lineWidth:0.75))
+        .overlay(Capsule(style: .circular).strokeBorder(outcome ? tint.opacity(success ? 0.4 : 0.45) : palette[.text].opacity(0.13),lineWidth:0.75))
         .task(id:expiry) {
             guard let expiry else {return}
             let remaining=expiry.timeIntervalSinceNow

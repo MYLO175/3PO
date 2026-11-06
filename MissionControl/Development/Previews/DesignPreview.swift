@@ -61,12 +61,12 @@ extension DesignPreview {
             attention.upsert(AIActivityRecord(id: "review:preview", registration: registration, kind: .review, state: .needsAnswer, title: "Dentist", message: "Is this the right dentist?"))
             let done = AIActivityFeedback(registration: registration, message: "Reminder created", date: .now)
             let working = AIActivityRecord(id: "heartbeat:preview", registration: registration, kind: .heartbeat, state: .running, title: "Heartbeat", message: "Email review", progress: 0.4)
-            let sheet = VStack(spacing: 0) {
+            let sheet = VStack(spacing: 14) {
                 AIActivityPill(store: AIActivityStore(), registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
                 AIActivityPill(store: AIActivityStore(), registration: registration, current: working, palette: palette, openChat: {}, openDestination: { _ in })
                 AIActivityPill(store: AIActivityStore(), registration: registration, feedback: done, palette: palette, openChat: {}, openDestination: { _ in })
                 AIActivityPill(store: attention, registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
-            }.frame(height: 4 * WorkspaceChrome.toolbarItemHeight).padding(.horizontal, 30).padding(.vertical, 10).background(palette[.sidebar])
+            }.padding(.horizontal, 30).padding(.vertical, 14).background(palette[.sidebar])
             let suite = "threepo-design-pills-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
             defaults.set(WorkspaceMotion.reduced.rawValue, forKey: WorkspaceStyleKey.motion)
             let hosting = NSHostingView(rootView: sheet.defaultAppStorage(defaults))
