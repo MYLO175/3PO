@@ -52,7 +52,7 @@ struct ProactiveReviewContext {
         return SHA256.hash(data:Data(signature.joined(separator:"\n").utf8)).map { String(format:"%02x",$0) }.joined()
     }
     func record(delivery: String, model: DashboardModel) -> PADiscovery? {
-        state.records.first { $0.deliveryID == delivery && $0.registration == model.inference.activeID }.map(ProactiveRules.reviewProjection)
+        state.records.first { $0.deliveryID == delivery && $0.registration == model.inference.activeID }
     }
     func reviewContext(_ model:DashboardModel)->ProactiveReviewContext {
         #if DEBUG
@@ -121,10 +121,10 @@ struct ProactiveReviewContext {
         if let project=record.proposedProjectTask {
             guard model.assistant.projects.items(record.registration,includeTopics:true).contains(where:{$0.id == project.target.id && $0.revision == project.target.revision && !$0.kind.isWork && $0.status != .archived}) else {return false}
         }
-        if let change=record.proposedChange,record.reviewState != "pending",!record.needsDateClarification {
+        if let change=record.proposedChange,record.reviewState != "pending" {
             return change.date() != nil && change.target.matches(events:(model.paOrientation?.calendar ?? model.calendarData).events,reminders:model.reminderData.reminders,excludedCalendars:model.assistant.excludedCalendars,excludedLists:model.assistant.excludedLists)
         }
-        if let removal=record.proposedRemoval,record.reviewState != "pending",!record.needsDateClarification {
+        if let removal=record.proposedRemoval,record.reviewState != "pending" {
             return removal.valid && removal.target.matches(events:(model.paOrientation?.calendar ?? model.calendarData).events,reminders:[],excludedCalendars:model.assistant.excludedCalendars,excludedLists:[])
         }
         return true
@@ -141,7 +141,7 @@ struct ProactiveReviewContext {
         }
     }
     func canReview(_ id:String,model:DashboardModel)->Bool {
-        state.records.first(where:{$0.id == id}).map{$0.reviewState == nil && model.reviewCreationClaim($0) == nil && !$0.needsDateClarification && model.reviewInbox.discoveries.contains(where:{$0.id == id})} ?? false
+        state.records.first(where:{$0.id == id}).map{$0.reviewState == nil && model.reviewCreationClaim($0) == nil && model.reviewInbox.discoveries.contains(where:{$0.id == id})} ?? false
     }
     func beginReview(_ id:String,model:DashboardModel)throws {
         guard canReview(id,model:model),let index=state.records.firstIndex(where:{$0.id == id}) else {throw ActionFailure.message("This proposal changed or a save is already recorded. Check the original Apple item; it will not be repeated.")}
@@ -180,7 +180,7 @@ struct ProactiveReviewContext {
     }
     func dismiss(_ record: PADiscovery,model:DashboardModel) {
         let previous = state
-        guard record.registration == model.inference.activeID,let i = state.records.firstIndex(where:{ $0.id == record.id && $0.registration == record.registration && $0.reviewState == nil && $0.supersededBy == nil }),ProactiveRules.reviewProjection(state.records[i]) == record else { return }
+        guard record.registration == model.inference.activeID,let i = state.records.firstIndex(where:{ $0.id == record.id && $0.registration == record.registration && $0.reviewState == nil && $0.supersededBy == nil }),state.records[i] == record else { return }
         state.records[i].dismissed = true
         state.records[i].dismissedAt = .now
         if record.sourceKind != "whatsapp",let summary=model.emailSummaries.records.first(where:{$0.id == record.mailID && $0.registration == record.registration}),let message=model.mailData.messages.first(where:{$0.id == record.mailID}) ?? summary.message,summary.fingerprint == EmailSummary.fingerprint(message),record.sourceRevision == summary.fingerprint,record.sourceAssessmentRevision.map({$0 == summary.adviceRevision(replied:message.replied)}) ?? true {
@@ -375,7 +375,7 @@ struct ProactiveReviewContext {
                     row["actionEvidence"]=(pair.1.actionEvidence ?? []).enumerated().map{["id":"mail_\(index):action_\($0.offset)","quote":$0.element]}
                     if let relevance=pair.1.personalRelevance {row["personalRelevanceReason"]=relevance.reason}
                     return row
-                },"paMemory":memory,"preferences":preferences,"deliveredSuggestions":self.currentAdvice(model).suffix(20).map{ProactiveRules.reviewProjection($0).message}]
+                },"paMemory":memory,"preferences":preferences,"deliveredSuggestions":self.currentAdvice(model).suffix(20).map(\.message)]
                 input["reviewPolicy"]=capturedReviewPolicy.input
                 input["calendarPurposes"]=guideObject
                 input["featureInstructions"]=featureCaptures.compactMap{(try? JSONSerialization.jsonObject(with:Data($0.text.utf8))) as? [String:Any]}.compactMap{$0["instructions"]}

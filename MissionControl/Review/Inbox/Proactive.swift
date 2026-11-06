@@ -49,7 +49,6 @@ struct PADiscovery: Codable, Identifiable, Equatable {
     var contextPageDependencies:[String:String]? = nil
     var reviewPolicy:ReviewPolicyReference? = nil
     var deliveryID: String { "discovery:" + id }
-    var needsDateClarification:Bool { SourceDateGrounding.needsWeekAnchor(evidence) && !["project","reply"].contains(kind) }
     var nativeTarget:DiscoveryNativeTarget? { proposedChange?.target ?? proposedRemoval?.target }
 }
 /// Human acknowledgement of an exact review item. This is neither completion
@@ -554,14 +553,11 @@ enum ProactiveRules {
                 guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw reject(.title,.emptyValue)}
                 guard title.count <= 300 else {throw reject(.title,.tooLong)}
             }
-            // For new items the quote is only the evidence the card shows; the human checks
-            // it before approving, so it need not match the source word for word (5 Nov).
-            // Changing or removing an existing item still needs the exact source wording.
+            // The quote is only the evidence the card shows. The human reads every suggestion,
+            // including changes and removals with their exact target, before approving it, so
+            // it need not match the source word for word, and week-only dates are kept (6 Nov).
             guard !evidence.isEmpty else {throw reject(.evidence,.emptyValue)}
             guard evidence.count <= 4000 else {throw reject(.evidence,.tooLong)}
-            if ["change","remove"].contains(value.kind) {
-                guard candidate.sourceText.map({ (8...500).contains(evidence.count) && $0.contains(evidence) }) ?? (evidence == candidate.evidence || evidence == candidate.followUpEvidence || candidate.actionEvidence.contains(evidence)) else {throw reject(.evidence,.quoteMismatch)}
-            }
             if value.kind == "reply" {
                 guard candidate.sourceKind == "whatsapp" else {throw reject(.draft,.incompatibleFields)}
                 guard let draft=value.draft,!draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw reject(.draft,.emptyValue)}
@@ -575,7 +571,6 @@ enum ProactiveRules {
                 let proposed=DiscoveryProposedDate(start:date,end:value.endDate,hasTime:timed,timeZoneID:TimeZone.current.identifier)
                 if let reason=proposed.rejection() {throw reject(.newDate,reason)}
                 guard let start=proposed.date() else {throw reject(.newDate,.impossibleDate)}
-                guard !SourceDateGrounding.needsWeekAnchor(evidence) else {throw reject(.newDate,.unanchoredWeek)}
                 if let end=proposed.end {
                     if let reason=proposed.rejection(end) {throw reject(.endDate,reason)}
                     guard let parsed=proposed.date(end) else {throw reject(.endDate,.impossibleDate)}
@@ -599,7 +594,6 @@ enum ProactiveRules {
             var change:DiscoveryDateChange?
             var removal:DiscoveryCalendarRemoval?
             if value.kind == "change" {
-                guard nativeChangeCue(evidence,removal:false) else {throw reject(.evidence,.invalidAssociation)}
                 guard let alias=value.targetID,let target=targets[alias],target.writable else {throw reject(.targetID,.invalidTarget)}
                 guard let date=value.newDate else {throw reject(.newDate,.missingField)}
                 guard let hasTime=value.hasTime else {throw reject(.hasTime,.missingField)}
@@ -612,7 +606,6 @@ enum ProactiveRules {
                 guard hasTime ? (target.start ?? target.due) != parsed : target.originalDate != date else {throw reject(.newDate,.unchangedDate)}
                 change=proposal
             } else if value.kind == "remove" {
-                guard nativeChangeCue(evidence,removal:true) else {throw reject(.evidence,.invalidAssociation)}
                 guard let alias=value.targetID,let target=targets[alias],target.kind == "event",target.writable,target.start != nil,target.end != nil else {throw reject(.targetID,.invalidTarget)}
                 guard value.scope == "occurrence" else {throw reject(.scope,.incompatibleFields)}
                 guard value.newDate == nil,value.hasTime == nil else {throw reject(.newDate,.incompatibleFields)}
@@ -638,7 +631,7 @@ enum ProactiveRules {
                     replacementIDs.append(old.id)
                 }
             } else if value.replacementReason != nil {throw reject(.replacementReason,.incompatibleFields)}
-            let record=reviewProjection(PADiscovery(id:UUID().uuidString,registration:registration,mailID:candidate.mailID,kind:value.kind,message:message,evidence:evidence,created:now,scope:scope,sourceKind:candidate.sourceKind,sourceChatID:candidate.sourceChatID,sourceMessageID:candidate.sourceMessageID,sourceIdentity:candidate.sourceIdentity,sourceRevision:candidate.sourceRevision,sourceLabel:candidate.sourceLabel,sourceTitle:value.title ?? (suggestedDate != nil ? String(evidence.prefix(160)) : nil),sourceAssessmentRevision:candidate.sourceAssessmentRevision,proposedChange:change,proposedRemoval:removal,proposedDate:suggestedDate,proposedProjectTask:projectTask,proposedCalendarDestination:calendarDestination,replyDraft:value.draft,sourceDate:candidate.sourceDate,replaces:replacementIDs.isEmpty ? nil : replacementIDs,replacementReason:value.replacementReason,sourceContentVersion:candidate.sourceContentVersion))
+            let record=PADiscovery(id:UUID().uuidString,registration:registration,mailID:candidate.mailID,kind:value.kind,message:message,evidence:evidence,created:now,scope:scope,sourceKind:candidate.sourceKind,sourceChatID:candidate.sourceChatID,sourceMessageID:candidate.sourceMessageID,sourceIdentity:candidate.sourceIdentity,sourceRevision:candidate.sourceRevision,sourceLabel:candidate.sourceLabel,sourceTitle:value.title ?? (suggestedDate != nil ? String(evidence.prefix(160)) : nil),sourceAssessmentRevision:candidate.sourceAssessmentRevision,proposedChange:change,proposedRemoval:removal,proposedDate:suggestedDate,proposedProjectTask:projectTask,proposedCalendarDestination:calendarDestination,replyDraft:value.draft,sourceDate:candidate.sourceDate,replaces:replacementIDs.isEmpty ? nil : replacementIDs,replacementReason:value.replacementReason,sourceContentVersion:candidate.sourceContentVersion)
             // Identical prepared actions are redundant data, never separate authority.
             if !decoded.contains(where:{$0.mailID == record.mailID && sameProposal($0,record)}) {decoded.append(record)}
         }
@@ -676,12 +669,6 @@ enum ProactiveRules {
         let ids=record.comparisonSourceIDs ?? []
         guard ids.count <= 12,Set(ids).count == ids.count else {return false}
         return ids.allSatisfy {id in records.first{$0.id == id && $0.registration == record.registration}.map(available) ?? false}
-    }
-    static func reviewProjection(_ record:PADiscovery)->PADiscovery {
-        guard record.reviewState == nil,record.needsDateClarification else {return record}
-        var result=record;result.kind="update";result.proposedChange=nil;result.proposedRemoval=nil
-        result.message=SourceDateGrounding.clarification(record.evidence)
-        return result
     }
     static func sourceKey(_ kind:String,_ id:String)->String { SHA256.hash(data:Data((kind+":"+id).utf8)).map{String(format:"%02x",$0)}.joined() }
     static func assessed(_ progress:ProactiveProgress,kind:String,id:String,revision:String,context:String)->Bool { progress.sourceContextRevision == context && progress.assessedSourceVersions?[sourceKey(kind,id)] == revision }

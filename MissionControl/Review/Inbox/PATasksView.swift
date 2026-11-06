@@ -55,9 +55,7 @@ struct PATasksView: View {
     @State private var answerError:String?
     @State private var answeringLearning:PALearningQuestion?
     @State private var backgroundID:String?
-    private func discoveryTitle(_ item:PADiscovery)->String? {
-        item.sourceTitle ?? (item.needsDateClarification && item.sourceKind != "whatsapp" ? model.emailSummaries.records.first{$0.id == item.mailID && $0.registration == item.registration}?.message?.subject : nil)
-    }
+    private func discoveryTitle(_ item:PADiscovery)->String? {item.sourceTitle}
     private func dateLabel(_ date:Date?,hasTime:Bool,fallback:String)->String {date?.formatted(date:.abbreviated,time:hasTime ? .shortened : .omitted) ?? fallback}
     private var reviewBusy:Bool {model.heartbeat.busy || model.proactive.busy || model.emailSummaries.busy}
     private var reviewRetrying:Bool {
@@ -142,7 +140,7 @@ struct PATasksView: View {
             HStack(spacing:8) {
                 if showsActionEntry {exploreButton(suggested:explore.suggested,completed:explore.completed) {model.openReviewConversation(explore.related)}}
                 if let message {Button("View email") {model.select(message)}}
-                ReviewFeedbackButton(model:model,topic:discoveryTitle(item) ?? item.message,email:model.preparedFeedbackEmail(item),isCurrent:{model.proactive.state.records.first(where:{$0.id == item.id}).map{ProactiveRules.reviewProjection($0) == item && model.proactive.preparedReviewAvailable($0,model:model)} == true})
+                ReviewFeedbackButton(model:model,topic:discoveryTitle(item) ?? item.message,email:model.preparedFeedbackEmail(item),isCurrent:{model.proactive.state.records.first(where:{$0.id == item.id}).map{$0 == item && model.proactive.preparedReviewAvailable($0,model:model)} == true})
                 Spacer()
                 Button("Dismiss") {model.proactive.dismiss(item,model:model)}.disabled(model.writing)
             }.controlSize(.small).padding(.top,4)

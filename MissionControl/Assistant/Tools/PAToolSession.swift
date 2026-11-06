@@ -409,7 +409,7 @@ import Foundation
         case "read_attention":
             guard memory.reviewPreferenceMigrationReadable else {throw ActionFailure.message("Saved attention preferences are unavailable. No review advice was supplied.")}
             let summaries = model.emailSummaries.highlights(model).filter{!model.acknowledgedEmail($0.0,$0.1)}
-            let discoveries = model.proactive.currentAdvice(model).map(ProactiveRules.reviewProjection)
+            let discoveries = model.proactive.currentAdvice(model)
             issuedSuggestions.formUnion(summaries.prefix(40).map { "email:" + $0.1.id }); issuedSuggestions.formUnion(discoveries.prefix(10).map { "discovery:" + $0.id })
             for pair in summaries.prefix(40) {issuedEmailDismissalVersions[pair.1.id]=ReviewAcknowledgementRules.emailVersion(pair.0,pair.1)}
             for record in discoveries.prefix(10) {issuedDiscoveryDismissals[record.id]=record}
@@ -426,7 +426,7 @@ import Foundation
                 model.emailSummaries.dismiss(id,model:model,expectedRegistration:registration,expectedVersion:version)
                 guard let saved=model.emailSummaries.records.first(where:{$0.id == id && $0.registration == registration && $0.dismissed == true && $0.dismissedSourceVersion == version}),let current=model.mailData.messages.first(where:{$0.id == id}) ?? saved.message,saved.fingerprint == EmailSummary.fingerprint(current),ReviewAcknowledgementRules.emailVersion(current,saved) == version else { throw ActionFailure.message("Email suggestion dismissal was not saved.") }
             } else {
-                guard let record=issuedDiscoveryDismissals[id],let current=model.proactive.state.records.first(where:{$0.id == id && model.proactive.visible($0,model:model)}),ProactiveRules.reviewProjection(current) == record else { throw ActionFailure.message("Suggestion changed. Read the current item before dismissing it.") }
+                guard let record=issuedDiscoveryDismissals[id],let current=model.proactive.state.records.first(where:{$0.id == id && model.proactive.visible($0,model:model)}),current == record else { throw ActionFailure.message("Suggestion changed. Read the current item before dismissing it.") }
                 model.proactive.dismiss(record,model:model)
                 guard model.proactive.state.records.contains(where:{ $0.id == id && $0.dismissed }) else { throw ActionFailure.message("Dismissal was not saved.") }
             }

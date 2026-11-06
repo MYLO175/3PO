@@ -57,7 +57,7 @@ import CoreFoundation
         let separate=try actionDecode(actions)
         precondition(separate.count == 6 && Set(separate.map(\.id)).count == 6,"One email retains three dates and both destinations")
         precondition(separate[1].proposedProjectTask?.target == project && separate[1].proposedDate?.localDay == "2027-01-21")
-        precondition(separate[4].proposedDate?.hasTime == false && !separate[4].needsDateClarification,"Explicit date with week annotation remains usable")
+        precondition(separate[4].proposedDate?.hasTime == false,"Explicit date with week annotation remains usable")
         precondition(ProactiveRules.unreported(separate,prior:separate).isEmpty,"Reruns do not duplicate compound actions")
         var oneDismissed=separate[0];oneDismissed.dismissed=true
         precondition(ProactiveRules.unreported(separate,prior:[oneDismissed]).count == 5,"Dismiss one destination preserves siblings")
@@ -149,7 +149,8 @@ import CoreFoundation
         diagnostic(.suggestions,0,.endDate,.endBeforeStart) {_ = try actionDecode([invalidAction])}
         var unresolved=compound;unresolved.actionEvidence=["Final presentation in week five."]
         var unresolvedRow=actions[0];unresolvedRow["evidenceID"]="mail_0:action_0"
-        diagnostic(.suggestions,0,.newDate,.unanchoredWeek) {_ = try ProactiveRules.decode(String(decoding:JSONSerialization.data(withJSONObject:["suggestions":[unresolvedRow]]),as:UTF8.self),candidates:[unresolved],registration:"A",scope:"s",now:.now)}
+        let weekOnly=try ProactiveRules.decode(String(decoding:JSONSerialization.data(withJSONObject:["suggestions":[unresolvedRow]]),as:UTF8.self),candidates:[unresolved],registration:"A",scope:"s",now:.now)
+        precondition(weekOnly.first?.proposedDate != nil,"A week-only quote keeps the AI's date for the human to check (6 Nov)")
         invalidAction=actions[0];invalidAction["newDate"]="2027-02-30";invalidAction["hasTime"]=false
         let diagnosticResponse=String(decoding:try JSONSerialization.data(withJSONObject:["suggestions":[actions[0],invalidAction],"handled":[],"resolved":[],"retirements":[]]),as:UTF8.self)
         let detailed=try ProactiveResultRules.validatedRows(diagnosticResponse,section:.suggestions,sources:["mail_0":("exact-source","Orion project schedule")]) {try ProactiveRules.decode($0,candidates:[compound],registration:"A",scope:"s",now:.now)}
@@ -483,8 +484,7 @@ import CoreFoundation
         legacyObject.removeValue(forKey:"contextPageDependencies");legacyObject.removeValue(forKey:"reviewPolicy")
         let legacyAdvice=try JSONDecoder().decode(PADiscovery.self,from:JSONSerialization.data(withJSONObject:legacyObject))
         precondition(legacyAdvice.contextPageDependencies == nil && legacyAdvice.reviewPolicy == nil && legacyAdvice.message == pageAdvice.message)
-        let projected=ProactiveRules.reviewProjection(pageAdvice)
-        precondition(projected.id == pageAdvice.id && projected.contextPageDependencies == pageVersions,"Prepared projection preserves exact stored provenance without rebuilding pages")
+        precondition(pageAdvice.contextPageDependencies == pageVersions,"Prepared advice keeps exact stored provenance without rebuilding pages")
         print("PASS automatic page capture: purpose payload, no directory/unreferenced prose, data-only equality, persisted advice/policy receipts and legacy prepared projection")
         print("PASS typed review transport, safe field diagnostics, 32000-byte boundary and proactive rules: grounded aliases/quotes, prohibited kinds, account dedup/dismissal, daily budget, pause/cooldown/persistence and conservative current-thread latest-suggestion review references.")
     }
