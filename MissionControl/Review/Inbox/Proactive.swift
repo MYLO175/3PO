@@ -543,7 +543,6 @@ enum ProactiveRules {
                 else if reference == candidate.alias+":followup" {evidence=candidate.followUpEvidence}
                 else if let index=candidate.actionEvidence.indices.first(where:{reference == candidate.alias+":action_"+String($0)}) {evidence=candidate.actionEvidence[index]}
                 else {throw reject(.evidenceID,.unissuedEvidence)}
-                guard value.evidence == nil || value.evidence == evidence else {throw reject(.evidence,.quoteMismatch)}
             } else {evidence=value.evidence ?? ""}
             // Removal cards already show the issued event/date, connection and quote.
             // Their generic approval question can be local when model prose is omitted.
@@ -555,7 +554,14 @@ enum ProactiveRules {
                 guard !title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw reject(.title,.emptyValue)}
                 guard title.count <= 300 else {throw reject(.title,.tooLong)}
             }
-            guard !evidence.isEmpty,candidate.sourceText.map({ (8...500).contains(evidence.count) && $0.contains(evidence) }) ?? (evidence == candidate.evidence || evidence == candidate.followUpEvidence || candidate.actionEvidence.contains(evidence)) else {throw reject(.evidence,.quoteMismatch)}
+            // For new items the quote is only the evidence the card shows; the human checks
+            // it before approving, so it need not match the source word for word (5 Nov).
+            // Changing or removing an existing item still needs the exact source wording.
+            guard !evidence.isEmpty else {throw reject(.evidence,.emptyValue)}
+            guard evidence.count <= 4000 else {throw reject(.evidence,.tooLong)}
+            if ["change","remove"].contains(value.kind) {
+                guard candidate.sourceText.map({ (8...500).contains(evidence.count) && $0.contains(evidence) }) ?? (evidence == candidate.evidence || evidence == candidate.followUpEvidence || candidate.actionEvidence.contains(evidence)) else {throw reject(.evidence,.quoteMismatch)}
+            }
             if value.kind == "reply" {
                 guard candidate.sourceKind == "whatsapp" else {throw reject(.draft,.incompatibleFields)}
                 guard let draft=value.draft,!draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw reject(.draft,.emptyValue)}

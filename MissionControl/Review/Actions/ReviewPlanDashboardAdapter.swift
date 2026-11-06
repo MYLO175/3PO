@@ -127,24 +127,12 @@ struct ReviewDraftEvidence:Codable,Equatable {
             let title=(entry.title ?? previous?.proposal.sourceTitle ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
             guard ["calendar","reminder","projectTask","project"].contains(kind),!title.isEmpty,title.count <= 160,
                   let basis=entry.basis,["source","human"].contains(basis) else {throw ActionFailure.message("A new or changed suggestion needs a concrete kind and title.")}
-            // A suggestion the human asked for in this chat is a checkbox draft they still
-            // approve, so their request is enough (5 Nov): it may span turns ("tmrw
-            // afternoon", then "16:00"), and no quote or date wording check applies.
-            // Suggestions drawn from the source keep their exact quote and date checks.
+            // Every suggestion is a checkbox draft the human reads and approves, so no quote
+            // or date wording check applies (5 Nov). An exact match only normalises the quote
+            // shown as evidence; a human request may span turns ("tmrw afternoon", "16:00").
             let human=basis == "human"
-            let evidence:String
-            if human {
-                let requests=[job.human]+recentHuman
-                evidence=requests.lazy.compactMap{MemoryEvidence.match(entry.evidence,human:$0)}.first ?? String(job.human.prefix(4000))
-            } else {
-                guard let quote=MemoryEvidence.match(entry.evidence,human:sourceText ?? ""),quote.count <= 4000 else {throw ActionFailure.message("A suggestion from the source needs an exact supporting quote from it.")}
-                evidence=quote
-            }
-            if !human,previous == nil || title != previous?.proposal.sourceTitle {
-                let filler:Set<String>=["a","an","the","to","in","for","of","and","with","add","create","task","event","reminder","please","it","that","this","my"]
-                func terms(_ value:String)->Set<String> {Set(value.lowercased().split{!$0.isLetter && !$0.isNumber}.map(String.init)).subtracting(filler)}
-                guard !terms(title).intersection(terms(evidence)).isEmpty else {throw ActionFailure.message("The proposed task needs a quote supporting what it is about. A greeting or unrelated quote cannot create a new suggestion.")}
-            }
+            let quote=entry.evidence?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+            let evidence=String(((human ? [job.human]+recentHuman : [sourceText ?? ""]).lazy.compactMap{MemoryEvidence.match(entry.evidence,human:$0)}.first ?? (quote.isEmpty && human ? job.human : quote)).prefix(4000))
             var record=previous?.proposal ?? PADiscovery(id:UUID().uuidString,registration:job.scope.registration,mailID:job.source.messageID ?? "",kind:kind,message:"",evidence:evidence,created:.now,scope:job.scope.sourceChoices)
             // A changed draft has a fresh operation identity; captured/submitted payloads remain immutable.
             record.id=UUID().uuidString;record.kind=kind;record.sourceTitle=title;record.message=basis == "human" ? "Requested in this Review conversation." : "Suggested from the source; choose whether to add it."
@@ -154,9 +142,6 @@ struct ReviewDraftEvidence:Codable,Equatable {
                 let date=DiscoveryProposedDate(start:start,end:entry.end ?? previous?.proposal.proposedDate?.end,hasTime:entry.hasTime ?? previous?.proposal.proposedDate?.hasTime ?? false,timeZoneID:job.timeZoneID ?? TimeZone.current.identifier)
                 guard date.rejection() == nil,date.valid,date.end.map({date.rejection($0) == nil}) ?? true,human || !SourceDateGrounding.needsWeekAnchor(evidence),!["projectTask","project"].contains(kind) || !date.hasTime else {throw ActionFailure.message("This suggested date needs clarification. The prior plan is retained.")}
                 record.proposedDate=date
-                if !human,previous == nil || entry.start != nil || entry.end != nil || entry.hasTime != nil {
-                    if let rejection=ReviewPlanDateRules.rejection(quote:evidence,basis:basis,human:job.human,title:title,kind:kind,start:date.start,end:date.end,hasTime:date.hasTime,now:job.created,timeZoneID:date.timeZoneID) {throw ActionFailure.message(rejection)}
-                }
             } else if previous == nil {record.proposedDate=nil}
             if kind == "calendar",record.proposedDate == nil {throw ActionFailure.message("A Calendar suggestion needs a concrete date.")}
             if kind == "projectTask" {

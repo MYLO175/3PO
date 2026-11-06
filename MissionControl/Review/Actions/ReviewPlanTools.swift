@@ -30,10 +30,10 @@ enum ReviewPlanTools {
             "hasTime":["type":["boolean","null"]],
             "projectID":PAToolProtocol.string("Exact existing project ID issued in the plan or read_life_items; null for native items",nullable:true),
             "basis":["type":["string","null"],"enum":["source","human",NSNull()]],
-            "evidence":PAToolProtocol.string("For basis source: exact quote from the source supporting a new/changed action. For basis human: the human's words asking for it. Null for unchanged suggestions",nullable:true),
+            "evidence":PAToolProtocol.string("The source passage or human words behind a new/changed action, shown to the human as evidence; null for unchanged suggestions",nullable:true),
             "selected":["type":"boolean"]]
         let row:[String:Any]=["type":"object","properties":fields,"required":fields.keys.sorted(),"additionalProperties":false]
-        return PAToolProtocol.function("prepare_review_actions","Update the complete editable suggestion list in this Review conversation. These are drafts for checkboxes, never an approval or a save to Calendar, Reminders or Projects. Retain existing IDs and null fields for unchanged actions. Use current exact evidence for new/changed suggestions. Previously submitted actions cannot be changed. For a clear request to perform a task now, use ordinary action tools instead.",[
+        return PAToolProtocol.function("prepare_review_actions","Update the complete editable suggestion list in this Review conversation. These are drafts for checkboxes, never an approval or a save to Calendar, Reminders or Projects. Retain existing IDs and null fields for unchanged actions. Give the evidence behind new/changed suggestions. Previously submitted actions cannot be changed. For a clear request to perform a task now, use ordinary action tools instead.",[
             "revision":PAToolProtocol.string("Exact current plan revision from the displayed Review plan"),
             "actions":["type":"array","maxItems":24,"items":row]])
     }
