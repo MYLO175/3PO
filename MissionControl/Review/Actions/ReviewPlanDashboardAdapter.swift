@@ -86,7 +86,11 @@ struct ReviewDraftEvidence:Codable,Equatable {
         guard call.arguments.utf8.count <= 32_000,valid(),reviewPermits(job.source),
               let plan=reviewWork.plan(job.scope.registration,conversation:job.conversationID) else {throw ActionFailure.message("The current Review plan is unavailable. Reopen this review.")}
         let input=try ReviewPlanTools.input(call)
-        guard input.revision == plan.revision,input.actions.count <= 24 else {throw ActionFailure.message("The checkbox choices changed while this reply was running. The newer plan is retained.")}
+        guard input.actions.count <= 24 else {throw ActionFailure.message("A Review plan holds at most 24 suggestions.")}
+        // Saves and checkbox clicks move the plan revision, often during this same reply.
+        // A stale revision still updates the latest plan; the human's newer checkbox
+        // choices are kept instead of the model's (6 Nov).
+        let stale=input.revision != plan.revision
         var sourceText:String?
         var sourceRevision:String?
         if input.actions.contains(where:{$0.basis == "source"}) {
@@ -109,7 +113,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
         guard valid() else {throw ActionFailure.message("The request changed before these suggestions were prepared.")}
         var actions=plan.actions.filter{reviewWork.reserved($0.id,registration:job.scope.registration)}
         let recentHuman=(assistant.conversation(job.conversationID)?.turns ?? []).filter{$0.role == "user"}.suffix(8).reversed().map(\.content)
-        var selected=Set<String>()
+        var selected=stale ? Set(plan.selected) : Set<String>()
         var seen=Set<String>()
         for entry in input.actions {
             try Task.checkCancellation()
@@ -118,7 +122,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
             if let old {guard seen.insert(old.id).inserted else {throw ActionFailure.message("A suggestion ID was repeated in this plan.")}}
             if let old,entry.kind == nil,entry.title == nil,entry.start == nil,entry.end == nil,entry.hasTime == nil,entry.projectID == nil {
                 if !actions.contains(where:{$0.id == old.id}) {actions.append(old)}
-                if entry.selected {selected.insert(old.id)}
+                if entry.selected,!stale {selected.insert(old.id)}
                 continue
             }
             if let old,reviewWork.reserved(old.id,registration:job.scope.registration) {throw ActionFailure.message("An already submitted action cannot be changed or repeated. Its receipts are retained.")}
@@ -150,9 +154,9 @@ struct ReviewDraftEvidence:Codable,Equatable {
                 record.proposedProjectTask = .init(target:.init(id:parent.id,revision:parent.revision,title:parent.title,conversationID:parent.conversationID),connection:"Proposed in this source's Review conversation.")
             } else {record.proposedProjectTask=nil}
             if let previous,let old,Self.sameReviewCreation(previous.proposal,record) {
-                actions.append(old);if entry.selected {selected.insert(old.id)};continue
+                actions.append(old);if entry.selected,!stale {selected.insert(old.id)};continue
             }
-            if let duplicate=actions.first(where:{action in (try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)).map{Self.sameReviewCreation($0.proposal,record)} == true}) {if entry.selected {selected.insert(duplicate.id)};continue}
+            if let duplicate=actions.first(where:{action in (try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)).map{Self.sameReviewCreation($0.proposal,record)} == true}) {if entry.selected,!stale {selected.insert(duplicate.id)};continue}
             let chosen=assistant.conversation(job.conversationID)?.turns.first{$0.id == job.responseTurnID}?.contextCapture?.memoryIDs ?? []
             let selection=assistant.memory.selection(job.scope.registration,conversationID:nil,includeTopics:true,query:job.source.title+" "+job.human,focus:job.focusAreas.compactMap(LifeArea.init(rawValue:)),now:job.created)
             let dependencies=MemoryDependencyRules.capture(selection.records.filter{($0["id"].flatMap(UUID.init(uuidString:))).map(chosen.contains) == true})
@@ -167,7 +171,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
             actions.append(captured)
         }
         guard actions.count <= 24,valid() else {throw ActionFailure.message("This plan is unavailable or too large. The prior suggestions are retained.")}
-        var updated=ReviewWorkPlan(conversationID:plan.conversationID,scope:job.scope,source:job.source,actions:actions,selected:selected.sorted())
+        var updated=ReviewWorkPlan(conversationID:plan.conversationID,scope:job.scope,source:job.source,actions:actions,selected:selected.filter{id in actions.contains{$0.id == id}}.sorted())
         updated.presentationVersion=ReviewSelectionRules.version;updated.seenProposalIDs=plan.seenProposalIDs ?? reviewActionRecords(job.source).map(\.id);updated.unpreparedProposalIDs=[]
         guard reviewWork.savePlan(updated,expected:plan.revision) else {throw ActionFailure.message(reviewWork.error ?? "The suggestions could not be saved.")}
         return String(decoding:try JSONSerialization.data(withJSONObject:["draftOnly":true,"nativeWrites":0,"projectWrites":0,"suggestions":actions.count,"selected":selected.count,"revision":updated.revision.uuidString,"message":"The checkbox suggestions were updated. Nothing was executed. The approval button approves the checked actions."],options:[.sortedKeys]),as:UTF8.self)
