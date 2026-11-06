@@ -834,7 +834,11 @@ import EventKit
         let calendar=PADiscovery(id:UUID().uuidString,registration:owner,mailID:task.id,kind:"calendar",message:"Add the take-home task deadline to Calendar?",evidence:"The take-home task is due in three days.",created:now,scope:scope,sourceRevision:taskSummary.fingerprint,sourceTitle:"Northwind take-home task due",sourceAssessmentRevision:taskSummary.adviceRevision(replied:false),proposedDate:.init(start:day(3),hasTime:false,timeZoneID:TimeZone.current.identifier))
         let update=PADiscovery(id:UUID().uuidString,registration:owner,mailID:task.id,kind:"update",message:"The assessment centre is on 16 or 17 November; the final-round invitation will confirm which.",evidence:"Assessment centre: 16 or 17 November, to be confirmed.",created:now,scope:scope,sourceRevision:taskSummary.fingerprint,sourceTitle:"Assessment centre date",sourceAssessmentRevision:taskSummary.adviceRevision(replied:false))
         let change=PADiscovery(id:UUID().uuidString,registration:owner,mailID:moved.id,kind:"change",message:"Your tutor moved the Orion report deadline by four days. Change the reminder’s date?",evidence:"The Orion prototype report deadline has moved.",created:now,scope:"fixture",sourceRevision:movedSummary.fingerprint,sourceAssessmentRevision:movedSummary.adviceRevision(replied:false),proposedChange:.init(target:.reminder(reminder),newDate:day(6),hasTime:false,connection:"The distinctive Orion prototype report matches your existing reminder.",timeZoneID:TimeZone.current.identifier))
-        try model.proactive.seedAdviceFixture([calendar,update,change],model:model)
+        // A project task re-dating (6 Nov): the coding test extension moves an existing task's date.
+        let applications=try model.assistant.projects.save(.init(registration:owner,kind:.space,title:"Job Applications",status:.active),expected:nil)
+        let codingTest=try model.assistant.projects.save(.init(registration:owner,kind:.task,title:"Fabrikam coding test",parentID:applications.id,status:.active,due:"2026-11-10"),expected:nil)
+        let redate=PADiscovery(id:UUID().uuidString,registration:owner,mailID:test.id,kind:"projectChange",message:"Fabrikam extended your coding test to Friday 13 November at 23:59. Move the task's due date?",evidence:testSummary.evidence,created:now,scope:scope,sourceRevision:testSummary.fingerprint,sourceTitle:"Fabrikam coding test",sourceAssessmentRevision:testSummary.adviceRevision(replied:false),proposedProjectChange:.init(task:.init(id:codingTest.id,revision:codingTest.revision,title:codingTest.title),parentID:applications.id,oldDue:"2026-11-10",newDue:"2026-11-13",connection:"The extension is for the Fabrikam coding test tracked in Job Applications."))
+        try model.proactive.seedAdviceFixture([calendar,update,change,redate],model:model)
         let project=try model.assistant.projects.save(.init(registration:owner,kind:.space,title:"Orion app",status:.active),expected:nil)
         _=try model.assistant.projects.save(.init(registration:owner,kind:.task,title:"Sketch the review flow",parentID:project.id,status:.active),expected:nil)
         _=try model.contextQuestions.offer(registration:owner,projectID:project.id,identity:model.contextProjectIdentity(project),question:"What are you aiming to achieve with Orion app?")
@@ -1323,6 +1327,11 @@ struct ReviewInboxPreview:View {
         if let task=model.mailData.messages.first(where:{$0.id == "cards-task"}) {
             model.openReviewSource(task)
             if let id=model.reviewPresentation?.id {await capture(ProductionReviewConversationView(model:model,conversationID:id),"suggested",NSSize(width:700,height:620))}
+            model.reviewPresentation=nil
+        }
+        if let test=model.mailData.messages.first(where:{$0.id == "cards-test"}) {
+            model.openReviewSource(test)
+            if let id=model.reviewPresentation?.id {await capture(ProductionReviewConversationView(model:model,conversationID:id),"project-change",NSSize(width:700,height:620))}
             model.reviewPresentation=nil
         }
         if let moved=model.mailData.messages.first(where:{$0.id == "cards-moved"}) {
