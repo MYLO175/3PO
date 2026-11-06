@@ -50,6 +50,36 @@ extension DesignPreview {
             window.close()
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
+        await renderPills()
+    }
+    /// The pill at rest, working, done and needing you, on the toolbar colour, for both modes.
+    @MainActor private static func renderPills() async {
+        for mode in ["light", "dark"] {
+            var colours = WorkspaceColorOverrides(); colours.profiles = WorkspaceColorTheme.threePO.profiles
+            let palette = WorkspacePalette.resolved(raw: colours.encoded, mode: mode, theme: "warm", accent: "sage")
+            let registration = "design-preview", attention = AIActivityStore()
+            attention.upsert(AIActivityRecord(id: "review:preview", registration: registration, kind: .review, state: .needsAnswer, title: "Dentist", message: "Is this the right dentist?"))
+            let done = AIActivityFeedback(registration: registration, message: "Reminder created", date: .now)
+            let working = AIActivityRecord(id: "heartbeat:preview", registration: registration, kind: .heartbeat, state: .running, title: "Heartbeat", message: "Email review", progress: 0.4)
+            let sheet = VStack(spacing: 14) {
+                AIActivityPill(store: AIActivityStore(), registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
+                AIActivityPill(store: AIActivityStore(), registration: registration, current: working, palette: palette, openChat: {}, openDestination: { _ in })
+                AIActivityPill(store: AIActivityStore(), registration: registration, feedback: done, palette: palette, openChat: {}, openDestination: { _ in })
+                AIActivityPill(store: attention, registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
+            }.padding(.horizontal, 30).padding(.vertical, 14).background(palette[.sidebar])
+            let suite = "threepo-design-pills-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+            defaults.set(WorkspaceMotion.reduced.rawValue, forKey: WorkspaceStyleKey.motion)
+            let hosting = NSHostingView(rootView: sheet.defaultAppStorage(defaults))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 228), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false; window.contentView = hosting
+            window.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+            window.orderFront(nil)
+            try? await Task.sleep(for: .milliseconds(600))
+            hosting.layoutSubtreeIfNeeded(); hosting.displayIfNeeded()
+            if let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) { hosting.cacheDisplay(in: hosting.bounds, to: bitmap); write(bitmap, "pills-\(mode)") }
+            window.close()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
     }
     private static func write(_ bitmap: NSBitmapImageRep, _ name: String) {
         try? bitmap.representation(using: .png, properties: [:])?.write(to: EvaluationOutput.url("/tmp/missioncontrol-design-" + name + ".png"), options: .atomic)
