@@ -4,6 +4,7 @@ import CoreFoundation
     static func main() throws {
         try ReviewMailDedupChecks.run()
         try CrossSourceReviewChecks.run()
+        try ReviewProjectContextChecks.run()
         precondition(ProactiveRules.nativeChangeCue("The Orion review is postponed.",removal:true))
         precondition(ProactiveRules.nativeChangeCue("The Orion report deadline is now 22 October.",removal:false))
         precondition(!ProactiveRules.nativeChangeCue("The Orion review is booked for 21 October.",removal:true))
@@ -229,6 +230,29 @@ import CoreFoundation
         precondition(schemaAccepts([creation]))
         var calendarCreation=creation;calendarCreation["kind"]="calendar";calendarCreation["calendarID"]="calendar_studies"
         precondition(schemaAccepts([calendarCreation]),"Calendar destination is limited to an exact issued writable choice")
+        // Re-dating an exact issued existing project task is its own typed variant (6 Nov).
+        let issuedTask=UUID().uuidString
+        let changeDeclarations=ProactiveResultRules.tools(sourceAliases:["mail_0"],evidenceAliases:["mail_0:primary"],nativeAliases:[],projectAliases:[],earlierAliases:[],confirmationAliases:[],projectTaskAliases:[issuedTask])
+        let changeParameters=(changeDeclarations[0]["tools"] as! [[String:Any]])[0]["parameters"] as! [String:Any]
+        func changeAccepts(_ row:[String:Any])->Bool {
+            let fields=["mailID","kind","message","evidence","evidenceID","title","targetID","newDate","hasTime","connection","draft","replaces","replacementReason","scope","endDate","projectID","calendarID"]
+            var full=Dictionary(uniqueKeysWithValues:fields.map{($0,NSNull() as Any)});full.merge(row){_,new in new}
+            return matches(["suggestions":[],"projectTasks":[full],"handled":[],"resolved":[],"retirements":[]],changeParameters,root:changeParameters)
+        }
+        let redate:[String:Any]=["mailID":"mail_0","kind":"projectChange","message":"Fabrikam agreed a new deadline.","evidenceID":"mail_0:primary","targetID":issuedTask,"newDate":"2026-11-17","hasTime":false,"connection":"The same Fabrikam coding test."]
+        precondition(changeAccepts(redate),"An issued existing project task can be re-dated")
+        var unissuedTask=redate;unissuedTask["targetID"]=UUID().uuidString
+        var timedChange=redate;timedChange["newDate"]="2026-11-17T16:00:00Z";timedChange["hasTime"]=true
+        var undatedChange=redate;undatedChange["newDate"]=NSNull()
+        var withoutConnection=redate;withoutConnection["connection"]=NSNull()
+        var creationNoProjects=redate;creationNoProjects["kind"]="projectTask";creationNoProjects["targetID"]=NSNull();creationNoProjects["projectID"]=UUID().uuidString;creationNoProjects["title"]="Task"
+        precondition(!changeAccepts(unissuedTask) && !changeAccepts(timedChange) && !changeAccepts(undatedChange) && !changeAccepts(withoutConnection) && !changeAccepts(creationNoProjects),"Re-dating needs an issued task, a date-only new date and a connection; no unissued project creation")
+        precondition(((changeParameters["properties"] as! [String:[String:Any]])["projectTasks"]?["maxItems"] as? Int) == 24 && ((parameters["properties"] as! [String:[String:Any]])["projectTasks"]?["maxItems"] as? Int) == 24)
+        let noProjects=ProactiveResultRules.tools(sourceAliases:["mail_0"],evidenceAliases:["mail_0:primary"],nativeAliases:[],projectAliases:[],earlierAliases:[],confirmationAliases:[])
+        precondition((((noProjects[0]["tools"] as! [[String:Any]])[0]["parameters"] as! [String:Any])["properties"] as! [String:[String:Any]])["projectTasks"]?["maxItems"] as? Int == 0,"No issued project or task leaves the array empty")
+        let envelopeChange=String(decoding:try JSONSerialization.data(withJSONObject:["suggestions":[],"projectTasks":[redate],"handled":[],"resolved":[],"retirements":[]]),as:UTF8.self)
+        let completedChange=try completed(envelopeChange)
+        precondition(completedChange.contains("projectChange"),"The typed envelope accepts a re-dating in projectTasks")
         calendarCreation["calendarID"]="calendar_unissued";precondition(!schemaAccepts([calendarCreation]))
         calendarCreation["calendarID"]=NSNull();precondition(schemaAccepts([calendarCreation]),"An ambiguous or missing purpose retains the local native default")
         var reminderDestination=creation;reminderDestination["calendarID"]="calendar_studies"

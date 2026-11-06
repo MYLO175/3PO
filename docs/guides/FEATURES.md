@@ -102,7 +102,7 @@ Each card shows three lines: the title, one source line (sender name, account an
 
 Prepared reply drafts are local: review, edit, save and copy them. There is no email or WhatsApp sending. Exact later same-account confirmation can quiet a fully resolved email request while keeping evidence and independent new/sibling actions. It never automatically completes native or project work.
 
-Compound email actions and existing-project deadlines are implemented as separate reviewable suggestions. Complete extraction, natural-language plan quality and sustained native/provider reliability remain open acceptance. [Current Review detail](../architecture/HOW_IT_WORKS.md#14-october-current-review-and-ai-activity-behaviour)
+Compound email actions and existing-project deadlines are implemented as separate reviewable suggestions. Review sees a short map of all your current projects and what each is about, so work that belongs to a project is suggested as a task in it (dated or undated) rather than as an Apple Reminder. When an email extends or sets the deadline of a task you already have, Review offers to change that task's due date (undoable in Projects). Complete extraction, natural-language plan quality and sustained native/provider reliability remain open acceptance. [Current Review detail](../architecture/HOW_IT_WORKS.md#14-october-current-review-and-ai-activity-behaviour)
 
 ## Feedback
 

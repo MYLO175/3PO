@@ -860,7 +860,7 @@ struct CalendarRemovalReviewSession:Identifiable {
             var message:String;var evidence:String
             var date:DiscoveryProposedDate?;var change:DiscoveryDateChange?
             var removal:DiscoveryCalendarRemoval?;var project:DiscoveryProjectTask?;var replyDraft:String?
-            var calendar:[String:String]?
+            var calendar:[String:String]?;var projectChange:DiscoveryProjectTaskChange?
         }
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         let calendar=record.proposedCalendarDestination.map { destination in
@@ -868,7 +868,7 @@ struct CalendarRemovalReviewSession:Identifiable {
             if let provider=destination.providerID {value["providerID"]=provider}
             return value
         }
-        return try? encoder.encode(Approval(id:record.id,registration:record.registration,kind:record.kind,title:record.sourceTitle,message:record.message,evidence:record.evidence,date:record.proposedDate,change:record.proposedChange,removal:record.proposedRemoval,project:record.proposedProjectTask,replyDraft:record.replyDraft,calendar:calendar))
+        return try? encoder.encode(Approval(id:record.id,registration:record.registration,kind:record.kind,title:record.sourceTitle,message:record.message,evidence:record.evidence,date:record.proposedDate,change:record.proposedChange,removal:record.proposedRemoval,project:record.proposedProjectTask,replyDraft:record.replyDraft,calendar:calendar,projectChange:record.proposedProjectChange))
     }
     func currentPreparedApproval(_ record:PADiscovery)->Bool {
         guard let snapshot=preparedApprovalSnapshot(record) else {return false}
@@ -903,6 +903,18 @@ struct CalendarRemovalReviewSession:Identifiable {
         // Source links explain origin; unavailable source metadata cannot veto a human action.
         let links=reference.map{[LifeItemLink(registration:item.registration,conversationID:item.conversationID,from:item.id,relation:.evidence,target:$0)]} ?? []
         _ = try assistant.projects.create([item],receipt:.init(id:"project-suggestion:"+proposal.id,registration:item.registration,result:"Created a human-reviewed " + item.kind.title.lowercased() + ".",itemID:item.id),links:links)
+    }
+    /// Re-dates one exact existing project task. The ordinary revision-checked project save
+    /// keeps the receipt idempotent and leaves Projects' latest-edit Undo available.
+    func savePreparedProjectChange(_ value:LifeItem,baseline:LifeItem,proposal:PADiscovery,additionalValidity:(@MainActor ()->Bool)? = nil,acceptedSnapshot:ReviewPreparedPayload? = nil)throws {
+        guard !writing,(!assistant.busy || (acceptedSnapshot != nil && reviewConversationOwnsAssistant && additionalValidity?() == true)),!assistant.projects.readOnly,value.registration == inference.activeID,
+              value.registration == proposal.registration else {throw LifeWorkspaceFailure.message("Another operation or account change is in progress. Your draft is kept.")}
+        guard additionalValidity?() ?? true else {throw LifeWorkspaceFailure.message("This request stopped before saving.")}
+        if let acceptedSnapshot {guard acceptedPreparedApproval(acceptedSnapshot) else {throw LifeWorkspaceFailure.message("The approved concrete action changed.")}} else {try validatePreparedApproval(proposal)}
+        guard let change=proposal.proposedProjectChange,value.id == baseline.id,value.id == change.task.id,baseline.revision == change.task.revision,value.due == change.newDue else {throw LifeWorkspaceFailure.message("The approved task date change is unavailable.")}
+        guard let current=assistant.projects.items(value.registration,includeTopics:true).first(where:{$0.id == value.id}),current.revision == baseline.revision,current.parentID == change.parentID,current.status != .done,current.status != .archived else {throw LifeWorkspaceFailure.message("This project task changed since you approved it. Reopen it before saving.")}
+        var item=current;item.due=change.newDue
+        _ = try assistant.projects.save(item,expected:baseline.revision,receipt:.init(id:"project-suggestion:"+proposal.id,registration:item.registration,result:"Changed a project task's due date after review.",itemID:item.id))
     }
     func createNativeItem(_ request: NativeCreationRequest, baseline: NativeEditDetails, edited: NativeEditDetails, dateSelected: Bool,additionalValidity:(@MainActor ()->Bool)? = nil,acceptedSnapshot:ReviewPreparedPayload? = nil) async throws {
         #if DEBUG

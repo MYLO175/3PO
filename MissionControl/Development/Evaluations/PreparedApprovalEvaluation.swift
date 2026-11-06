@@ -55,6 +55,34 @@ import Foundation
         checks["project description revision does not block task approval"]=model.assistant.projects.items(record.registration,includeTopics:true).contains{$0.id == item.id && $0.parentID == parent.id}
         do {try model.savePreparedProjectItem(item,proposal:proposal);checks["project receipt prevents approval replay"]=false}
         catch {checks["project receipt prevents approval replay"]=true}
+        // Re-dating one exact existing task (6 Nov): only its due date changes, the receipt
+        // prevents replay, a stale revision blocks it and Projects' Undo restores it.
+        var codingTest=LifeItem(registration:record.registration,kind:.task,title:"Fictional coding test",parentID:parent.id,notes:"Fictional test notes")
+        codingTest=try model.assistant.projects.save(codingTest,expected:nil)
+        var redate=record;redate.id=UUID().uuidString;redate.kind="projectChange";redate.proposedProjectTask=nil
+        redate.proposedProjectChange = .init(task:.init(id:codingTest.id,revision:codingTest.revision,title:codingTest.title),parentID:parent.id,oldDue:nil,newDue:"2026-11-17",connection:"The same fictional coding test")
+        try model.proactive.seedAdviceFixture([redate],model:model)
+        redate=model.proactive.state.records[0]
+        var redated=codingTest;redated.due="2026-11-17"
+        try model.savePreparedProjectChange(redated,baseline:codingTest,proposal:redate)
+        let afterChange=model.assistant.projects.items(record.registration,includeTopics:true).first{$0.id == codingTest.id}
+        checks["approved task re-dating changes only its due date"]=afterChange?.due == "2026-11-17" && afterChange?.title == codingTest.title && afterChange?.notes == codingTest.notes && afterChange?.parentID == parent.id && afterChange?.status == codingTest.status && model.assistant.projects.receipt("project-suggestion:"+redate.id,registration:record.registration)?.itemID == codingTest.id
+        checks["completed task re-dating shows as done"]=model.reviewDiscoveryCompleted(redate)
+        do {try model.savePreparedProjectChange(redated,baseline:codingTest,proposal:redate);checks["task re-dating receipt prevents replay"]=false}
+        catch {checks["task re-dating receipt prevents replay"]=model.assistant.projects.items(record.registration,includeTopics:true).first{$0.id == codingTest.id}?.revision == afterChange?.revision}
+        try model.assistant.projects.undo(record.registration)
+        let undone=model.assistant.projects.items(record.registration,includeTopics:true).first{$0.id == codingTest.id}
+        checks["Projects Undo restores the re-dated task"]=undone?.due == nil && undone?.title == codingTest.title
+        if let undone {
+            var stale=redate;stale.id=UUID().uuidString
+            try model.proactive.seedAdviceFixture([stale],model:model)
+            var edited=undone;edited.notes="Edited after the suggestion"
+            edited=try model.assistant.projects.save(edited,expected:undone.revision)
+            checks["edited task hides its stale re-dating card"] = !model.proactive.visible(model.proactive.state.records[0],model:model)
+            var staleDated=codingTest;staleDated.due="2026-11-17"
+            do {try model.savePreparedProjectChange(staleDated,baseline:codingTest,proposal:model.proactive.state.records[0]);checks["stale task revision blocks re-dating"]=false}
+            catch {checks["stale task revision blocks re-dating"]=model.assistant.projects.items(record.registration,includeTopics:true).first{$0.id == codingTest.id}?.due == nil}
+        } else {checks["Projects Undo restores the re-dated task"]=false}
         var unavailable=proposal;unavailable.id=UUID().uuidString
         try model.proactive.seedAdviceFixture([unavailable],model:model)
         var invalidDestination=item;invalidDestination.id=UUID();invalidDestination.title="Second fictional report";invalidDestination.parentID=UUID()

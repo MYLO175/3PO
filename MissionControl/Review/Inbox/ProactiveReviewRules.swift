@@ -12,6 +12,7 @@ enum ProactiveReviewRules {
         case "reminder":return !record.needsDateClarification && (record.proposedDate == nil || record.proposedDate?.valid == true)
         case "project":return true
         case "projectTask":return record.proposedProjectTask != nil
+        case "projectChange":return record.proposedProjectChange.map{DiscoveryProposedDate(start:$0.newDue,hasTime:false,timeZoneID:TimeZone.current.identifier).valid} == true
         case "reply":return record.replyDraft.map{!$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty} == true
         default:return false
         }
