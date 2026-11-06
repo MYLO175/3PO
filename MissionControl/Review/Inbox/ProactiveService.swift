@@ -387,18 +387,19 @@ struct ProactiveReviewContext {
                 // Targeted workspace selection precedes the bounded projection. Never let
                 // unrelated first-created folders crowd out the relevant existing space.
                 let lifeItems=assistant.projects.items(registration,includeTopics:true)
-                let query=(emails.map{$0.0.subject+" "+($0.1.actionEvidence ?? [$0.1.evidence]).joined(separator:" ")}+whatsapp.map(\.text)+earlier.values.map{($0.sourceTitle ?? "")+" "+$0.evidence}).joined(separator:" ").lowercased()
-                func score(_ item:LifeItem)->Int {
-                    let terms=Set(item.title.lowercased().components(separatedBy:CharacterSet.alphanumerics.inverted).filter{$0.count > 2 && !["the","and","project","space","task"].contains($0)})
-                    return terms.filter{query.contains($0)}.count
-                }
+                // Senders and summaries often name the employer or module when the subject does not.
+                let query=(emails.flatMap{[$0.0.subject,$0.0.sender,$0.1.summary,$0.1.evidence]+($0.1.actionEvidence ?? [])}+whatsapp.map{$0.chatName+" "+$0.text}+earlier.values.map{($0.sourceTitle ?? "")+" "+$0.evidence}).joined(separator:" ")
                 let priorProjectIDs=Set(earlier.values.compactMap{$0.proposedProjectTask?.target.id})
-                let relevant=lifeItems.filter{!$0.kind.isWork && $0.ownership != "life" && $0.status != .archived && (score($0) > 0 || memoryCapture.workspaceIDs.contains($0.id) || priorProjectIDs.contains($0.id))}.sorted{
-                    let lhs=memoryCapture.workspaceIDs.contains($0.id),rhs=memoryCapture.workspaceIDs.contains($1.id)
-                    if lhs != rhs {return lhs}
-                    return score($0) == score($1) ? $0.id.uuidString < $1.id.uuidString : score($0) > score($1)
-                }.prefix(12)
-                let projectTargets=Dictionary(uniqueKeysWithValues:relevant.map{($0.id.uuidString,DiscoveryProjectTarget(id:$0.id,revision:$0.revision,title:$0.title,conversationID:$0.conversationID))})
+                // Every current human project is mapped with its purpose; matching only orders detail.
+                let spaceItems=lifeItems.filter{!$0.kind.isWork && $0.ownership != "life" && $0.status != .archived}
+                let spaceIDs=Set(spaceItems.map(\.id))
+                let purposes=assistant.memory.enabled ? Dictionary(model.contextSpaceDescriptions(registration:registration,items:spaceItems,records:model.contextKnowledge(registration:registration,includeTopics:false,purpose:contextPurpose,mailAccounts:mailReview?.accountIDs,whatsappReady:memoryWhatsAppReady)).map{($0.id,$0.text)},uniquingKeysWith:{first,_ in first}) : [:]
+                let spaces=spaceItems.map{ReviewProjectContext.Space(id:$0.id,parentID:$0.parentID,title:$0.title,notes:$0.searchableNotes,status:$0.status.rawValue,due:$0.due,about:purposes[$0.id] ?? "")}
+                let children=lifeItems.compactMap{item in item.parentID.flatMap{parent in item.kind.isWork && spaceIDs.contains(parent) ? ReviewProjectContext.Child(parentID:parent,title:item.title,notes:String(item.notes.prefix(400)),done:item.status == .done) : nil}}
+                let relevantIDs=ReviewProjectContext.relevant(spaces,children:children,query:query,pinned:memoryCapture.workspaceIDs.union(priorProjectIDs).intersection(spaceIDs))
+                let relevant=relevantIDs.compactMap{id in spaceItems.first{$0.id == id}}
+                let projectDirectory=ReviewProjectContext.directory(spaces,children:children,relevant:relevantIDs)
+                let projectTargets=Dictionary(uniqueKeysWithValues:spaceItems.map{($0.id.uuidString,DiscoveryProjectTarget(id:$0.id,revision:$0.revision,title:$0.title,conversationID:$0.conversationID))})
                 let parentIDs=Set(relevant.map(\.id))
                 // A relevant nested space is already supplied above. Do not append
                 // it again as a child of another relevant space.
@@ -411,7 +412,8 @@ struct ProactiveReviewContext {
                 let suppliedProjectIDs=Set(lifeRows.compactMap{$0["id"] as? String})
                 let suppliedProjects=Dictionary(uniqueKeysWithValues:projected.filter{suppliedProjectIDs.contains($0.id.uuidString)}.map{($0.id.uuidString,ReviewInferenceGuard.fingerprint($0))})
                 let suppliedProposals=Dictionary(uniqueKeysWithValues:earlier.values.map{($0.id,ReviewInferenceGuard.fingerprint($0))})
-                let issuedProjects=projectTargets.filter{key,_ in lifeRows.contains{($0["id"] as? String) == key}}
+                let issuedProjectIDs=Set((projectDirectory+lifeRows).compactMap{$0["id"] as? String})
+                let issuedProjects=projectTargets.filter{issuedProjectIDs.contains($0.key)}
                 var retirementTargets=Dictionary(uniqueKeysWithValues:targets.map {alias,target in
                     (alias,DiscoveryRetirementEvidence(kind:target.kind,id:target.itemID,revision:target.fingerprint))
                 })
@@ -421,7 +423,7 @@ struct ProactiveReviewContext {
                 input["retirementTargets"]=retirementTargets.keys.sorted().map {alias in
                     ["id":alias,"kind":retirementTargets[alias]!.kind,"parentID":retirementTargets[alias]!.parentID as Any? ?? NSNull()] as [String:Any]
                 }
-                input["lifeStructure"]=["items":lifeRows,"coverage":"Relevant existing human projects and bounded direct child tasks, including completed work. Partial coverage; absence is not proof. Use only supplied project IDs for projectTask suggestions; no background workspace mutations."]
+                input["lifeStructure"]=["projects":projectDirectory,"items":lifeRows,"coverage":"projects maps \(projectDirectory.count) of \(spaceItems.count) current human projects. items adds the most relevant projects with bounded direct child tasks, including completed work; child tasks of other projects are not supplied. Partial coverage; absence is not proof. Use only supplied project IDs for projectTask suggestions; no background workspace mutations."]
                 input["whatsapp"]=whatsapp.enumerated().map { index,item in ["id":"wa_\(index)","chat":item.chatName,"sender":item.sender,"sentByMe":item.sentByMe,"received":item.date.ISO8601Format(),"text":item.text,"quoteEvidence":ProactiveRules.whatsappQuotes(item.text).enumerated().map{["id":"wa_\(index):action_\($0.offset)","quote":$0.element]}] as [String:Any] }
                 input["earlierProposals"]=ProactiveRules.earlierRows(earlier,targets:targets,replaceable:replaceableAliases)
                 input["completedReminders"]=completed.enumerated().map{["id":"completed_\($0.offset)","title":$0.element.item.title,"due":DateRules.reminderDue($0.element.item),"completed":$0.element.completedAt.ISO8601Format()]}
@@ -517,7 +519,7 @@ struct ProactiveReviewContext {
                     #if DEBUG
                     if ["--validate-advice-context","--validate-review-inbox"].contains(where:ProcessInfo.processInfo.arguments.contains),let evaluationInference=self.evaluationInference {return try await evaluationInference(input,selectedModel)}
                     #endif
-                    return try await model.inference.typedResult(input:[["role":"user","content":String(decoding:data,as:UTF8.self)]],instructions:(heartbeat ? ProactiveRules.heartbeatPreparationInstructions : ProactiveRules.preparationInstructions) + " " + ReviewPolicyRules.instructions + " " + ContextPageDependencyRules.instructions + " " + MemoryDependencyRules.instructions + " " + CommitmentRules.instructions + " " + ProactiveRules.changeInstructions + " " + ProactiveRules.removalInstructions + " " + ProactiveRules.actionInstructions + " " + ProactiveRules.preparedMailInstructions + " " + ProactiveRules.evidenceInstructions + " " + ProactiveRules.replacementInstructions + " " + ProactiveRules.retirementInstructions + " " + ProactiveRules.crossSourceInstructions + " " + EmailReviewRules.instructions + " " + EmailResolutionRules.instructions + " " + EmailReviewRules.feedbackInstructions + " " + EmailRelevanceRules.instructions + " " + ReviewAcknowledgementRules.instructions + " " + SourceDateGrounding.instructions + " Calendar start/end and timed reminder due values already contain local times and UTC offsets; do not add the timezone offset again. " + ProactiveResultRules.instructions,tools:tools,model:selectedModel,effort:"medium",purpose:.suggestions)
+                    return try await model.inference.typedResult(input:[["role":"user","content":String(decoding:data,as:UTF8.self)]],instructions:(heartbeat ? ProactiveRules.heartbeatPreparationInstructions : ProactiveRules.preparationInstructions) + " " + ReviewPolicyRules.instructions + " " + ContextPageDependencyRules.instructions + " " + MemoryDependencyRules.instructions + " " + CommitmentRules.instructions + " " + ProactiveRules.changeInstructions + " " + ProactiveRules.removalInstructions + " " + ProactiveRules.actionInstructions + " " + ReviewProjectContext.instructions + " " + ProactiveRules.preparedMailInstructions + " " + ProactiveRules.evidenceInstructions + " " + ProactiveRules.replacementInstructions + " " + ProactiveRules.retirementInstructions + " " + ProactiveRules.crossSourceInstructions + " " + EmailReviewRules.instructions + " " + EmailResolutionRules.instructions + " " + EmailReviewRules.feedbackInstructions + " " + EmailRelevanceRules.instructions + " " + ReviewAcknowledgementRules.instructions + " " + SourceDateGrounding.instructions + " Calendar start/end and timed reminder due values already contain local times and UTC offsets; do not add the timezone offset again. " + ProactiveResultRules.instructions,tools:tools,model:selectedModel,effort:"medium",purpose:.suggestions)
                 }
                 let result=try await infer()
                 try Task.checkCancellation()
