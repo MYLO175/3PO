@@ -52,28 +52,28 @@ extension DesignPreview {
         }
         await renderPills()
     }
-    /// The pill at rest, working, done and needing you, on the toolbar colour, for both modes.
+    /// Every pill look at rest, done and needing you, on the toolbar colour, for both modes.
     @MainActor private static func renderPills() async {
         for mode in ["light", "dark"] {
             var colours = WorkspaceColorOverrides(); colours.profiles = WorkspaceColorTheme.threePO.profiles
             let palette = WorkspacePalette.resolved(raw: colours.encoded, mode: mode, theme: "warm", accent: "sage")
             let registration = "design-preview", attention = AIActivityStore()
             attention.upsert(AIActivityRecord(id: "review:preview", registration: registration, kind: .review, state: .needsAnswer, title: "Dentist", message: "Is this the right dentist?"))
-            let working = AIActivityRecord(id: "heartbeat:preview", registration: registration, kind: .heartbeat, state: .running, title: "Heartbeat", message: "Email review", progress: 0.4)
-            let pills = VStack(spacing: 0) {
-                AIActivityPill(store: AIActivityStore(), registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
-                    .frame(height: WorkspaceChrome.toolbarItemHeight)
-                AIActivityPill(store: AIActivityStore(), registration: registration, current: working, palette: palette, openChat: {}, openDestination: { _ in })
-                    .frame(height: WorkspaceChrome.toolbarItemHeight)
-                AIActivityPill(store: AIActivityStore(), registration: registration, feedback: AIActivityFeedback(registration: registration, message: "Reminder created", date: .now), palette: palette, openChat: {}, openDestination: { _ in })
-                    .frame(height: WorkspaceChrome.toolbarItemHeight)
-                AIActivityPill(store: attention, registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
-                    .frame(height: WorkspaceChrome.toolbarItemHeight)
-            }.padding(.horizontal, 30).padding(.vertical, 10).background(palette[.sidebar])
+            let done = AIActivityFeedback(registration: registration, message: "Reminder created", date: .now)
+            let sheet = Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 0) {
+                ForEach(AIActivityPillLook.allCases) { look in
+                    GridRow {
+                        Text(look.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette[.text]).frame(width: 130, alignment: .leading)
+                        AIActivityPill(store: AIActivityStore(), registration: registration, palette: palette, openChat: {}, openDestination: { _ in }, look: look).fixedSize()
+                        AIActivityPill(store: AIActivityStore(), registration: registration, feedback: done, palette: palette, openChat: {}, openDestination: { _ in }, look: look).fixedSize()
+                        AIActivityPill(store: attention, registration: registration, palette: palette, openChat: {}, openDestination: { _ in }, look: look).fixedSize()
+                    }.frame(height: WorkspaceChrome.toolbarItemHeight)
+                }
+            }.padding(.horizontal, 26).padding(.vertical, 14).background(palette[.sidebar])
             let suite = "threepo-design-pills-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
             defaults.set(WorkspaceMotion.reduced.rawValue, forKey: WorkspaceStyleKey.motion)
-            let hosting = NSHostingView(rootView: pills.defaultAppStorage(defaults))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 228), styleMask: [.borderless], backing: .buffered, defer: false)
+            let hosting = NSHostingView(rootView: sheet.defaultAppStorage(defaults))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 392), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.contentView = hosting
             window.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
             window.orderFront(nil)
@@ -102,6 +102,7 @@ private struct DesignPreviewContent: View {
     @State private var store = AIActivityStore()
     @State private var feedbackDate = Date.now
     @State private var feedbackMessage = "Reminder created"
+    @State private var look = AIActivityPillLook.softGlow
     private let registration = "design-preview"
     private var scheme: ColorScheme { appearance == "dark" ? .dark : appearance == "light" ? .light : systemScheme }
     private var palette: WorkspacePalette { .resolved(raw: colours, mode: scheme == .dark ? "dark" : "light", theme: "warm", accent: "sage") }
@@ -129,6 +130,7 @@ private struct DesignPreviewContent: View {
                             Button("Needs you") { set(.attention) }
                         }.buttonStyle(.borderless)
                     }.padding(.vertical, 6)
+                    Picker("Pill look", selection: $look) { ForEach(AIActivityPillLook.allCases) { Text($0.title).tag($0) } }
                     Text("The pill, Calendar and Reminders are the real ones, fed made-up data. Reminders are look-only here.").font(.caption).foregroundStyle(.secondary)
                 }
                 AppearanceSettings()
@@ -139,7 +141,7 @@ private struct DesignPreviewContent: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 AIActivityPill(store: store, registration: registration, current: current, feedback: feedback, palette: palette,
-                               openChat: {}, openDestination: { _ in }, busy: mood == .thinking)
+                               openChat: {}, openDestination: { _ in }, busy: mood == .thinking, look: look)
                     .frame(height: WorkspaceChrome.toolbarItemHeight, alignment: .center)
             }.sharedBackgroundVisibility(.hidden)
         }
