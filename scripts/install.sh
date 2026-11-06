@@ -32,6 +32,7 @@ installed="$HOME/Applications/3PO.app"
 support="$HOME/Library/Application Support/Mission Control"
 helper_support="$HOME/Library/Application Support/$bundle_id"
 backups="$HOME/Library/Application Support/3PO Development Backups"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 commit="$(git rev-parse --short HEAD)"
 [[ -n "$label" ]] || label="$(git branch --show-current | sed 's|.*/||')"
 backup="$backups/$(date +%Y%m%d-%H%M%S)-$label"
@@ -64,22 +65,27 @@ if pgrep -f "$installed/Contents/MacOS/3PO" >/dev/null; then
   pgrep -f "$installed/Contents/MacOS/3PO" >/dev/null && fail "3PO did not quit within a minute; nothing was changed"
 fi
 
-# 4. Back up records, helper data, preferences and the current app, then verify the copy.
+# 4. Back up records, helper data and preferences, then verify the copy. Helper
+# data leaves out the old app copies in AppBackups and the rebuildable Graphiti
+# runtime, which would otherwise add about 2.3 GB to every backup.
 mkdir -p "$backup"
 python3 scripts/packaging/record-digest.py "$support/Dashboard.store" > "$backup/before.json"
 [[ -d "$support" ]] && ditto "$support" "$backup/application-support"
-[[ -d "$helper_support" ]] && ditto "$helper_support" "$backup/helper-support"
+[[ -d "$helper_support" ]] && rsync -a --exclude /AppBackups --exclude /Graphiti/runtime "$helper_support/" "$backup/helper-support/"
 defaults export "$bundle_id" "$backup/preferences.plist"
-[[ -d "$installed" ]] && ditto "$installed" "$backup/previous-3PO.app"
 [[ -d "$support" ]] && { diff -rq "$support" "$backup/application-support" >/dev/null || fail "record backup differs from the original; nothing was replaced"; }
 
-# 5. Stage beside the destination and swap.
+# 5. Stage beside the destination and swap. The replaced app becomes the
+# backup's previous-3PO.app; it is unregistered so notifications and Open With
+# never pick a backup copy, which shares the bundle ID.
 staging="$HOME/Applications/.3PO-staging.app"
 rm -rf "$staging"
 ditto "$candidate" "$staging"
 codesign --verify --deep --strict "$staging" || fail "staged copy signature is invalid; the installed app is unchanged"
-[[ -d "$installed" ]] && mv "$installed" "$backup/retired-3PO.app"
+[[ -d "$installed" ]] && mv "$installed" "$backup/previous-3PO.app"
 mv "$staging" "$installed"
+[[ -d "$backup/previous-3PO.app" ]] && { "$lsregister" -u "$backup/previous-3PO.app" || true; }
+"$lsregister" -f "$installed" || true
 
 # 6. Verify the installation before any launch.
 codesign --verify --deep --strict "$installed" || fail "installed signature is invalid; restore from $backup/previous-3PO.app"
@@ -89,5 +95,15 @@ cmp -s "$backup/before.json" "$backup/after-install.json" || fail "saved records
 cat > "$backup/installation.json" <<JSON
 {"installed": "$installed", "candidate": "$candidate", "configuration": "$kind", "sourceCommit": "$(git rev-parse HEAD)", "recordsUnchangedBeforeLaunch": true, "signatureVerified": true}
 JSON
+
+# 7. Keep app copies in the three newest backups only. Older backups keep their
+# records, preferences and reports; their app copies go to the Trash.
+dated=("$backups"/<->-<->-*(N/))
+for old in "${dated[@]:0:$(( ${#dated} > 3 ? ${#dated} - 3 : 0 ))}"; do
+  for app in "$old"/previous-3PO.app(N/) "$old"/retired-3PO.app(N/); do
+    "$lsregister" -u "$app" || true
+    trash "$app" || print -u2 -- "Could not move $app to the Trash"
+  done
+done
 print -- "Installed $kind build of $commit. Backup and verification: $backup"
 if (( launch )); then open "$installed"; print -- "Launched. Check that one normal 3PO process is running."; fi

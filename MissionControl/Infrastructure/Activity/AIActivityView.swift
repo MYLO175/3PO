@@ -43,6 +43,10 @@ struct AIActivityPill: View {
         let successColour=scheme == .dark ? Color(red:0.44,green:0.83,blue:0.55) : Color(red:0.10,green:0.43,blue:0.22)
         let needsYou=active == nil && (displayed?.needsAttention == true || store.error != nil)
         let statusColour:Color=success ? successColour : failed || needsYou ? .red : palette[.text]
+        let tint:Color=success ? successColour : failed || attention ? .red : palette[.accent]
+        let dark=scheme == .dark
+        let outcome=success || failed || attention
+        let glass=surface == WorkspaceSurface.glass.rawValue
         let progress:Double?=nil
         let mood:VoiceBars.Mood=active.map{$0.kind == .heartbeat ? .working($0.progress) : .thinking} ?? (busy ? .thinking : success ? .done : failed || needsYou || attention ? .attention : .ready)
         let message=store.error ?? confirmation.map{PAProse.display($0.message)} ?? displayed.map{AIActivityPresentation.message($0,compact:true)} ?? "3PO is ready"
@@ -95,10 +99,17 @@ struct AIActivityPill: View {
         }
         .padding(.horizontal,4)
         .padding(.vertical,2)
-        .background(success ? successColour.opacity(0.08) : .clear, in: Capsule())
-        .background(palette[.widget].opacity(surface == WorkspaceSurface.glass.rawValue ? 0.62 : 0.92), in: Capsule())
-        .background(surface == WorkspaceSurface.glass.rawValue ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: Capsule())
-        .overlay(Capsule().stroke(success ? successColour.opacity(0.4) : failed || attention ? Color.red.opacity(0.45) : palette[.text].opacity(0.13), lineWidth: 0.75))
+        // A wash of the theme accent (or the outcome colour) over the widget colour, like the widgets' own tint,
+        // so the pill stands apart from the toolbar without a glow. Circular capsules: a continuous capsule's
+        // border draws a stray vertical line at each end.
+        .background {
+            ZStack {
+                if glass { Capsule(style: .circular).fill(.ultraThinMaterial) }
+                Capsule(style: .circular).fill(palette[.widget].opacity(glass ? 0.62 : 0.92))
+                Capsule(style: .circular).fill(LinearGradient(colors:[tint.opacity(outcome ? 0.08 : dark ? 0.11 : 0.08),tint.opacity(outcome ? 0.08 : dark ? 0.08 : 0.06)],startPoint:.top,endPoint:.bottom))
+            }
+        }
+        .overlay(Capsule(style: .circular).strokeBorder(outcome ? tint.opacity(success ? 0.4 : 0.45) : palette[.text].opacity(0.13),lineWidth:0.75))
         .task(id:expiry) {
             guard let expiry else {return}
             let remaining=expiry.timeIntervalSinceNow

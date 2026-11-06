@@ -96,7 +96,7 @@ Use native/model tiers only for their documented effects and authorised scope. T
 
 ## Updating an existing installation
 
-`scripts/install.sh [--dry-run] [--launch] [path/to/3PO.app]` does this end to end: it checks the candidate's identity and signature, refuses if another 3PO copy is running, quits the installed app, backs up its records, helper data, preferences and previous app under `~/Library/Application Support/3PO Development Backups/`, swaps the app atomically and confirms that the saved records are byte-identical before any launch. Without a path it installs the Release product of `MISSIONCONTROL_BUILD_ROOT`.
+`scripts/install.sh [--dry-run] [--launch] [path/to/3PO.app]` does this end to end: it checks the candidate's identity and signature, refuses if another 3PO copy is running, quits the installed app, backs up its records, helper data (without old app copies and the Graphiti runtime), preferences and previous app under `~/Library/Application Support/3PO Development Backups/`, swaps the app atomically and confirms that the saved records are byte-identical before any launch. Backup app copies are unregistered from Launch Services, and only the three newest backups keep one; older backups keep their records and reports. Without a path it installs the Release product of `MISSIONCONTROL_BUILD_ROOT`.
 
 Quit the existing app and make a recoverable backup of its complete store and supporting files before replacing it. Preserve the bundle, registration, helper and Keychain identities. Verify the replacement's signature and saved records, and run only one normal copy against personal data.
 

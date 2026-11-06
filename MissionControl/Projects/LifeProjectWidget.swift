@@ -715,7 +715,7 @@ struct LifeItemEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text((expected == nil ? "New " : "Edit ") + item.kind.title.lowercased()).font(.title2.weight(.semibold))
             Form {
-                TextField("Name", text: $item.title)
+                TextField("Name", text: $item.title.withoutSpaceMarker)
                 Picker("Type", selection: Binding(get: { item.kind.workspaceKind }, set: { kind in
                     // Opening an old course/project as a space keeps its exact memory association.
                     if kind != item.kind.workspaceKind { item.kind = kind }
@@ -736,7 +736,7 @@ struct LifeItemEditor: View {
                 }
                 Toggle("Deadline", isOn: $dueEnabled)
                 if dueEnabled { DatePicker("Due", selection: $dueDate, displayedComponents: .date) }
-                TextField("Estimate (minutes, optional)", text: $estimate)
+                TextField("Estimate (minutes, optional)", text: $estimate.withoutSpaceMarker)
                 Menu {
                     ForEach(LifeArea.allCases.filter { $0 != .unsorted }) { area in
                         Toggle(area.title, isOn: Binding(get: { item.areas.contains(area) }, set: { selected in
@@ -744,8 +744,8 @@ struct LifeItemEditor: View {
                         }))
                     }
                 } label: { LabeledContent("Life areas", value: item.areas.isEmpty ? "None" : item.areas.map(\.title).joined(separator: ", ")) }
-                TextField("Notes", text: $item.notes, axis: .vertical).lineLimit(4...8)
-            }.formStyle(.grouped).disabled(saving)
+                TextField("Notes", text: $item.notes.withoutSpaceMarker, axis: .vertical).lineLimit(4...8)
+            }.formStyle(.grouped).disabled(saving).background(TrailingSpaceDisplay())
             if item.kind.isWork { Text("Project tasks are separate from Apple Reminders.").font(.caption).foregroundStyle(.secondary) }
             if let error { Text(error).foregroundStyle(.orange).font(.callout) }
             HStack { Button("Cancel", action: close).keyboardShortcut(.cancelAction).disabled(saving); Spacer(); Button("Save") { Task {await save()} }.keyboardShortcut(.defaultAction).disabled(saving || item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || item.registration != model.inference.activeID) }
@@ -771,6 +771,70 @@ struct LifeItemEditor: View {
             _ = try model.assistant.projects.save(item, expected: expected)
             model.projectPlacement.check(model);close()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Right-aligned form fields hang trailing spaces past their edge, so a typed space shows only
+/// once the next letter arrives. While a field in this window is edited, an invisible zero-width
+/// non-joiner after its trailing spaces makes them count, so the text moves at once; it goes as
+/// soon as more text follows. Bind the fields with `.withoutSpaceMarker` so it is never stored.
+struct TrailingSpaceDisplay: NSViewRepresentable {
+    static let marker = "\u{200C}"
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+    static func dismantleNSView(_ view: Probe, coordinator: ()) { view.stop() }
+    final class Probe: NSView {
+        private var observers: [NSObjectProtocol] = []
+        private var editing: [NSObjectProtocol] = []
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow(); stop()
+            guard window != nil else { return }
+            observers = [NotificationCenter.default.addObserver(forName: NSText.didBeginEditingNotification, object: nil, queue: nil) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let editor = note.object as? NSTextView, editor.isFieldEditor, editor.window === self.window, let storage = editor.textStorage else { return }
+                    self.editing.forEach(NotificationCenter.default.removeObserver)
+                    self.editing = [
+                        NotificationCenter.default.addObserver(forName: NSTextStorage.willProcessEditingNotification, object: storage, queue: nil) { [weak editor] _ in
+                            MainActor.assumeIsolated { if let editor { Probe.mark(editor) } }
+                        },
+                        NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: editor, queue: nil) { [weak editor] _ in
+                            MainActor.assumeIsolated { if let editor { Probe.keepCaretBeforeMarker(editor) } }
+                        },
+                    ]
+                }
+            }]
+        }
+        func stop() { (observers + editing).forEach(NotificationCenter.default.removeObserver); observers = []; editing = [] }
+        /// A marker follows a space, or is left at the end after a letter was typed before it.
+        private static func isMarker(_ text: NSString, _ index: Int) -> Bool {
+            index > 0 && text.character(at: index) == 0x200C && (text.character(at: index - 1) == 0x20 || index == text.length - 1)
+        }
+        /// Keeps exactly one marker, at the end, when the text ends in a space, and none elsewhere.
+        static func mark(_ editor: NSTextView) {
+            guard let storage = editor.textStorage, storage.editedMask.contains(.editedCharacters), !editor.hasMarkedText() else { return }
+            let text = storage.string as NSString
+            let markers = (0..<text.length).filter { isMarker(text, $0) }
+            let wanted = (0..<text.length).last { !markers.contains($0) }.map { text.character(at: $0) == 0x20 } ?? false
+            if wanted ? markers == [text.length - 1] : markers.isEmpty { return }
+            for index in markers.reversed() { storage.deleteCharacters(in: NSRange(location: index, length: 1)) }
+            if wanted { storage.append(NSAttributedString(string: marker, attributes: storage.attributes(at: storage.length - 1, effectiveRange: nil))) }
+        }
+        /// A caret after the marker would make Delete remove the invisible marker instead of the space.
+        static func keepCaretBeforeMarker(_ editor: NSTextView) {
+            let text = editor.string as NSString, selection = editor.selectedRange()
+            guard isMarker(text, text.length - 1), NSMaxRange(selection) == text.length else { return }
+            editor.setSelectedRange(NSRange(location: min(selection.location, text.length - 1), length: max(0, selection.length - 1)))
+        }
+    }
+}
+extension Binding where Value == String {
+    /// Drops the marker `TrailingSpaceDisplay` shows after spaces before the text is stored.
+    var withoutSpaceMarker: Binding<String> {
+        Binding(get: { wrappedValue }, set: { value in
+            let text = value.replacingOccurrences(of: " " + TrailingSpaceDisplay.marker, with: " ")
+            wrappedValue = text.hasSuffix(TrailingSpaceDisplay.marker) ? (text as NSString).substring(to: (text as NSString).length - 1) : text
+        })
     }
 }
 
