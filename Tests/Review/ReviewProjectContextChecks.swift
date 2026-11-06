@@ -80,7 +80,8 @@ enum ReviewProjectContextChecks {
         precondition(moved[0].proposedProjectChange?.oldDue == "2026-11-10","An extension may replace an existing task date")
         let restatedRows=try decode([row(undated)],restated)
         precondition(restatedRows.count == 1,"Adding a missing date needs no change wording")
-        rejected([row(dated)],restated,"Replacing an existing date needs change or extension wording")
+        let replaced=try decode([row(dated)],restated)
+        precondition(replaced.count == 1 && replaced[0].proposedProjectChange?.oldDue == "2026-11-10","Replacing a date needs no change wording; the human judges it")
         rejected([row(dated,["newDate":"2026-11-10"])],extended,"An unchanged date is not a proposal")
         rejected([row(undated,["hasTime":true,"newDate":"2026-11-17T16:00:00Z"])],extended,"Project task dates stay date-only")
         rejected([row(undated,["targetID":UUID().uuidString])],extended,"Only issued existing tasks can be re-dated")
@@ -89,6 +90,5 @@ enum ReviewProjectContextChecks {
         rejected([row(undated,["newDate":NSNull()])],extended,"A re-dating needs its new date")
         let history=ProactiveRules.earlierRows(["review_0":added[0]],targets:[:])
         precondition(history[0]["targetID"] as? String == undated.task.id.uuidString && history[0]["proposedDate"] as? String == "2026-11-17","Reconsideration sees the exact task and proposed date")
-        precondition(ProactiveRules.projectChangeCue("The deadline has been extended.") && ProactiveRules.projectChangeCue("Your test is now due 20 November.") && !ProactiveRules.projectChangeCue("Your coding test is on 17 November."))
     }
 }
