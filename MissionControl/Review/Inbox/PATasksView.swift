@@ -31,7 +31,7 @@ extension DashboardModel {
     }
     func reviewDiscoveryCompleted(_ item:PADiscovery)->Bool {
         if item.nativeTarget != nil {return item.reviewState == "approved"}
-        if ["project","projectTask"].contains(item.kind) {return !assistant.projects.readOnly && assistant.projects.receipt("project-suggestion:"+item.id,registration:item.registration) != nil}
+        if ["project","projectTask","projectChange"].contains(item.kind) {return !assistant.projects.readOnly && assistant.projects.receipt("project-suggestion:"+item.id,registration:item.registration) != nil}
         return reviewCreationClaim(item)?.receipt != nil
     }
     var reviewInbox:ReviewInboxProjection {preparedReview.value(self)}
@@ -109,7 +109,7 @@ struct PATasksView: View {
             content()
         }.padding(16).frame(width:420,alignment:.leading).fixedSize(horizontal:false,vertical:true)
     }
-    private func discoveryConnection(_ item:PADiscovery)->String? {item.proposedChange?.connection ?? item.proposedProjectTask?.connection}
+    private func discoveryConnection(_ item:PADiscovery)->String? {item.proposedChange?.connection ?? item.proposedProjectTask?.connection ?? item.proposedProjectChange?.connection}
     @ViewBuilder private func backgroundUpdate(_ item:PADiscovery,emailTitle:String)->some View {
         VStack(alignment:.leading,spacing:4) {
             if let title=discoveryTitle(item),title != emailTitle {Text(title).font(.callout.weight(.semibold))}
@@ -118,7 +118,7 @@ struct PATasksView: View {
         }
     }
     private func discoveryCardTitle(_ item:PADiscovery,details:ReviewSourceDetails?)->String {
-        item.proposedChange?.target.title ?? item.proposedRemoval?.target.title ?? discoveryTitle(item) ?? details?.title ?? details?.location ?? "Review suggestion"
+        item.proposedChange?.target.title ?? item.proposedRemoval?.target.title ?? item.proposedProjectChange?.task.title ?? discoveryTitle(item) ?? details?.title ?? details?.location ?? "Review suggestion"
     }
     @ViewBuilder private func discoveryCard(_ item:PADiscovery,showsActionEntry:Bool)->some View {
         let details=model.preparedSourceDetails(item)
@@ -135,6 +135,7 @@ struct PATasksView: View {
                 Label(dateLabel(removal.target.start,hasTime:removal.target.hasTime,fallback:"No date") + " · only this occurrence",systemImage:"calendar.badge.minus").font(.caption).foregroundStyle(.secondary)
             }
             if let project=item.proposedProjectTask {Label("Task in " + project.target.title,systemImage:"folder").font(.caption).foregroundStyle(.secondary)}
+            if let change=item.proposedProjectChange {Label("Project task · " + dateLabel(change.oldDue.flatMap{DiscoveryProposedDate(start:$0,hasTime:false,timeZoneID:TimeZone.current.identifier).date()},hasTime:false,fallback:change.oldDue ?? "No date") + " → " + dateLabel(DiscoveryProposedDate(start:change.newDue,hasTime:false,timeZoneID:TimeZone.current.identifier).date(),hasTime:false,fallback:change.newDue),systemImage:"folder.badge.gearshape").font(.caption).foregroundStyle(.secondary)}
             if let date=item.proposedDate {Label(dateLabel(date.date(),hasTime:date.hasTime,fallback:date.start) + (date.end.map{" to " + dateLabel(date.date($0),hasTime:date.hasTime,fallback:$0)} ?? ""),systemImage:"calendar").font(.caption).foregroundStyle(.secondary)}
             if item.reviewState == "pending" || model.reviewCreationClaim(item).map({$0.receipt == nil}) == true {
                 Label("Save needs checking; it will not be repeated",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)

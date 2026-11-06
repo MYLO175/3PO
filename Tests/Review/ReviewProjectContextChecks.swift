@@ -49,6 +49,46 @@ enum ReviewProjectContextChecks {
         let boundedBytes=try JSONSerialization.data(withJSONObject:bounded).count
         precondition(boundedBytes <= 6000 && bounded.count < 401,"The map stays inside its byte budget")
         precondition(bounded.contains{$0["id"] as? String == applications.id.uuidString},"Relevant projects claim the budget before the rest")
+        try projectChanges()
         print("Review project context checks passed")
+    }
+
+    /// Re-dating one exact issued existing task (6 Nov).
+    static func projectChanges() throws {
+        let undated=DiscoveryProjectTaskTarget(task:.init(id:UUID(),revision:UUID(),title:"Fabrikam coding test"),parentID:UUID(),due:nil)
+        var dated=undated;dated.task.id=UUID();dated.due="2026-11-10"
+        let issued=[undated.task.id.uuidString:undated,dated.task.id.uuidString:dated]
+        let extended=DiscoveryCandidate(alias:"mail_0",mailID:"fabrikam-reply",evidence:"Sure, we can extend your coding test deadline to Tuesday 17 November.",followUpEvidence:"")
+        let restated=DiscoveryCandidate(alias:"mail_0",mailID:"fabrikam-invite",evidence:"Your coding test is on Tuesday 17 November.",followUpEvidence:"")
+        func row(_ target:DiscoveryProjectTaskTarget,_ fields:[String:Any] = [:])->[String:Any] {
+            var value:[String:Any]=["mailID":"mail_0","kind":"projectChange","message":"Fabrikam agreed Tuesday 17 November for the coding test.","evidenceID":"mail_0:primary","targetID":target.task.id.uuidString,"newDate":"2026-11-17","hasTime":false,"connection":"The same Fabrikam coding test in Job Applications."]
+            value.merge(fields){_,new in new};return value
+        }
+        func decode(_ rows:[[String:Any]],_ candidate:DiscoveryCandidate = extended) throws -> [PADiscovery] {
+            try ProactiveRules.decode(String(decoding:try JSONSerialization.data(withJSONObject:["suggestions":rows]),as:UTF8.self),candidates:[candidate],registration:"A",scope:"s",now:.now,projectTasks:issued)
+        }
+        func rejected(_ rows:[[String:Any]],_ candidate:DiscoveryCandidate = extended,_ message:String) {
+            do {_ = try decode(rows,candidate);preconditionFailure(message)} catch {}
+        }
+        let added=try decode([row(undated)])
+        precondition(added.count == 1 && added[0].kind == "projectChange" && added[0].proposedProjectChange == .init(task:undated.task,parentID:undated.parentID,oldDue:nil,newDue:"2026-11-17",connection:"The same Fabrikam coding test in Job Applications."),"A missing task date can be proposed from an exact quote")
+        precondition(added[0].proposedProjectTask == nil && added[0].proposedDate == nil && added[0].nativeTarget == nil,"A re-dating is neither a creation nor a native change")
+        precondition(ProactiveReviewRules.hasSuggestedAction(added[0]),"The card offers the re-dating as an action")
+        let twice=try decode([row(undated),row(undated)])
+        precondition(twice.count == 1,"Identical re-datings of one task collapse")
+        let moved=try decode([row(dated)])
+        precondition(moved[0].proposedProjectChange?.oldDue == "2026-11-10","An extension may replace an existing task date")
+        let restatedRows=try decode([row(undated)],restated)
+        precondition(restatedRows.count == 1,"Adding a missing date needs no change wording")
+        rejected([row(dated)],restated,"Replacing an existing date needs change or extension wording")
+        rejected([row(dated,["newDate":"2026-11-10"])],extended,"An unchanged date is not a proposal")
+        rejected([row(undated,["hasTime":true,"newDate":"2026-11-17T16:00:00Z"])],extended,"Project task dates stay date-only")
+        rejected([row(undated,["targetID":UUID().uuidString])],extended,"Only issued existing tasks can be re-dated")
+        rejected([row(undated,["projectID":undated.parentID.uuidString])],extended,"A re-dating carries no creation destination")
+        rejected([row(undated,["connection":NSNull()])],extended,"A re-dating explains why it is that task")
+        rejected([row(undated,["newDate":NSNull()])],extended,"A re-dating needs its new date")
+        let history=ProactiveRules.earlierRows(["review_0":added[0]],targets:[:])
+        precondition(history[0]["targetID"] as? String == undated.task.id.uuidString && history[0]["proposedDate"] as? String == "2026-11-17","Reconsideration sees the exact task and proposed date")
+        precondition(ProactiveRules.projectChangeCue("The deadline has been extended.") && ProactiveRules.projectChangeCue("Your test is now due 20 November.") && !ProactiveRules.projectChangeCue("Your coding test is on 17 November."))
     }
 }

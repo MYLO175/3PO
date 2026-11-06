@@ -10,6 +10,8 @@ struct ReviewPreparedPayload:Codable,Equatable {
     var nativeRequest:NativeCreationRequest?
     var nativeFields:NativeEditDetails?
     var project:LifeItem?
+    /// The exact existing task a projectChange re-dates; project then holds the edited copy.
+    var projectBaseline:LifeItem? = nil
     var draftEvidence:ReviewDraftEvidence?
     var nativeBaseline:NativeEditDetails?
     var nativeOperation:String?
@@ -45,7 +47,7 @@ struct ReviewPreparedRow:Identifiable {
         guard a.nativeFields == nil,b.nativeFields == nil else {return false}
         if let x=a.project,let y=b.project {
             let notesA=x.notes == a.proposal.evidence ? "" : x.notes,notesB=y.notes == b.proposal.evidence ? "" : y.notes
-            return notesA == notesB && x.registration == y.registration && x.kind == y.kind && x.title == y.title && x.parentID == y.parentID && x.conversationID == y.conversationID && x.due == y.due && x.status == y.status && x.areas == y.areas && x.estimateMinutes == y.estimateMinutes}
+            return a.projectBaseline?.id == b.projectBaseline?.id && notesA == notesB && x.registration == y.registration && x.kind == y.kind && x.title == y.title && x.parentID == y.parentID && x.conversationID == y.conversationID && x.due == y.due && x.status == y.status && x.areas == y.areas && x.estimateMinutes == y.estimateMinutes}
         return a.project == nil && b.project == nil && a.localDraft != nil
     }
     static func reviewRowGroups(_ rows:[ReviewPreparedRow])->[[ReviewPreparedRow]] {
@@ -143,6 +145,15 @@ struct ReviewPreparedRow:Identifiable {
                 row.title="Update: "+session.item.title;row.destination=edited.kind == .event ? "Calendar · Only this occurrence" : session.item.recurring ? "Reminders · Repeating reminder" : "Reminders"
                 let old=session.item.kind == .event ? session.item.start : session.item.due,new=edited.kind == .event ? edited.start : edited.due
                 row.detail=(old?.formatted(date:.abbreviated,time:.shortened) ?? "No date")+" → "+(new?.formatted(date:.abbreviated,time:review.hasTime ? .shortened : .omitted) ?? "No date")+"\n"+record.message
+            } else if let change=record.proposedProjectChange {
+                let items=assistant.projects.items(record.registration,includeTopics:true)
+                guard let current=items.first(where:{$0.id == change.task.id}),current.revision == change.task.revision,current.kind == .task,current.parentID == change.parentID,current.status != .done,current.status != .archived else {throw ActionFailure.message("This project task changed since the suggestion. Ask below for a current alternative.")}
+                var edited=current;edited.due=change.newDue
+                payload.projectBaseline=current;payload.project=edited
+                func day(_ value:String?)->String {value.flatMap{DiscoveryProposedDate(start:$0,hasTime:false,timeZoneID:TimeZone.current.identifier).date()?.formatted(date:.abbreviated,time:.omitted)} ?? value ?? "No date"}
+                row.title="Update: "+current.title
+                row.destination="Task in "+(items.first{$0.id == change.parentID}?.title ?? "project")
+                row.detail=day(change.oldDue)+" → "+day(change.newDue)+"\n"+record.message
             } else if record.kind == "project" {
                 guard let id=UUID(uuidString:record.id),!title.isEmpty else {throw ActionFailure.message("This project needs a concrete name before approval.")}
                 payload.project = .init(id:id,registration:record.registration,kind:.space,title:String(title.prefix(160)),notes:record.evidence,due:record.proposedDate?.localDay)
@@ -192,6 +203,7 @@ struct ReviewPreparedRow:Identifiable {
                 concrete["native"]=object.filter{keys.contains($0.key) && (fields.kind == .event || !["start","end"].contains($0.key))}
             }
             if let item=payload.project,let object=try JSONSerialization.jsonObject(with:encoder.encode(item)) as? [String:Any] {concrete["project"]=object.filter{["id","registration","conversationID","kind","title","parentID","notes","due"].contains($0.key)}}
+            if let baseline=payload.projectBaseline {concrete["projectBaseline"]=["id":baseline.id.uuidString,"revision":baseline.revision.uuidString]}
             let key=try JSONSerialization.data(withJSONObject:concrete,options:[.sortedKeys]).base64EncodedString()
             row.action = .init(id:record.id,title:row.title,destination:row.destination,coalescingKey:key,payload:try encoder.encode(payload))
         } catch {row.error=error.localizedDescription}
@@ -233,6 +245,11 @@ struct ReviewPreparedRow:Identifiable {
                   request.kind != .event || request.suggestedStart != nil else {return false}
             if let chosen=proposal.proposedCalendarDestination {return request.kind == .event && fields.sourceID == chosen.sourceID}
             return true
+        }
+        if let baseline=payload.projectBaseline {
+            guard proposal.kind == "projectChange",let change=proposal.proposedProjectChange,let item=payload.project else {return false}
+            var expected=baseline;expected.due=change.newDue
+            return baseline.id == change.task.id && baseline.revision == change.task.revision && baseline.parentID == change.parentID && baseline.registration == proposal.registration && baseline.kind == .task && item == expected
         }
         if let item=payload.project,let target=proposal.proposedProjectTask?.target {
             return proposal.kind == "projectTask" && item.id == identity && item.kind == .task && item.registration == proposal.registration && item.parentID == target.id && item.conversationID == target.conversationID
@@ -287,6 +304,8 @@ struct ReviewPreparedRow:Identifiable {
             guard valid(),heartbeat.deviceAvailable,session.sources.contains(where:{$0.id == captured.sourceID && $0.writable}),payload.proposal.proposedCalendarDestination.map({chosen in session.sources.contains(where:chosen.matches)}) ?? true else {throw ActionFailure.message("The selected Calendar/list is no longer available or this request stopped.")}
             var edited=captured;edited.itemID=session.item.itemID;edited.occurrenceID=session.item.occurrenceID;edited.modified=session.item.modified;edited.writable=session.item.writable
             try await createNativeItem(request,baseline:session.item,edited:edited,dateSelected:true,additionalValidity:{valid() && self.heartbeat.deviceAvailable},acceptedSnapshot:payload)
+        } else if let baseline=payload.projectBaseline,let item=payload.project {
+            try savePreparedProjectChange(item,baseline:baseline,proposal:payload.proposal,additionalValidity:{valid() && self.heartbeat.deviceAvailable},acceptedSnapshot:payload)
         } else if let item=payload.project {
             try savePreparedProjectItem(item,proposal:payload.proposal,additionalValidity:{valid() && self.heartbeat.deviceAvailable},acceptedSnapshot:payload)
         } else {throw ActionFailure.message("No concrete creation was captured.")}

@@ -68,6 +68,10 @@ struct ReviewDraftEvidence:Codable,Equatable {
             let timed=fields.kind == .event ? !fields.allDay : fields.hasTime
             detail=(old?.formatted(date:.abbreviated,time:timed ? .shortened : .omitted) ?? "No date")+" → "+(new?.formatted(date:.abbreviated,time:timed ? .shortened : .omitted) ?? "No date")+"\n"+detail
         }
+        else if let baseline=payload.projectBaseline,let item=payload.project {
+            func day(_ value:String?)->String {value.flatMap{DiscoveryProposedDate(start:$0,hasTime:false,timeZoneID:TimeZone.current.identifier).date()?.formatted(date:.abbreviated,time:.omitted)} ?? value ?? "No date"}
+            detail=day(baseline.due)+" → "+day(item.due)+"\n"+detail
+        }
         else if let item=payload.project {detail=(item.due.map{"Due "+$0} ?? "No deadline assigned")+"\n"+detail}
         else if let fields=payload.nativeFields {
             if fields.kind == .event {
@@ -122,7 +126,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
             }
             if let old,reviewWork.reserved(old.id,registration:job.scope.registration) {throw ActionFailure.message("An already submitted action cannot be changed or repeated. Its receipts are retained.")}
             let previous=old.flatMap{try? JSONDecoder().decode(ReviewPreparedPayload.self,from:$0.payload)}
-            guard previous?.nativeBaseline == nil,previous?.localDraft == nil else {throw ActionFailure.message("This action affects an existing item or a saved reply. Use its exact item with the ordinary action tools for the human's requested change; do not replace it with a new creation.")}
+            guard previous?.nativeBaseline == nil,previous?.projectBaseline == nil,previous?.localDraft == nil else {throw ActionFailure.message("This action affects an existing item or a saved reply. Use its exact item with the ordinary action tools for the human's requested change; do not replace it with a new creation.")}
             let kind=entry.kind ?? previous?.proposal.kind ?? ""
             let title=(entry.title ?? previous?.proposal.sourceTitle ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
             guard ["calendar","reminder","projectTask","project"].contains(kind),!title.isEmpty,title.count <= 160,

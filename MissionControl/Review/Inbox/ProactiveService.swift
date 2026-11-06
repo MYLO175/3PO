@@ -121,6 +121,10 @@ struct ProactiveReviewContext {
         if let project=record.proposedProjectTask {
             guard model.assistant.projects.items(record.registration,includeTopics:true).contains(where:{$0.id == project.target.id && $0.revision == project.target.revision && !$0.kind.isWork && $0.status != .archived}) else {return false}
         }
+        // A re-dating proposal shows only while its exact unfinished task is unchanged.
+        if let change=record.proposedProjectChange,model.assistant.projects.receipt("project-suggestion:"+record.id,registration:record.registration) == nil {
+            return model.assistant.projects.items(record.registration,includeTopics:true).contains{$0.id == change.task.id && $0.revision == change.task.revision && $0.kind == .task && $0.parentID == change.parentID && $0.status != .done && $0.status != .archived}
+        }
         if let change=record.proposedChange,record.reviewState != "pending",!record.needsDateClarification {
             return change.date() != nil && change.target.matches(events:(model.paOrientation?.calendar ?? model.calendarData).events,reminders:model.reminderData.reminders,excludedCalendars:model.assistant.excludedCalendars,excludedLists:model.assistant.excludedLists)
         }
@@ -414,6 +418,11 @@ struct ProactiveReviewContext {
                 let suppliedProposals=Dictionary(uniqueKeysWithValues:earlier.values.map{($0.id,ReviewInferenceGuard.fingerprint($0))})
                 let issuedProjectIDs=Set((projectDirectory+lifeRows).compactMap{$0["id"] as? String})
                 let issuedProjects=projectTargets.filter{issuedProjectIDs.contains($0.key)}
+                // Only supplied unfinished child tasks may be re-dated, under their exact parent.
+                let issuedProjectTasks=Dictionary(uniqueKeysWithValues:projected.compactMap {item -> (String,DiscoveryProjectTaskTarget)? in
+                    guard item.kind == .task,item.status != .done,item.status != .archived,let parent=item.parentID,spaceIDs.contains(parent),suppliedProjectIDs.contains(item.id.uuidString) else {return nil}
+                    return (item.id.uuidString,.init(task:.init(id:item.id,revision:item.revision,title:item.title,conversationID:item.conversationID),parentID:parent,due:item.due))
+                })
                 var retirementTargets=Dictionary(uniqueKeysWithValues:targets.map {alias,target in
                     (alias,DiscoveryRetirementEvidence(kind:target.kind,id:target.itemID,revision:target.fingerprint))
                 })
@@ -514,7 +523,7 @@ struct ProactiveReviewContext {
                 let removalUpgrades=Dictionary(uniqueKeysWithValues:candidates.map{($0.alias,ProactiveRules.replacementAliases($0,earlier:earlier,permitted:supportedEarlier,removalUpgrade:true))})
                 let changeSources=Set(candidates.filter{ProactiveRules.nativeChangeCue(([$0.evidence,$0.followUpEvidence]+$0.actionEvidence+[$0.sourceText ?? ""]).joined(separator:" "),removal:false)}.map(\.alias))
                 let removalSources=Set(candidates.filter{ProactiveRules.nativeChangeCue(([$0.evidence,$0.followUpEvidence]+$0.actionEvidence+[$0.sourceText ?? ""]).joined(separator:" "),removal:true)}.map(\.alias))
-                let tools=ProactiveResultRules.tools(sourceAliases:sourceAliases,evidenceAliases:evidenceAliases,nativeAliases:Set(handlingTargets.keys),projectAliases:Set(issuedProjects.keys),earlierAliases:Set(earlier.keys),confirmationAliases:Set(emails.indices.map{"mail_\($0)"}+completionEmails.indices.map{"completion_\($0)"}),retirementAliases:Set(retirementTargets.keys),replacementAliases:replaceableAliases,changeSourceAliases:changeSources,removalSourceAliases:removalSources,writableNativeAliases:Set(targets.filter{$0.value.writable}.keys),replacementAliasesBySource:replacementsBySource,removalUpgradeAliasesBySource:removalUpgrades,calendarIDs:Set(issuedCalendars.keys))
+                let tools=ProactiveResultRules.tools(sourceAliases:sourceAliases,evidenceAliases:evidenceAliases,nativeAliases:Set(handlingTargets.keys),projectAliases:Set(issuedProjects.keys),earlierAliases:Set(earlier.keys),confirmationAliases:Set(emails.indices.map{"mail_\($0)"}+completionEmails.indices.map{"completion_\($0)"}),retirementAliases:Set(retirementTargets.keys),replacementAliases:replaceableAliases,changeSourceAliases:changeSources,removalSourceAliases:removalSources,writableNativeAliases:Set(targets.filter{$0.value.writable}.keys),replacementAliasesBySource:replacementsBySource,removalUpgradeAliasesBySource:removalUpgrades,calendarIDs:Set(issuedCalendars.keys),projectTaskAliases:Set(issuedProjectTasks.keys))
                 @MainActor func infer() async throws -> PAResponse {
                     #if DEBUG
                     if ["--validate-advice-context","--validate-review-inbox"].contains(where:ProcessInfo.processInfo.arguments.contains),let evaluationInference=self.evaluationInference {return try await evaluationInference(input,selectedModel)}
@@ -563,7 +572,7 @@ struct ProactiveReviewContext {
                 for (index,item) in whatsapp.enumerated() {diagnosticSources["wa_"+String(index)]=(item.id,item.chatName)}
                 for (alias,item) in earlier {diagnosticSources[alias]=(item.mailID,item.sourceTitle ?? "Earlier suggestion")}
                 let proposalRows=try ProactiveResultRules.validatedRows(response,section:.suggestions,sources:diagnosticSources) {row in
-                    let values=try ProactiveRules.decode(row,candidates:candidates,registration:registration,scope:scope,now:now,targets:targets,earlier:earlier,projects:issuedProjects,calendars:issuedCalendars)
+                    let values=try ProactiveRules.decode(row,candidates:candidates,registration:registration,scope:scope,now:now,targets:targets,earlier:earlier,projects:issuedProjects,calendars:issuedCalendars,projectTasks:issuedProjectTasks)
                     guard values.allSatisfy({Set($0.replaces ?? []).isSubset(of:permittedEarlier) && ReviewInferenceGuard.comparisonDependencies(fresh:whatsappDependencies,replaced:$0.replaces ?? [],prior:earlierChatWindows).count <= MemoryDependencyRules.sourceChatLimit}) else {throw ReviewResultDiagnostic(section:.suggestions,field:.replaces,reason:.invalidReplacement)}
                     return values
                 }
