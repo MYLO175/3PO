@@ -130,7 +130,8 @@ struct LifeProjectInteractivePreview: View {
                 Spacer()
                 Button("Undo project edit") { try? model.assistant.projects.undo(registration) }.disabled(model.assistant.projects.undoDate(registration) == nil)
             }
-            LifeProjectWidget(model:model,configuration:$configuration,previewRegistration:registration)
+            // The dashboard's tile hosts the widget's right-click menu; this stand-in does the same.
+            LifeProjectWidget(model:model,configuration:$configuration,previewRegistration:registration).widgetMenuHost()
         }.padding(20).frame(minWidth:350,minHeight:500)
         .task {
             guard registration.isEmpty, let (identity,_,_,project) = LifeProjectPreview.seed(model) else { return }
