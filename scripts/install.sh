@@ -6,8 +6,8 @@
 #   scripts/install.sh [--dry-run] [--launch] [--label NAME] [PATH/TO/3PO.app]
 #
 # The default candidate is the Release product of MISSIONCONTROL_BUILD_ROOT.
-# --dry-run runs every check and prints the plan without quitting, backing up
-# or copying anything.
+# --launch opens it behind the frontmost app. --dry-run runs every check and
+# prints the plan without quitting, backing up or copying anything.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -106,4 +106,4 @@ for old in "${dated[@]:0:$(( ${#dated} > 3 ? ${#dated} - 3 : 0 ))}"; do
   done
 done
 print -- "Installed $kind build of $commit. Backup and verification: $backup"
-if (( launch )); then open "$installed"; print -- "Launched. Check that one normal 3PO process is running."; fi
+if (( launch )); then open -g "$installed"; print -- "Launched in the background. Check that one normal 3PO process is running."; fi

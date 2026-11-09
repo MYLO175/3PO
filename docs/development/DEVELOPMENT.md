@@ -53,7 +53,7 @@ To try a visible change before it is merged, open a source-free preview:
 ./scripts/preview.sh --preview-calendar-scroll
 ```
 
-[preview.sh](../../scripts/preview.sh) builds Debug into `/private/tmp/3po-preview` (or `MISSIONCONTROL_PREVIEW_ROOT`; `--no-build` reuses it) and opens a copy named **3PO Preview** with its own bundle ID. It runs beside the installed 3PO without sharing its preferences or window, and only the named preview runs. `--preview-calendar-scroll` shows the Calendar widget's continuous week strip with fictional, read-only events and a Wide/Narrow width switch. `--preview-settings-context` opens Settings on its Context page for a fictional account with sample pages in disposable storage.
+[preview.sh](../../scripts/preview.sh) builds Debug into `/private/tmp/3po-preview` (or `MISSIONCONTROL_PREVIEW_ROOT`; `--no-build` reuses it) and opens a copy named **3PO Preview** with its own bundle ID. It opens behind the frontmost app (`--front` brings it forward) and runs beside the installed 3PO without sharing its preferences or window, and only the named preview runs. `--preview-calendar-scroll` shows the Calendar widget's continuous week strip with fictional, read-only events and a Wide/Narrow width switch. `--preview-settings-context` opens Settings on its Context page for a fictional account with sample pages in disposable storage.
 
 ## Choose the right checks
 
@@ -96,7 +96,7 @@ Use native/model tiers only for their documented effects and authorised scope. T
 
 ## Updating an existing installation
 
-`scripts/install.sh [--dry-run] [--launch] [path/to/3PO.app]` does this end to end: it checks the candidate's identity and signature, refuses if another 3PO copy is running, quits the installed app, backs up its records, helper data (without old app copies and the Graphiti runtime), preferences and previous app under `~/Library/Application Support/3PO Development Backups/`, swaps the app atomically and confirms that the saved records are byte-identical before any launch. Backup app copies are unregistered from Launch Services, and only the three newest backups keep one; older backups keep their records and reports. Without a path it installs the Release product of `MISSIONCONTROL_BUILD_ROOT`.
+`scripts/install.sh [--dry-run] [--launch] [path/to/3PO.app]` does this end to end: it checks the candidate's identity and signature, refuses if another 3PO copy is running, quits the installed app, backs up its records, helper data (without old app copies and the Graphiti runtime), preferences and previous app under `~/Library/Application Support/3PO Development Backups/`, swaps the app atomically and confirms that the saved records are byte-identical before any launch. Backup app copies are unregistered from Launch Services, and only the three newest backups keep one; older backups keep their records and reports. Without a path it installs the Release product of `MISSIONCONTROL_BUILD_ROOT`. `--launch` opens the installed app behind the frontmost app.
 
 Quit the existing app and make a recoverable backup of its complete store and supporting files before replacing it. Preserve the bundle, registration, helper and Keychain identities. Verify the replacement's signature and saved records, and run only one normal copy against personal data.
 

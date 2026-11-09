@@ -6,6 +6,10 @@
 #   scripts/preview.sh [--no-build] --preview-calendar-scroll
 #   scripts/preview.sh --preview-widget-sizes --sample   (later flags pass through)
 #   scripts/preview.sh --list                            (every preview copy on this Mac)
+#   scripts/preview.sh --front --preview-...             (bring the copy to the front)
+#
+# The copy opens behind the frontmost app so a session's preview never takes
+# the human's screen or keyboard; --front opens it in front instead.
 #
 # Each copy is named after its branch, "3PO Preview (widget-sizes)" for
 # claude/widget-sizes, or after the branch and flag elsewhere ("main-design"),
@@ -35,10 +39,11 @@ if [[ "${1:-}" == "--list" ]]; then
   exit 0
 fi
 
-build=1; flag=""; extra=()
+build=1; front=0; flag=""; extra=()
 while (( $# )); do
   case "$1" in
     --no-build) build=0 ;;
+    --front) front=1 ;;
     --preview-*) [[ -z "$flag" ]] || { print -u2 -- "Pass one preview flag."; exit 64; }; flag="$1" ;;
     --*) [[ -n "$flag" ]] || { print -u2 -- "Put the preview flag before $1."; exit 64; }; extra+=("$1") ;;
     *) print -u2 -- "Unknown option $1 (previews use --preview-* flags)"; exit 64 ;;
@@ -73,5 +78,6 @@ set_key MissionControlPreviewBranch "${branch:-detached}"
 set_key MissionControlPreviewCommit "$commit"
 set_key MissionControlPreviewFlags "$flag${extra:+ ${extra[*]}}"
 codesign --force --deep -s - "$app" 2>/dev/null
-open -n "$app" --args "$flag" "${extra[@]}"
+background=(-g); (( front )) && background=()
+open -n "${background[@]}" "$app" --args "$flag" "${extra[@]}"
 print -- "Opened $title ($flag${extra:+ ${extra[*]}}, $commit) from $app"
