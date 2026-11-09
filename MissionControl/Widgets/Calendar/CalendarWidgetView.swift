@@ -328,7 +328,33 @@ struct CalendarWidgetView: View {
             }
         }
     }
-    private var agendaView: some View {
+    @ViewBuilder private var agendaView: some View {
+        GeometryReader { geo in
+            let columns = Int((geo.size.width+16)/236)
+            if columns > 1 { agendaColumns(columns) } else { agendaList }
+        }
+    }
+    /// Wide tiles: today, then the next days that have events, side by side; a long column scrolls.
+    private func agendaColumns(_ count: Int) -> some View {
+        let days = (0..<7).map { calendar.date(byAdding:.day,value:$0,to:range.start)! }
+        let shown = Array(days.enumerated().filter { $0.offset == 0 || !dayEvents($0.element).isEmpty }.map(\.element).prefix(count))
+        return HStack(alignment:.top,spacing:16) {
+            ForEach(shown,id:\.self) { day in
+                let items = dayEvents(day)
+                VStack(alignment:.leading,spacing:8) {
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)).uppercased()).font(.system(size:10.5,weight:.bold)).tracking(1).foregroundStyle(calendar.isDateInToday(day) ? palette[.accent] : Color.secondary).lineLimit(1)
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:8) {
+                            if items.isEmpty { Text("Nothing scheduled").font(.callout).foregroundStyle(.secondary) }
+                            ForEach(items.filter(\.allDay)) { eventButton($0) }
+                            ForEach(items.filter { !$0.allDay }) { eventButton($0) }
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.scrollEdgeFade()
+                }.frame(maxWidth:.infinity,alignment:.topLeading)
+            }
+        }.frame(maxHeight:.infinity,alignment:.top)
+    }
+    private var agendaList: some View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:12) {
                 ForEach(0..<7,id:\.self) { offset in
