@@ -183,16 +183,34 @@ struct AssistantPanel: View {
     private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty }
     @State private var imageError:String?
     @State private var composerHeight:CGFloat=22
-    private func pasteImage(_ board:NSPasteboard) {
+    private func pasteImage(_ board:NSPasteboard) { attachImages { try assistant.images.paste(board,registration:$0) } }
+    /// Pasted and dropped images go through the same limits, errors and draft save.
+    private func attachImages(_ load:(String) throws->[ChatImageAttachment]) {
         let registration=model.inference.activeID,key=draftKey,widget=imageDraftWidget
         var added:[ChatImageAttachment]=[]
         do {
             guard attachedImages.count < ChatImageStore.maxImages else { throw ChatImageFailure.size }
-            added=try assistant.images.paste(board,registration:registration)
+            added=try load(registration)
             guard attachedImages.count+added.count <= ChatImageStore.maxImages else { throw ChatImageFailure.size }
             guard assistant.drafts.setImages(attachedImages+added,registration:registration,widget:widget,conversation:key) else { throw ChatImageFailure.storage }
             imageError=nil;model.heartbeat.noteDraftEditing()
         } catch { added.forEach(assistant.images.discard);imageError=error.localizedDescription }
+    }
+    @State private var dropTargeted=false
+    private var acceptsDrops:Bool { !viewingHistory && assistant.drafts.writable }
+    /// Files are read locally, then attached to the draft they were dropped on.
+    private func dropFiles(_ source:ChatDropSource) {
+        guard acceptsDrops else { return }
+        let registration=model.inference.activeID,key=draftKey
+        Task { @MainActor in
+            let result=await ChatDropIntake.load(source)
+            guard model.inference.activeID == registration,draftKey == key,acceptsDrops else { imageError="The chat changed while the files were read. Drop them again.";return }
+            let images=result.files.filter { ChatDropIntake.kind($0.type) == .image }
+            if !images.isEmpty { attachImages { try assistant.images.addAll(images.map(\.data),registration:$0) } }
+            if result.files.isEmpty || result.skipped > 0, imageError == nil {
+                imageError=result.files.isEmpty ? "That file can’t be attached. Drop an image (PNG, JPEG, HEIC, GIF or TIFF)." : "Some files couldn’t be attached and were left out."
+            }
+        }
     }
     private func removeImage(_ image:ChatImageAttachment) {
         if assistant.drafts.setImages(attachedImages.filter{$0.id != image.id},registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) {
@@ -531,7 +549,7 @@ struct AssistantPanel: View {
                 DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow).disabled(widgetID != nil && !assistant.drafts.writable)
                 ZStack(alignment:.topLeading) {
                     if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
-                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey),enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,submit:send,cancel:{ guard dictation.recording || dictation.preparing else { return false }; cancelDictation(); return true })
+                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey),enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:send,cancel:{ guard dictation.recording || dictation.preparing else { return false }; cancelDictation(); return true })
                         .frame(height:composerHeight)
                 }.padding(.vertical,6)
                 let stopping = sendingHere && composerEmpty
@@ -582,6 +600,13 @@ struct AssistantPanel: View {
         .sheet(isPresented:$showHistory) {
             AssistantChatHistoryView(entries:historyEntries,select:{ entry in historySelection = .init(sessionID:entry.sessionID);showHistory=false },close:{showHistory=false})
         }.padding(16)
+        // The whole chat tile takes dropped files; a quiet outline shows only while a drag is over it.
+        .contentShape(Rectangle())
+        .onDrop(of:ChatDropIntake.acceptedTypes,isTargeted:$dropTargeted) { providers in
+            guard acceptsDrops else { return false }
+            dropFiles(.providers(providers));return true
+        }
+        .overlay { if dropTargeted && acceptsDrops { RoundedRectangle(cornerRadius:18,style:.continuous).strokeBorder(palette[.accent].opacity(0.45),lineWidth:2).background(palette[.accent].opacity(0.04),in:RoundedRectangle(cornerRadius:18,style:.continuous)).padding(4).allowsHitTesting(false).accessibilityHidden(true) } }
         .widgetMenu(assistant.displayName,status:heartbeatStatus) { chatMenuItems }
     }
     private var heartbeatStatus: String? {
