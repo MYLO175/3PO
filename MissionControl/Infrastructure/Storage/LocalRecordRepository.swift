@@ -267,6 +267,14 @@ enum LocalRecordCoding {
         context.autosaveEnabled = false
         return try context.fetch(Self.request(key)).first?.data
     }
+    /// Several keys through one context, for data saved as an index plus parts. Absent keys are omitted.
+    func readAll(_ keys: [String]) throws -> [String: Data] {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        var result: [String: Data] = [:]
+        for key in keys { if let data = try context.fetch(Self.request(key)).first?.data { result[key] = data } }
+        return result
+    }
     func decode<Value: Decodable>(_ key: String, as type: Value.Type = Value.self) throws -> Value? {
         try read(key).map { try JSONDecoder().decode(type, from: $0) }
     }
