@@ -106,3 +106,25 @@ struct PAImagePreview:View {
         }
     }
 }
+
+/// A dropped document, shown by name with a short page or size note.
+struct PADocumentChip:View {
+    var document:ChatDocumentAttachment
+    var remove:(()->Void)? = nil
+    var body:some View {
+        HStack(spacing:6) {
+            Image(systemName:document.kind == "email" ? "envelope" : document.kind == "pdf" ? "doc.richtext" : "doc.text").foregroundStyle(.secondary)
+            VStack(alignment:.leading,spacing:1) {
+                Text(document.name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(ChatDocumentRules.note(document)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let remove {
+                Button(action:remove) { Image(systemName:"xmark").font(.caption2.weight(.bold)) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Remove").accessibilityLabel("Remove attached document \(document.name)")
+            }
+        }
+        .padding(.horizontal,8).padding(.vertical,5).frame(maxWidth:220,alignment:.leading)
+        .background(.quaternary.opacity(0.6),in:RoundedRectangle(cornerRadius:8,style:.continuous))
+        .accessibilityElement(children:.contain)
+    }
+}

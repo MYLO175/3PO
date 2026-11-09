@@ -48,10 +48,22 @@ import AppKit
         dirty=true;flush()
         guard !dirty else { state=previous;return false };return true
     }
+    func documents(registration:String,widget:UUID,conversation:UUID?)->[ChatDocumentAttachment] {
+        state.documents?[ChatDraftRules.key(registration:registration,widget:widget,conversation:conversation)] ?? []
+    }
+    @discardableResult func setDocuments(_ documents:[ChatDocumentAttachment],registration:String,widget:UUID,conversation:UUID?)->Bool {
+        guard writable,!registration.isEmpty,documents.count <= 4,documents.allSatisfy({$0.registration == registration}) else { return false }
+        let key=ChatDraftRules.key(registration:registration,widget:widget,conversation:conversation)
+        let previous=state
+        if state.documents == nil { state.documents=[:] }
+        if documents.isEmpty { state.documents?.removeValue(forKey:key) } else { state.documents?[key]=documents }
+        dirty=true;flush()
+        guard !dirty else { state=previous;return false };return true
+    }
     func show(registration: String, widget: UUID, conversation: UUID?) { visibleKeys[widget] = ChatDraftRules.key(registration:registration,widget:widget,conversation:conversation) }
     func hide(widget: UUID) { visibleKeys.removeValue(forKey:widget) }
     func hasDraft(registration: String) -> Bool {
-        visibleKeys.values.contains { $0.hasPrefix(registration+":") && (!(state.values[$0] ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !(state.images?[$0] ?? []).isEmpty) }
+        visibleKeys.values.contains { $0.hasPrefix(registration+":") && (!(state.values[$0] ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !(state.images?[$0] ?? []).isEmpty || !(state.documents?[$0] ?? []).isEmpty) }
     }
     func flush() {
         pending?.cancel(); pending = nil

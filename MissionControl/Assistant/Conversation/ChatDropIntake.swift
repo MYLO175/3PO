@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import UniformTypeIdentifiers
 
 /// One file the human dropped on the chat, read locally. Nothing leaves the Mac
@@ -28,13 +29,15 @@ enum ChatDropIntake {
     static let imageTypes: [UTType] = [.png, .jpeg, .heic, .gif, .tiff]
     /// Types the chat tile accepts. Files arrive as file URLs; Mail offers a
     /// promised message file instead.
-    static var acceptedTypes: [UTType] { [.fileURL] + imageTypes }
+    static let documentTypes: [UTType] = [.pdf, .rtf, .json, .commaSeparatedText, .plainText]
+    static var acceptedTypes: [UTType] { [.fileURL] + imageTypes + documentTypes }
     /// Largest file read from disk. Images are then resized; documents are
     /// bounded after their text is extracted.
     static let maxFileBytes = 32_000_000
 
     static func kind(_ type: UTType) -> ChatDropKind? {
         if imageTypes.contains(where: { type.conforms(to: $0) }) { return .image }
+        if documentTypes.contains(where: { type.conforms(to: $0) }) { return .document }
         return nil
     }
     static func type(of url: URL) -> UTType? {
@@ -117,5 +120,42 @@ enum ChatDropIntake {
             }
             serial.asyncAfter(deadline: .now() + 20) { finish() }
         }
+    }
+}
+
+/// Local text extraction for dropped documents. Nothing here calls the AI.
+enum ChatDocumentExtraction {
+    struct Result { var name: String; var kind: String; var pageCount: Int?; var text: String }
+    static func extract(_ file: ChatDroppedFile) throws -> Result {
+        guard file.data.count <= ChatDropIntake.maxFileBytes else { throw ChatDocumentFailure.size }
+        if file.type.conforms(to: .pdf) { return try pdf(file) }
+        if file.type.conforms(to: .rtf) {
+            guard let text = try? NSAttributedString(data: file.data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil).string else { throw ChatDocumentFailure.format }
+            return Result(name: file.name, kind: "text", pageCount: nil, text: text)
+        }
+        if ChatDropIntake.kind(file.type) == .document { return Result(name: file.name, kind: "text", pageCount: nil, text: try plain(file.data)) }
+        throw ChatDocumentFailure.format
+    }
+    /// Reads pages only until the kept-text bound is passed.
+    static func pdf(_ file: ChatDroppedFile) throws -> Result {
+        guard let document = PDFDocument(data: file.data) else { throw ChatDocumentFailure.format }
+        guard !document.isLocked else { throw ChatDocumentFailure.locked }
+        var pages: [String] = [], bytes = 0
+        for index in 0..<document.pageCount {
+            guard bytes <= ChatDocumentRules.textByteLimit else { break }
+            let text = document.page(at: index)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !text.isEmpty { pages.append(text); bytes += text.utf8.count + 2 }
+        }
+        guard !pages.isEmpty else { throw ChatDocumentFailure.empty }
+        return Result(name: file.name, kind: "pdf", pageCount: document.pageCount, text: pages.joined(separator: "\n\n"))
+    }
+    /// UTF-8 or UTF-16 text; binary content (NUL bytes without a UTF-16 mark) is refused.
+    static func plain(_ data: Data) throws -> String {
+        let bom = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        if bom, let text = String(data: data, encoding: .utf16) { return text }
+        guard !data.prefix(8192).contains(0) else { throw ChatDocumentFailure.format }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        if let text = String(data: data, encoding: .windowsCP1252) { return text }
+        throw ChatDocumentFailure.format
     }
 }

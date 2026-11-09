@@ -180,7 +180,8 @@ struct AssistantPanel: View {
     }
     private var imageDraftWidget:UUID { widgetID ?? UUID(uuidString:"00000000-0000-0000-0000-000000000001")! }
     private var attachedImages:[ChatImageAttachment] { assistant.drafts.images(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) }
-    private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty }
+    private var attachedDocuments:[ChatDocumentAttachment] { assistant.drafts.documents(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) }
+    private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty && attachedDocuments.isEmpty }
     @State private var imageError:String?
     @State private var composerHeight:CGFloat=22
     private func pasteImage(_ board:NSPasteboard) { attachImages { try assistant.images.paste(board,registration:$0) } }
@@ -205,11 +206,33 @@ struct AssistantPanel: View {
         Task { @MainActor in
             let result=await ChatDropIntake.load(source)
             guard model.inference.activeID == registration,draftKey == key,acceptsDrops else { imageError="The chat changed while the files were read. Drop them again.";return }
+            imageError=nil
             let images=result.files.filter { ChatDropIntake.kind($0.type) == .image }
             if !images.isEmpty { attachImages { try assistant.images.addAll(images.map(\.data),registration:$0) } }
+            let documents=result.files.filter { ChatDropIntake.kind($0.type) == .document }
+            if !documents.isEmpty, imageError == nil { attachDocuments(documents) }
             if result.files.isEmpty || result.skipped > 0, imageError == nil {
-                imageError=result.files.isEmpty ? "That file can’t be attached. Drop an image (PNG, JPEG, HEIC, GIF or TIFF)." : "Some files couldn’t be attached and were left out."
+                imageError=result.files.isEmpty ? ChatDocumentFailure.format.localizedDescription : "Some files couldn’t be attached and were left out."
             }
+        }
+    }
+    /// Text is extracted locally and kept with the draft; it is sent only when the human presses Send.
+    private func attachDocuments(_ files:[ChatDroppedFile]) {
+        let registration=model.inference.activeID,key=draftKey,widget=imageDraftWidget
+        var added:[ChatDocumentAttachment]=[]
+        do {
+            guard attachedDocuments.count+files.count <= ChatDocumentRules.maxDocuments else { throw ChatDocumentFailure.count }
+            for file in files {
+                let result=try ChatDocumentExtraction.extract(file)
+                added.append(try assistant.documents.add(name:result.name,kind:result.kind,pageCount:result.pageCount,fileBytes:file.data.count,text:result.text,registration:registration))
+            }
+            guard assistant.drafts.setDocuments(attachedDocuments+added,registration:registration,widget:widget,conversation:key) else { throw ChatDocumentFailure.storage }
+            imageError=nil;model.heartbeat.noteDraftEditing()
+        } catch { added.forEach(assistant.documents.discard);imageError=error.localizedDescription }
+    }
+    private func removeDocument(_ document:ChatDocumentAttachment) {
+        if assistant.drafts.setDocuments(attachedDocuments.filter{$0.id != document.id},registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) {
+            assistant.documents.discard(document);imageError=nil;model.heartbeat.noteDraftEditing()
         }
     }
     private func removeImage(_ image:ChatImageAttachment) {
@@ -219,12 +242,13 @@ struct AssistantPanel: View {
     }
     private func send() {
         guard !viewingHistory else { return }
-        let attachments=attachedImages
+        let attachments=attachedImages,documents=attachedDocuments
         let value = draft.wrappedValue, contextID = selectedTopicID, key = draftKey, registration = model.inference.activeID
-        if assistant.send(model:model,topicID:contextID,prompt:value,focusAreas:focusAreas,images:attachments) {
+        if assistant.send(model:model,topicID:contextID,prompt:value,focusAreas:focusAreas,images:attachments,documents:documents) {
             transcriptScroll.reset()
             if let widgetID { assistant.drafts.set("",registration:registration,widget:widgetID,conversation:key) } else { assistant.draft = "" }
             _ = assistant.drafts.setImages([],registration:registration,widget:imageDraftWidget,conversation:key)
+            _ = assistant.drafts.setDocuments([],registration:registration,widget:imageDraftWidget,conversation:key)
             imageError=nil
             assistant.drafts.flush()
         }
@@ -306,12 +330,14 @@ struct AssistantPanel: View {
         let key = displayedSessionID ?? selectedID
         let text = assistant.drafts.text(registration:model.inference.activeID,widget:imageDraftWidget,conversation:key)
         let images = assistant.drafts.images(registration:model.inference.activeID,widget:imageDraftWidget,conversation:key)
-        if !text.isEmpty || !images.isEmpty {
+        let documents = assistant.drafts.documents(registration:model.inference.activeID,widget:imageDraftWidget,conversation:key)
+        if !text.isEmpty || !images.isEmpty || !documents.isEmpty {
             DisclosureGroup("Unsent draft") {
                 ScrollView {
                     VStack(alignment:.leading,spacing:8) {
                         if !text.isEmpty { Text(text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
                         ForEach(images) { image in PAImagePreview(image:image,store:assistant.images,registration:model.inference.activeID,compact:true) }
+                        ForEach(documents) { document in PADocumentChip(document:document) }
                     }
                 }.frame(maxHeight:140)
             }.font(.caption)
@@ -405,7 +431,8 @@ struct AssistantPanel: View {
                             VStack(alignment: turn.role == "user" ? .trailing : .leading, spacing: 3) {
                             VStack(alignment: .leading, spacing: 5) {
                                 if let images=turn.images { ForEach(images) { image in PAImagePreview(image:image,store:assistant.images,registration:model.inference.activeID) } }
-                                if turn.content.isEmpty && (turn.images ?? []).isEmpty {
+                                if let documents=turn.documents { ForEach(documents) { document in PADocumentChip(document:document) } }
+                                if turn.content.isEmpty && (turn.images ?? []).isEmpty && (turn.documents ?? []).isEmpty {
                                     if replyingHere && assistant.toolStatus.isEmpty { TypingDots() }
                                     else { Text(replyingHere ? assistant.toolStatus : "This request didn't complete.").foregroundStyle(.secondary) }
                                 } else if turn.role == "assistant", turn.deliveryID?.hasPrefix("learned:") == true {
@@ -520,7 +547,7 @@ struct AssistantPanel: View {
                 DisclosureGroup("Queued requests (\(queued.count))") {
                     ForEach(queued) { item in
                         HStack(alignment:.top) {
-                            VStack(alignment:.leading) { Text(item.prompt.isEmpty ? "Attached image" : item.prompt).lineLimit(2);if let images=item.images,!images.isEmpty { Text("\(images.count) attached image(s)").font(.caption) }; Text(item.state == .interrupted ? "Interrupted — check the transcript before submitting again" : item.state == .running ? "Working…" : item.state == .needsAnswer ? "Waiting for your answer in chat" : "Waiting").font(.caption).foregroundStyle(.secondary) }
+                            VStack(alignment:.leading) { Text(item.prompt.isEmpty ? (item.images ?? []).isEmpty ? "Attached document" : "Attached image" : item.prompt).lineLimit(2);if let images=item.images,!images.isEmpty { Text("\(images.count) attached image(s)").font(.caption) };if let documents=item.documents,!documents.isEmpty { Text("\(documents.count) attached document(s)").font(.caption) }; Text(item.state == .interrupted ? "Interrupted — check the transcript before submitting again" : item.state == .running ? "Working…" : item.state == .needsAnswer ? "Waiting for your answer in chat" : "Waiting").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             if item.state != .running { Button { assistant.discardQueued(item.id) } label:{ Image(systemName:"xmark") }.buttonStyle(.plain).help("Remove queued request") }
                         }
@@ -532,6 +559,11 @@ struct AssistantPanel: View {
             if let queueError=assistant.queue.error { Text(queueError).font(.caption).foregroundStyle(.orange) }
             if let error = assistant.drafts.error, widgetID != nil { Text(error).font(.caption).foregroundStyle(.orange) }
             if let imageError { Text(imageError).font(.caption).foregroundStyle(.orange) }
+            if !attachedDocuments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing:6) { ForEach(attachedDocuments) { document in PADocumentChip(document:document) { removeDocument(document) } } }
+                }.scrollIndicators(.never)
+            }
             if !attachedImages.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(alignment:.top,spacing:10) {
