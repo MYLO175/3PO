@@ -6,10 +6,14 @@
 #   scripts/preview.sh [--no-build] --preview-calendar-scroll
 #   scripts/preview.sh --preview-widget-sizes --sample   (later flags pass through)
 #   scripts/preview.sh --list                            (every preview copy on this Mac)
-#   scripts/preview.sh --front --preview-...             (bring the copy to the front)
+#   scripts/preview.sh --front --preview-...             (show the copy, in front)
+#   scripts/preview.sh --preview-design --snapshot       (render images, no window, wait)
 #
-# The copy opens behind the frontmost app so a session's preview never takes
-# the human's screen or keyboard; --front opens it in front instead.
+# The copy opens hidden: it runs with no window on screen, so a session's
+# preview never appears over the human's work. Its Dock icon shows it is
+# running; clicking that shows the window, as does --front. A --snapshot run
+# also stays hidden, and this script waits for it to finish. Never start a
+# preview by running the binary inside the copy: that puts its windows in front.
 #
 # Each copy is named after its branch, "3PO Preview (widget-sizes)" for
 # claude/widget-sizes, or after the branch and flag elsewhere ("main-design"),
@@ -77,7 +81,27 @@ set_key CFBundleDisplayName "$title"
 set_key MissionControlPreviewBranch "${branch:-detached}"
 set_key MissionControlPreviewCommit "$commit"
 set_key MissionControlPreviewFlags "$flag${extra:+ ${extra[*]}}"
+# A snapshot copy is background-only: macOS will not show its windows or bring it
+# forward, whatever the preview's drawing code does. The next ordinary run remakes the copy.
+if (( ${extra[(Ie)--snapshot]} )); then /usr/libexec/PlistBuddy -c "Add :LSBackgroundOnly bool true" "$plist"; fi
 codesign --force --deep -s - "$app" 2>/dev/null
-background=(-g); (( front )) && background=()
-open -n "${background[@]}" "$app" --args "$flag" "${extra[@]}"
-print -- "Opened $title ($flag${extra:+ ${extra[*]}}, $commit) from $app"
+# -g keeps the human's app in front; -j starts the copy hidden (no window on screen).
+launch=(-g -j); (( front )) && launch=()
+open -n "${launch[@]}" "$app" --args "$flag" "${extra[@]}"
+if (( ${extra[(Ie)--snapshot]} )); then
+  # A snapshot run renders its images and quits by itself; wait so the caller can read them.
+  waited=0
+  while pgrep -f "$root/3PO Preview.*app/Contents/MacOS/" >/dev/null; do
+    if (( waited >= ${MISSIONCONTROL_SNAPSHOT_TIMEOUT:-240} )); then
+      pkill -f "$root/3PO Preview.*app/Contents/MacOS/" 2>/dev/null || true
+      print -u2 -- "Snapshot run of $title did not finish in ${waited}s; stopped it."; exit 1
+    fi
+    sleep 1; (( waited += 1 ))
+  done
+  print -- "Snapshot run of $title finished in ${waited}s ($flag ${extra[*]}, $commit); no window was shown."
+elif (( front )); then
+  print -- "Opened $title in front ($flag${extra:+ ${extra[*]}}, $commit) from $app"
+else
+  print -- "Opened $title hidden ($flag${extra:+ ${extra[*]}}, $commit) from $app"
+  print -- "No window is on screen. Click its Dock icon to see it, or run again with --front."
+fi
