@@ -526,7 +526,7 @@ struct LifeProjectWidget: View {
         interactive(item,filing:filing) {
             HStack(alignment:.top,spacing:9) {
                 if item.kind.isWork {
-                    Button { complete(item) } label:{Image(systemName:item.status == .done ? "checkmark.circle.fill" : "circle").font(.body).foregroundStyle(item.status == .done ? LifeTaskStage.done.color : palette[.text].opacity(0.4))}.buttonStyle(.plain).accessibilityLabel((item.status == .done ? "Mark incomplete: " : "Complete task: ")+item.title).help("Changes this workspace task only").disabled(store.readOnly).padding(.top,2)
+                    Button { complete(item) } label:{Image(systemName:item.status == .done ? "checkmark.circle.fill" : "circle").font(.body).foregroundStyle(item.status == .done ? LifeTaskStage.doneGreen : palette[.text].opacity(0.4))}.buttonStyle(.plain).accessibilityLabel((item.status == .done ? "Mark incomplete: " : "Complete task: ")+item.title).help("Changes this workspace task only").disabled(store.readOnly).padding(.top,2)
                 } else { Image(systemName:item.displaySymbol).foregroundStyle(palette[.accent]).padding(.top,2) }
                 Group {
                     VStack(alignment:.leading,spacing:5) {
@@ -593,7 +593,7 @@ struct LifeProjectWidget: View {
     }
     private func stageHeader(_ stage:LifeTaskStage,count:Int)->some View {
         HStack(spacing:7) {
-            Circle().fill(stage.color).frame(width:7,height:7)
+            Circle().fill(stage.color(palette)).frame(width:7,height:7)
             Text(stage.rawValue).font(.caption.weight(.semibold))
             Text(String(count)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             Spacer(minLength:4)
@@ -644,8 +644,8 @@ struct LifeProjectWidget: View {
                     }
                     if tasks.isEmpty && addingStage != stage { Color.clear.frame(height:28) }
                     Spacer(minLength:12)
-                }.padding(9).frame(maxWidth:.infinity,minHeight:150,maxHeight:.infinity,alignment:.topLeading).contentShape(Rectangle()).background(stage.color.opacity(0.055),in:RoundedRectangle(cornerRadius:12))
-                    .overlay(RoundedRectangle(cornerRadius:12).stroke(dropHover == "stage:"+stage.id ? stage.color : .clear,lineWidth:2))
+                }.padding(9).frame(maxWidth:.infinity,minHeight:150,maxHeight:.infinity,alignment:.topLeading).contentShape(Rectangle()).background(stage.tint(palette),in:RoundedRectangle(cornerRadius:12))
+                    .overlay(RoundedRectangle(cornerRadius:12).stroke(dropHover == "stage:"+stage.id ? palette[.accent] : .clear,lineWidth:2))
                     .background(GeometryReader { proxy in Color.clear.preference(key:LifeBoardStageFrames.self,value:[stage.id:proxy.frame(in:.named("project-board"))]) })
                     .zIndex(tasks.contains(where:{$0.id == boardDrag?.capture.id}) ? 1 : 0)
             }
@@ -738,18 +738,24 @@ struct LifeProjectWidget: View {
 }
 
 extension LifeTaskStage {
-    var color:Color { switch self { case .todo:Color(red:0.80,green:0.34,blue:0.32);case .inProgress:Color(red:0.81,green:0.59,blue:0.23);case .done:Color(red:0.32,green:0.65,blue:0.45) } }
+    static let doneGreen=Color(red:0.32,green:0.65,blue:0.45)
+    /// Calm stage colours (9 November): not started is a quiet neutral, in progress the theme accent,
+    /// done green. Red stays for lateness only (due badges, late counts), never for a stage.
+    func color(_ palette:WorkspacePalette)->Color { switch self { case .todo:palette[.text].opacity(0.26);case .inProgress:palette[.accent];case .done:Self.doneGreen } }
+    /// The faint wash behind a board column.
+    func tint(_ palette:WorkspacePalette)->Color { self == .todo ? palette[.text].opacity(0.04) : color(palette).opacity(0.055) }
 }
 struct LifeTaskProgressView:View {
     let progress:LifeTaskProgress
     var compact=false
+    @Environment(\.workspacePalette) private var palette
     private var summary:String {
         LifeTaskStage.allCases.enumerated().map { "\($0.element.rawValue): \(progress.counts[$0.offset])" }.joined(separator:", ")
     }
     var body:some View {
         GeometryReader { proxy in
             HStack(spacing:0) { ForEach(Array(LifeTaskStage.allCases.enumerated()),id:\.element.id) { index,stage in
-                if progress.counts[index] > 0 { stage.color.frame(width:proxy.size.width*Double(progress.counts[index])/Double(max(1,progress.total))) }
+                if progress.counts[index] > 0 { stage.color(palette).frame(width:proxy.size.width*Double(progress.counts[index])/Double(max(1,progress.total))) }
             } }.clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07),lineWidth:0.5))
         }.frame(height:compact ? 7 : 12)
