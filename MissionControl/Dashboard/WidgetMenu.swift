@@ -16,6 +16,22 @@ extension View {
     }
     /// Keeps this view's own `.contextMenu` (a card, a row) instead of its widget's menu.
     func keepsOwnRightClickMenu() -> some View { background(RightClickMenuOwnerMarker()) }
+    /// A right-click/Control-click menu for a view inside a toolbar item (the top-bar dashboard icons).
+    /// SwiftUI's `.contextMenu` never opens there, so it goes through the same probe as widget menus.
+    func toolbarItemMenu<Items: View>(_ title: String, @ViewBuilder items: @escaping () -> Items) -> some View {
+        modifier(ToolbarItemMenu(title: title, items: items))
+    }
+}
+
+private struct ToolbarItemMenu<Items: View>: ViewModifier {
+    var title: String
+    var items: () -> Items
+    @State private var accessibilityRequest = 0
+    func body(content: Content) -> some View {
+        content
+            .background(WidgetMenuProbe(enabled: true, request: accessibilityRequest) { NSHostingMenu(rootView: items()) })
+            .accessibilityAction(named: Text("Options for \(title)")) { accessibilityRequest += 1 }
+    }
 }
 
 struct WidgetMenuDeclaration {

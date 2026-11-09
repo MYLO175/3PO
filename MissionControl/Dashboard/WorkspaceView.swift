@@ -217,7 +217,7 @@ struct WorkspaceView: View {
                         WorkspacePageLabel(model:model,title:page.title,icon:page.displayIcon,expanded:false,showsReview:page.widgets.contains(where:{$0.kind == .tasks}),height:32)
                             .frame(width:38)
                             .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
-                    }.buttonStyle(.plain).contextMenu { pageMenu(page) }
+                    }.buttonStyle(.plain).toolbarItemMenu(page.title) { pageMenu(page) }
                 }
                 if editing {
                     Button { newDashboard() } label: { Image(systemName:"plus").font(.system(size:14,weight:.medium)).frame(width:32,height:32).contentShape(Rectangle()) }
