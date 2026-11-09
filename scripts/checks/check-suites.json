@@ -112,6 +112,17 @@
       ]
     },
     {
+      "id": "review-notifications",
+      "tier": "source-free",
+      "script": "scripts/checks/test-review-notifications.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "calendar-timeline",
       "tier": "source-free",
       "script": "scripts/checks/test-calendar-timeline.sh",
