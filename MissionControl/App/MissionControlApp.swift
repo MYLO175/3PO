@@ -137,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 LifeAndPlanPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
                 if ProcessInfo.processInfo.arguments.contains("--heartbeat-history") {BackgroundActivityView(model:model).preferredColorScheme(selectedColorScheme)}
+                else if ProcessInfo.processInfo.arguments.contains("--lab-notifications") {NotificationsLabPreview(model:model).preferredColorScheme(selectedColorScheme)}
                 else {SettingsView(model:model).preferredColorScheme(selectedColorScheme)}
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") {
                 SettingsContextPreview(model:model).preferredColorScheme(selectedColorScheme)
