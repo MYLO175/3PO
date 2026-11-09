@@ -1,11 +1,44 @@
 import Foundation
 
+/// One human-driven request (chat, a Review conversation, setup and the checks inside
+/// such a turn) may run beside one background request (9 November). Unmarked work is
+/// background; `PAForegroundInference` marks the foreground for the length of one request.
+enum PAInferenceLane: Sendable {
+    case foreground, background
+    @TaskLocal static var current: PAInferenceLane = .background
+}
+
+/// Which of a provider's two lanes are taken. Account work and access checks claim
+/// both (`nil`), so they still exclude every request.
+struct PAInferenceLaneState: Equatable {
+    private(set) var foreground = false, background = false
+    var busy: Bool { foreground || background }
+    func isBusy(_ lane: PAInferenceLane?) -> Bool {
+        switch lane { case .foreground: foreground; case .background: background; case nil: busy }
+    }
+    /// False leaves the state unchanged: the lane already holds a request.
+    mutating func claim(_ lane: PAInferenceLane?) -> Bool {
+        guard !isBusy(lane) else { return false }
+        if lane != .background { foreground = true }
+        if lane != .foreground { background = true }
+        return true
+    }
+    mutating func release(_ lane: PAInferenceLane?) {
+        if lane != .background { foreground = false }
+        if lane != .foreground { background = false }
+    }
+}
+
 /// Foreground and learning inference state, independent of credentials, settings UI
 /// and the transport implementation. The production connection owns those details.
 @MainActor protocol PAInferenceConnection: AnyObject {
     var activeID: String { get }
     var selectedModel: String { get }
+    /// Any request or account work in flight: "may background work start now".
     var busy: Bool { get }
+    /// Human-driven work asks only this. A provider with one slot reports `busy` for both.
+    var foregroundBusy: Bool { get }
+    var backgroundBusy: Bool { get }
     var usagePaused: Bool { get }
     var inferenceVerified: Bool { get }
     var hasSession: Bool { get }
@@ -21,6 +54,8 @@ import Foundation
 /// themselves. The same-signature methods below only add default arguments and
 /// would call themselves forever if a conformer omitted them.
 extension PAInferenceConnection {
+    var foregroundBusy: Bool { busy }
+    var backgroundBusy: Bool { busy }
     // No default arguments: an omitted argument would statically select this
     // implementation and bypass a provider's own typedResult.
     func typedResult(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose) async throws -> PAResponse {
