@@ -47,6 +47,8 @@ struct CalendarWidgetView: View {
         let start = calendar.startOfDay(for:configuration.date)
         return DateInterval(start:start,end:calendar.date(byAdding:.day,value:mode == "day" ? 1 : 7,to:start)!)
     }
+    /// Day view also loads tomorrow, for the strip shown once today is over.
+    private var loadRange: DateInterval { mode == "day" && !layout.compact ? DateInterval(start:range.start,end:calendar.date(byAdding:.day,value:1,to:range.end)!) : range }
     private var stripStart: Date { weekStrip ?? CalendarWeekStrip.start(around:configuration.date) }
     private var weekColumnWidth: Double { CalendarTimelineFocus.columnWidth(available:max(1,timelineWidth),days:7) }
     private var visibleColumns: Int { CalendarWeekStrip.visibleColumns(viewport:timelineWidth,columnWidth:weekColumnWidth) }
@@ -157,7 +159,8 @@ struct CalendarWidgetView: View {
                 }.buttonStyle(.borderless).controlSize(.small)
             }
             if mode == "month" { monthView }
-            else if mode == "day" || mode == "week" { timelineView }
+            else if mode == "day" { dayWithTomorrow }
+            else if mode == "week" { timelineView }
             else { agendaView }
         }
         // Agenda has no date button, so the menu's Go to date opens here.
@@ -175,11 +178,11 @@ struct CalendarWidgetView: View {
         do {
             let value: CalendarSnapshot
             #if DEBUG
-            if let previewSnapshot = previewSnapshot ?? environmentSnapshot { value = previewSnapshot(range) }
-            else if let previewFixture { value = try await model.eventKit.calendarDragSnapshot(previewFixture,range:range) }
-            else { value = ProcessInfo.processInfo.arguments.contains("--sample") ? model.calendarData : try await model.widgetCalendars.load(range) }
+            if let previewSnapshot = previewSnapshot ?? environmentSnapshot { value = previewSnapshot(loadRange) }
+            else if let previewFixture { value = try await model.eventKit.calendarDragSnapshot(previewFixture,range:loadRange) }
+            else { value = ProcessInfo.processInfo.arguments.contains("--sample") ? model.calendarData : try await model.widgetCalendars.load(loadRange) }
             #else
-            value = ProcessInfo.processInfo.arguments.contains("--sample") ? model.calendarData : try await model.widgetCalendars.load(range)
+            value = ProcessInfo.processInfo.arguments.contains("--sample") ? model.calendarData : try await model.widgetCalendars.load(loadRange)
             #endif
             try Task.checkCancellation(); snapshot = value; error = nil; updated = .now
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
@@ -290,6 +293,40 @@ struct CalendarWidgetView: View {
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.padding(.vertical,5).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+    /// The day timeline; once nothing remains today, a short strip below lists tomorrow's first events.
+    private var dayWithTomorrow: some View {
+        GeometryReader { geo in
+            let height = geo.size.height
+            VStack(alignment:.leading,spacing:8) {
+                timelineView
+                TimelineView(.everyMinute) { context in tomorrowStrip(now:context.date,height:height) }
+            }
+        }
+    }
+    @ViewBuilder private func tomorrowStrip(now: Date, height: Double) -> some View {
+        let today = calendar.startOfDay(for:now), tomorrow = calendar.date(byAdding:.day,value:1,to:today)!
+        if calendar.isDate(configuration.date,inSameDayAs:today), !dayEvents(today).contains(where:{ $0.end > now }) {
+            let items = dayEvents(tomorrow).sorted { ($0.allDay ? 0 : 1,$0.start) < ($1.allDay ? 0 : 1,$1.start) }
+            let capacity = max(2,Int((height*0.4-24)/22)), shown = items.count <= capacity ? items : Array(items.prefix(capacity-1))
+            if !items.isEmpty {
+                VStack(alignment:.leading,spacing:4) {
+                    Button { configuration.date = tomorrow } label: { Text("TOMORROW").font(.system(size:10.5,weight:.bold)).tracking(1).foregroundStyle(palette[.accent]) }.buttonStyle(.plain).accessibilityLabel("Show tomorrow")
+                    ForEach(shown) { event in
+                        Button { select(event) } label: {
+                            HStack(spacing:7) {
+                                RoundedRectangle(cornerRadius:2).fill(color(event)).frame(width:3,height:14)
+                                Text(event.title).font(.callout.weight(.medium)).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                                Text(event.allDay ? "All day" : event.start.formatted(date:.omitted,time:.shortened)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                    if items.count > shown.count {
+                        Button { configuration.date = tomorrow } label: { Text("\(items.count-shown.count) more").font(.caption).foregroundStyle(.secondary) }.buttonStyle(.plain)
+                    }
+                }.padding(.top,8).overlay(alignment:.top) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height:1) }
+            }
+        }
     }
     private var agendaView: some View {
         ScrollView {
