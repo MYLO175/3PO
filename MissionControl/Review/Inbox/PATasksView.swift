@@ -55,6 +55,7 @@ struct PATasksView: View {
     @State private var answerError:String?
     @State private var answeringLearning:PALearningQuestion?
     @State private var backgroundID:String?
+    @State private var highlightedCard:String?
     private func discoveryTitle(_ item:PADiscovery)->String? {item.sourceTitle}
     private func dateLabel(_ date:Date?,hasTime:Bool,fallback:String)->String {date?.formatted(date:.abbreviated,time:hasTime ? .shortened : .omitted) ?? fallback}
     private var reviewBusy:Bool {model.heartbeat.busy || model.proactive.busy || model.emailSummaries.busy}
@@ -255,7 +256,7 @@ struct PATasksView: View {
                     if limited { Button("Limit settings…") {settingsPage="Background";openSettings()}.buttonStyle(.borderless).font(.caption) }
                 }
             }
-            if nothingWaiting {ReviewEmptyState()} else {ScrollView {
+            if nothingWaiting {ReviewEmptyState()} else {ScrollViewReader {proxy in ScrollView {
                 LazyVStack(alignment:.leading,spacing:12) {
                     if !questions.isEmpty || !learningQuestions.isEmpty || !inbox.contextQuestions.isEmpty {Text("Questions for you").font(.headline)}
                     ContextProjectQuestionsSection(model: model, questions: inbox.contextQuestions)
@@ -266,7 +267,7 @@ struct PATasksView: View {
                             Text(sources.isEmpty ? "Your answer would help 3PO" : "Based on " + sources.map(\.label).joined(separator:", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 .help(sources.map{$0.label + ($0.date.map{" · " + $0.formatted(date:.abbreviated,time:.shortened)} ?? "")}.joined(separator:"\n"))
                             HStack {Button("Answer") {answering=item;answer="";answerError=nil};Spacer();Button("Dismiss") {_ = model.briefings.resolveQuestion(item,model:model,answered:false)}}.controlSize(.small).padding(.top,4)
-                        }.taskCard()
+                        }.taskCard().reviewCardHighlight(highlightedCard == item.id)
                     }
                     ForEach(learningQuestions) {item in
                         VStack(alignment:.leading,spacing:6) {
@@ -279,7 +280,7 @@ struct PATasksView: View {
                     }
                     if !standaloneDiscoveries.isEmpty { Text("From your background review").font(.headline) }
                     ForEach(standaloneDiscoveries) { item in
-                        discoveryCard(item,showsActionEntry:standaloneEntryIDs.contains(item.id))
+                        discoveryCard(item,showsActionEntry:standaloneEntryIDs.contains(item.id)).reviewCardHighlight(highlightedCard == item.id)
                     }
                     if !emailCards.isEmpty { Text("Emails to review").font(.headline) }
                     ForEach(emailCards) { card in
@@ -306,7 +307,7 @@ struct PATasksView: View {
                                 Spacer()
                                 Button("Dismiss",action:dismiss)
                             }.controlSize(.small).padding(.top,4)
-                        }.taskCard().keepsOwnRightClickMenu()
+                        }.taskCard().reviewCardHighlight(highlightedCard == card.id).keepsOwnRightClickMenu()
                         .contextMenu {
                             Button("Explore actions") {model.openReviewSource(message)}
                             Button("View email") {model.select(message)}
@@ -339,7 +340,7 @@ struct PATasksView: View {
                         }.taskCard()
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.scrollEdgeFade()}
+            }.scrollEdgeFade().reviewNotificationFocus(registration:model.inference.activeID,proxy:proxy,highlighted:$highlightedCard)}}
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
     }
 }

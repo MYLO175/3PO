@@ -7,6 +7,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
     }
+    /// A click opens 3PO on the exact Review card (or just Review if it has gone). No AI, source read or approval.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let target = ReviewNotificationRules.target(from: response.notification.request.content.userInfo)
+        let opened = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        completionHandler()
+        guard opened else { return }
+        Task { @MainActor in NotificationCoordinator.shared.open(target) }
+    }
     private var appearanceObserver: NSObjectProtocol?
     /// Light, Dark or System for the whole app, set through AppKit. SwiftUI's preferredColorScheme on each
     /// window could stick after Dark, so choosing Light or System didn't always take effect.
@@ -80,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
         _model=State(initialValue:dashboard)
+        NotificationCoordinator.shared.attach(dashboard)
         #if DEBUG
         // This local diagnostic must not depend on a visible window mounting while the Mac is locked.
         if ProcessInfo.processInfo.arguments.contains("--render-projects") || EvaluationLaunchGuard.modes.contains(where: { mode in mode.first.map(ProcessInfo.processInfo.arguments.contains) ?? false }) {
@@ -152,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         .commands {
             WorkspaceCommands(model:model)
             HelpCommands()
+            NotificationWindowCommands()
             #if DEBUG
             CommandGroup(after: .help) {
                 Menu("Developer checks") {
