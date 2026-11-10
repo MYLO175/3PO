@@ -347,7 +347,7 @@ struct PATasksView: View {
                             Text(item.prompt).lineLimit(3)
                             if let result=item.result { DisclosureGroup("Result") { Text(result).textSelection(.enabled) } }
                             if let focus=item.focusAreas,!focus.isEmpty { Text(focus.map(\.title).joined(separator:" · ")).font(.caption2).foregroundStyle(.secondary) }
-                            if item.state != .running { HStack { if item.state == .waiting { Button("Continue queue") { model.assistant.resumeQueue(model:model) }.disabled(model.assistant.busy || model.inference.busy || model.inference.usagePaused) }; Button("Remove") { model.assistant.discardQueued(item.id) } }.controlSize(.small) }
+                            if item.state != .running { HStack { if item.state == .waiting { Button("Continue queue") { model.assistant.resumeQueue(model:model) }.disabled(model.assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) }; Button("Remove") { model.assistant.discardQueued(item.id) } }.controlSize(.small) }
                         }.taskCard()
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)

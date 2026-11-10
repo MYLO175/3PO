@@ -38,7 +38,12 @@ enum ClaudeCodeError: LocalizedError {
     var selectedModel = UserDefaults.standard.string(forKey: Keys.model) ?? models[0].id { didSet { UserDefaults.standard.set(selectedModel, forKey: Keys.model) } }
     private(set) var verifiedModel = UserDefaults.standard.string(forKey: Keys.verifiedModel)
     private(set) var usagePaused = UserDefaults.standard.bool(forKey: Keys.paused) { didSet { UserDefaults.standard.set(usagePaused, forKey: Keys.paused) } }
-    var busy = false
+    /// A foreground and a background run may overlap: each is its own CLI process with its own
+    /// run folder, pipes and stdio tool-schema server, and no saved session. Access checks take both lanes.
+    private var lanes = PAInferenceLaneState()
+    var busy: Bool { lanes.busy }
+    var foregroundBusy: Bool { lanes.foreground }
+    var backgroundBusy: Bool { lanes.background }
     var message = "Choose Claude to use your Claude plan."
     @ObservationIgnored weak var usageStore: AIUsageStore?
     /// Where the bundled Node runtime and tool-schema server live; the app bundle by default.
@@ -121,12 +126,13 @@ enum ClaudeCodeError: LocalizedError {
 
     private func perform(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String,
                          purpose: AIRequestPurpose, mode: Mode, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
-        guard !busy else { throw ClaudeCodeError.message("Another Claude request is in progress.") }
+        let lane: PAInferenceLane? = purpose == .connectionCheck ? nil : PAInferenceLane.current
+        guard !lanes.isBusy(lane) else { throw ClaudeCodeError.message("Another Claude request is in progress.") }
         guard purpose == .connectionCheck || (!usagePaused && hasSession && inferenceVerified) else {
             throw ClaudeCodeError.message(usagePaused ? "Claude requests are paused after a usage limit. Run Check access in Settings once your limit resets."
                                                       : "Finish setting up Claude in Settings first.")
         }
-        busy = true; defer { busy = false }
+        _ = lanes.claim(lane); defer { lanes.release(lane) }
         // A background auto-update can remove the version folder this launch verified.
         if !checked || !(binary.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false) { await refresh() }
         guard let binary, signedIn else { throw ClaudeCodeError.message(message) }

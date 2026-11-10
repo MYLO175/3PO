@@ -146,6 +146,17 @@
       ]
     },
     {
+      "id": "chat-markdown",
+      "tier": "source-free",
+      "script": "scripts/checks/test-chat-markdown.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "chat-images",
       "tier": "source-free",
       "script": "scripts/checks/test-chat-images.sh",
@@ -153,6 +164,18 @@
         "fictional values",
         "disposable SwiftData",
         "private temporary image/store files"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
+      "id": "chat-documents",
+      "tier": "source-free",
+      "script": "scripts/checks/test-chat-documents.sh",
+      "effects": [
+        "fictional values",
+        "disposable SwiftData"
       ],
       "requires": [
         "Xcode"

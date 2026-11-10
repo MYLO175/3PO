@@ -133,7 +133,12 @@ struct CalendarRemovalReviewSession:Identifiable {
     var storageError: String?
     private(set) var storageOwnershipBlocked = false
     @ObservationIgnored private var personalStorageLease: LocalRecordFileLease?
-    @ObservationIgnored private lazy var services = ApplicationServices(container: container, nativeSources: injectedNativeSources)
+    @ObservationIgnored private lazy var services: ApplicationServices = {
+        let services = ApplicationServices(container: container, nativeSources: injectedNativeSources)
+        // A background AI result is handed back once the human-driven turn that started beside it ends.
+        services.inference.foregroundTurnActive = { [weak self] in self.map { $0.assistant.busy || $0.reviewWork.busy } ?? false }
+        return services
+    }()
     @ObservationIgnored lazy var mcpBridge = MCPBridgeService(model: self)
     var weather: WeatherService { get { services.weather } set { services.weather = newValue } }
     var chatGPT: ChatGPTConnection { services.chatGPT }

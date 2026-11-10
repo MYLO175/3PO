@@ -14,7 +14,7 @@ struct PAProfileSetupPanel: View {
     private var reply:AssistantTurn? { turns.last(where:{$0.role == "assistant"}) }
     private var working:Bool { owned && assistant.profileBusy(topicID) }
     private var active:Bool { owned && assistant.setupActive(topicID) && session != nil }
-    private var ready:Bool { owned && !assistant.busy && !model.inference.busy && !model.inference.usagePaused && model.inference.inferenceVerified }
+    private var ready:Bool { owned && !assistant.busy && !model.inference.foregroundBusy && !model.inference.usagePaused && model.inference.inferenceVerified }
     private var answer:Binding<String> {
         Binding(get:{ guard let session else { return "" }; return assistant.drafts.text(registration:registration,widget:session,conversation:topicID) },set:{ text in
             guard owned,let session else { return }

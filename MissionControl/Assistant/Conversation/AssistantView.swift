@@ -1,14 +1,15 @@
 import SwiftUI
 import AppKit
 
-/// Unchanged historical replies do not parse Markdown again for each streamed word.
+/// Unchanged historical replies do not parse Markdown again for each streamed word; a completed
+/// reply's blocks are cached, so redrawing its row does not parse it again either.
 struct AssistantReplyText:View,Equatable {
     var content:String
     var completed:Bool
     var errors:[String]? = nil
     var body:some View {
         let displayed=PAProse.display(PAIntentFailure.correctedLegacyReply(content,errors:errors))
-        Text((try? AttributedString(markdown:displayed,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace))) ?? AttributedString(displayed))
+        ChatMarkdownView(document:ChatMarkdown.document(displayed,cached:completed))
             .textSelection(.enabled).lineSpacing(3)
     }
 }
@@ -96,7 +97,7 @@ struct AssistantActionApprovalView:View {
                         HStack {
                             Button("Approve actions",systemImage:"checkmark") {model.approveChatActions(conversationID:conversationID,responseID:turn.id)}.buttonStyle(.borderedProminent).tint(palette[.accent])
                             Button("Dismiss") {model.dismissChatActions(conversationID:conversationID,responseID:turn.id)}.buttonStyle(.bordered)
-                        }.buttonBorderShape(.capsule).disabled(model.assistant.busy || model.inference.busy || !model.heartbeat.deviceAvailable)
+                        }.buttonBorderShape(.capsule).disabled(model.assistant.busy || model.inference.foregroundBusy || !model.heartbeat.deviceAvailable)
                     }
                 } else {Text("These proposed actions are unavailable under the current account or source choices.").font(.caption).foregroundStyle(.secondary)}
             }.padding(.horizontal,14).padding(.vertical,12).frame(maxWidth:.infinity,alignment:.leading)
@@ -180,19 +181,60 @@ struct AssistantPanel: View {
     }
     private var imageDraftWidget:UUID { widgetID ?? UUID(uuidString:"00000000-0000-0000-0000-000000000001")! }
     private var attachedImages:[ChatImageAttachment] { assistant.drafts.images(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) }
-    private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty }
+    private var attachedDocuments:[ChatDocumentAttachment] { assistant.drafts.documents(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) }
+    private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty && attachedDocuments.isEmpty }
     @State private var imageError:String?
     @State private var composerHeight:CGFloat=22
-    private func pasteImage(_ board:NSPasteboard) {
+    private func pasteImage(_ board:NSPasteboard) { attachImages { try assistant.images.paste(board,registration:$0) } }
+    /// Pasted and dropped images go through the same limits, errors and draft save.
+    private func attachImages(_ load:(String) throws->[ChatImageAttachment]) {
         let registration=model.inference.activeID,key=draftKey,widget=imageDraftWidget
         var added:[ChatImageAttachment]=[]
         do {
             guard attachedImages.count < ChatImageStore.maxImages else { throw ChatImageFailure.size }
-            added=try assistant.images.paste(board,registration:registration)
+            added=try load(registration)
             guard attachedImages.count+added.count <= ChatImageStore.maxImages else { throw ChatImageFailure.size }
             guard assistant.drafts.setImages(attachedImages+added,registration:registration,widget:widget,conversation:key) else { throw ChatImageFailure.storage }
             imageError=nil;model.heartbeat.noteDraftEditing()
         } catch { added.forEach(assistant.images.discard);imageError=error.localizedDescription }
+    }
+    @State private var dropTargeted=false
+    private var acceptsDrops:Bool { !viewingHistory && assistant.drafts.writable }
+    /// Files are read locally, then attached to the draft they were dropped on.
+    private func dropFiles(_ source:ChatDropSource) {
+        guard acceptsDrops else { return }
+        let registration=model.inference.activeID,key=draftKey
+        Task { @MainActor in
+            let result=await ChatDropIntake.load(source)
+            guard model.inference.activeID == registration,draftKey == key,acceptsDrops else { imageError="The chat changed while the files were read. Drop them again.";return }
+            imageError=nil
+            let images=result.files.filter { ChatDropIntake.kind($0.type) == .image }
+            if !images.isEmpty { attachImages { try assistant.images.addAll(images.map(\.data),registration:$0) } }
+            let documents=result.files.filter { ChatDropIntake.kind($0.type) == .document }
+            if !documents.isEmpty, imageError == nil { attachDocuments(documents) }
+            if result.files.isEmpty || result.skipped > 0, imageError == nil {
+                imageError=result.files.isEmpty ? ChatDocumentFailure.format.localizedDescription : "Some files couldn’t be attached and were left out."
+            }
+        }
+    }
+    /// Text is extracted locally and kept with the draft; it is sent only when the human presses Send.
+    private func attachDocuments(_ files:[ChatDroppedFile]) {
+        let registration=model.inference.activeID,key=draftKey,widget=imageDraftWidget
+        var added:[ChatDocumentAttachment]=[]
+        do {
+            guard attachedDocuments.count+files.count <= ChatDocumentRules.maxDocuments else { throw ChatDocumentFailure.count }
+            for file in files {
+                let result=try ChatDocumentExtraction.extract(file)
+                added.append(try assistant.documents.add(name:result.name,kind:result.kind,pageCount:result.pageCount,fileBytes:file.data.count,text:result.text,registration:registration))
+            }
+            guard assistant.drafts.setDocuments(attachedDocuments+added,registration:registration,widget:widget,conversation:key) else { throw ChatDocumentFailure.storage }
+            imageError=nil;model.heartbeat.noteDraftEditing()
+        } catch { added.forEach(assistant.documents.discard);imageError=error.localizedDescription }
+    }
+    private func removeDocument(_ document:ChatDocumentAttachment) {
+        if assistant.drafts.setDocuments(attachedDocuments.filter{$0.id != document.id},registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) {
+            assistant.documents.discard(document);imageError=nil;model.heartbeat.noteDraftEditing()
+        }
     }
     private func removeImage(_ image:ChatImageAttachment) {
         if assistant.drafts.setImages(attachedImages.filter{$0.id != image.id},registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) {
@@ -201,12 +243,13 @@ struct AssistantPanel: View {
     }
     private func send() {
         guard !viewingHistory else { return }
-        let attachments=attachedImages
+        let attachments=attachedImages,documents=attachedDocuments
         let value = draft.wrappedValue, contextID = selectedTopicID, key = draftKey, registration = model.inference.activeID
-        if assistant.send(model:model,topicID:contextID,prompt:value,focusAreas:focusAreas,images:attachments) {
+        if assistant.send(model:model,topicID:contextID,prompt:value,focusAreas:focusAreas,images:attachments,documents:documents) {
             transcriptScroll.reset()
             if let widgetID { assistant.drafts.set("",registration:registration,widget:widgetID,conversation:key) } else { assistant.draft = "" }
             _ = assistant.drafts.setImages([],registration:registration,widget:imageDraftWidget,conversation:key)
+            _ = assistant.drafts.setDocuments([],registration:registration,widget:imageDraftWidget,conversation:key)
             imageError=nil
             assistant.drafts.flush()
         }
@@ -288,12 +331,14 @@ struct AssistantPanel: View {
         let key = displayedSessionID ?? selectedID
         let text = assistant.drafts.text(registration:model.inference.activeID,widget:imageDraftWidget,conversation:key)
         let images = assistant.drafts.images(registration:model.inference.activeID,widget:imageDraftWidget,conversation:key)
-        if !text.isEmpty || !images.isEmpty {
+        let documents = assistant.drafts.documents(registration:model.inference.activeID,widget:imageDraftWidget,conversation:key)
+        if !text.isEmpty || !images.isEmpty || !documents.isEmpty {
             DisclosureGroup("Unsent draft") {
                 ScrollView {
                     VStack(alignment:.leading,spacing:8) {
                         if !text.isEmpty { Text(text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
                         ForEach(images) { image in PAImagePreview(image:image,store:assistant.images,registration:model.inference.activeID,compact:true) }
+                        ForEach(documents) { document in PADocumentChip(document:document) }
                     }
                 }.frame(maxHeight:140)
             }.font(.caption)
@@ -387,7 +432,8 @@ struct AssistantPanel: View {
                             VStack(alignment: turn.role == "user" ? .trailing : .leading, spacing: 3) {
                             VStack(alignment: .leading, spacing: 5) {
                                 if let images=turn.images { ForEach(images) { image in PAImagePreview(image:image,store:assistant.images,registration:model.inference.activeID) } }
-                                if turn.content.isEmpty && (turn.images ?? []).isEmpty {
+                                if let documents=turn.documents { ForEach(documents) { document in PADocumentChip(document:document) } }
+                                if turn.content.isEmpty && (turn.images ?? []).isEmpty && (turn.documents ?? []).isEmpty {
                                     if replyingHere && assistant.toolStatus.isEmpty { TypingDots() }
                                     else { Text(replyingHere ? assistant.toolStatus : "This request didn't complete.").foregroundStyle(.secondary) }
                                 } else if turn.role == "assistant", turn.deliveryID?.hasPrefix("learned:") == true {
@@ -404,8 +450,8 @@ struct AssistantPanel: View {
                                 } else if !turn.content.isEmpty { Text(turn.content).textSelection(.enabled) }
                                 if !viewingHistory, turn.completed, turn.role == "assistant",turn.id == page.lastThreadTurnID,let choices=turn.choices {
                                     ViewThatFits(in:.horizontal) {
-                                        HStack { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) } }
-                                        VStack(alignment:.leading) { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) } }
+                                        HStack { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) } }
+                                        VStack(alignment:.leading) { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) } }
                                     }.controlSize(.small)
                                 }
                                 if let notes=turn.memoryNotes,!notes.isEmpty {
@@ -424,8 +470,8 @@ struct AssistantPanel: View {
                                             if !lookup.results.isEmpty {
                                                 Menu("Mail sources") { ForEach(lookup.results) { message in Button(message.account + " · " + message.subject) { model.select(message) } } }
                                             }
-                                            if !viewingHistory && lookup.hasUnavailable { Button("Retry unavailable reads") { draft.wrappedValue = "Retry unavailable mail reads."; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) }
-                                            if !viewingHistory && lookup.hasMore { Button("Continue mail search") { draft.wrappedValue = "Continue the email search."; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) }
+                                            if !viewingHistory && lookup.hasUnavailable { Button("Retry unavailable reads") { draft.wrappedValue = "Retry unavailable mail reads."; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) }
+                                            if !viewingHistory && lookup.hasMore { Button("Continue mail search") { draft.wrappedValue = "Continue the email search."; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) }
                                         }.controlSize(.small)
                                     }.font(.caption).accessibilityIdentifier("pa-mail-search-details")
                                 }
@@ -491,10 +537,10 @@ struct AssistantPanel: View {
                 }
                 DisclosureGroup("Access details") { Text(model.providerAccessMessage).font(.caption).foregroundStyle(.orange) }.font(.caption)
             }
-            if !viewingHistory && model.inference.busy && !assistant.busy {
+            if !viewingHistory && model.inference.backgroundBusy {
                 HStack(spacing:6) {
                     ProgressView().controlSize(.mini)
-                    Text(model.briefings.busy ? "Preparing today’s brief… You can draft a message while it finishes." : model.memoryLearning.busy ? "Learning conversation context… Start drafting to pause learning." : model.proactive.busy ? "Checking useful suggestions… Start drafting to pause the check." : model.emailSummaries.busy ? "Checking incoming mail… You can draft a message while it finishes." : "Checking your AI connection…").font(.caption).foregroundStyle(.secondary)
+                    Text(model.briefings.busy ? "Preparing today’s brief in the background…" : model.memoryLearning.busy ? "Learning conversation context in the background…" : model.proactive.busy ? "Checking useful suggestions in the background…" : model.emailSummaries.busy ? "Checking incoming mail in the background…" : model.inference.foregroundBusy && !assistant.busy ? "Checking your AI connection…" : "Working in the background…").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             let queued=assistant.queue.items.filter { $0.registration == model.inference.activeID && $0.topicID == selectedTopicID && $0.chatSessionID == displayedSessionID && $0.state != .completed }
@@ -502,18 +548,23 @@ struct AssistantPanel: View {
                 DisclosureGroup("Queued requests (\(queued.count))") {
                     ForEach(queued) { item in
                         HStack(alignment:.top) {
-                            VStack(alignment:.leading) { Text(item.prompt.isEmpty ? "Attached image" : item.prompt).lineLimit(2);if let images=item.images,!images.isEmpty { Text("\(images.count) attached image(s)").font(.caption) }; Text(item.state == .interrupted ? "Interrupted — check the transcript before submitting again" : item.state == .running ? "Working…" : item.state == .needsAnswer ? "Waiting for your answer in chat" : "Waiting").font(.caption).foregroundStyle(.secondary) }
+                            VStack(alignment:.leading) { Text(item.prompt.isEmpty ? (item.images ?? []).isEmpty ? "Attached document" : "Attached image" : item.prompt).lineLimit(2);if let images=item.images,!images.isEmpty { Text("\(images.count) attached image(s)").font(.caption) };if let documents=item.documents,!documents.isEmpty { Text("\(documents.count) attached document(s)").font(.caption) }; Text(item.state == .interrupted ? "Interrupted — check the transcript before submitting again" : item.state == .running ? "Working…" : item.state == .needsAnswer ? "Waiting for your answer in chat" : "Waiting").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             if item.state != .running { Button { assistant.discardQueued(item.id) } label:{ Image(systemName:"xmark") }.buttonStyle(.plain).help("Remove queued request") }
                         }
                     }
-                    Button("Continue waiting requests") { assistant.resumeQueue(model:model) }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused)
+                    Button("Continue waiting requests") { assistant.resumeQueue(model:model) }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused)
                 }.font(.caption)
             }
             if !viewingHistory {
             if let queueError=assistant.queue.error { Text(queueError).font(.caption).foregroundStyle(.orange) }
             if let error = assistant.drafts.error, widgetID != nil { Text(error).font(.caption).foregroundStyle(.orange) }
             if let imageError { Text(imageError).font(.caption).foregroundStyle(.orange) }
+            if !attachedDocuments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing:6) { ForEach(attachedDocuments) { document in PADocumentChip(document:document) { removeDocument(document) } } }
+                }.scrollIndicators(.never)
+            }
             if !attachedImages.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(alignment:.top,spacing:10) {
@@ -531,7 +582,7 @@ struct AssistantPanel: View {
                 DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow).disabled(widgetID != nil && !assistant.drafts.writable)
                 ZStack(alignment:.topLeading) {
                     if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
-                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey),enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,submit:send,cancel:{ guard dictation.recording || dictation.preparing else { return false }; cancelDictation(); return true })
+                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey),enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:send,cancel:{ guard dictation.recording || dictation.preparing else { return false }; cancelDictation(); return true })
                         .frame(height:composerHeight)
                 }.padding(.vertical,6)
                 let stopping = sendingHere && composerEmpty
@@ -541,7 +592,7 @@ struct AssistantPanel: View {
                 }.buttonStyle(.plain).frame(height:composerRow)
                     .help(stopping ? "Stop" : assistant.busy ? "Queue this message" : "Send")
                     .accessibilityLabel(stopping ? "Stop" : assistant.busy ? "Queue" : "Send")
-                    .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.busy) || model.inference.usagePaused)))
+                    .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
             }
             .padding(.horizontal,6).padding(.vertical,4)
             .background(palette[.input],in:RoundedRectangle(cornerRadius:21,style:.continuous))
@@ -582,6 +633,13 @@ struct AssistantPanel: View {
         .sheet(isPresented:$showHistory) {
             AssistantChatHistoryView(entries:historyEntries,select:{ entry in historySelection = .init(sessionID:entry.sessionID);showHistory=false },close:{showHistory=false})
         }.padding(16)
+        // The whole chat tile takes dropped files; a quiet outline shows only while a drag is over it.
+        .contentShape(Rectangle())
+        .onDrop(of:ChatDropIntake.acceptedTypes,isTargeted:$dropTargeted) { providers in
+            guard acceptsDrops else { return false }
+            dropFiles(.providers(providers));return true
+        }
+        .overlay { if dropTargeted && acceptsDrops { RoundedRectangle(cornerRadius:18,style:.continuous).strokeBorder(palette[.accent].opacity(0.45),lineWidth:2).background(palette[.accent].opacity(0.04),in:RoundedRectangle(cornerRadius:18,style:.continuous)).padding(4).allowsHitTesting(false).accessibilityHidden(true) } }
         .widgetMenu(assistant.displayName,status:heartbeatStatus) { chatMenuItems }
     }
     private var heartbeatStatus: String? {
@@ -590,7 +648,7 @@ struct AssistantPanel: View {
     /// The right-click menu; a message keeps its own Sources & searches and Copy.
     @ViewBuilder private var chatMenuItems: some View {
         Button("New chat",systemImage:"square.and.pencil") { startNewChat() }
-            .disabled(assistant.busy || model.inference.busy || assistant.setupActive(selectedTopicID))
+            .disabled(assistant.busy || model.inference.foregroundBusy || assistant.setupActive(selectedTopicID))
         Button("Chat history…",systemImage:"clock.arrow.circlepath") {
             historyEntries = AssistantChatHistoryEntry.entries(assistant.feed)
             showHistory = true

@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         _model=State(initialValue:dashboard)
         NotificationCoordinator.shared.attach(dashboard)
+        AppShortcutBridge.model=dashboard
         #if DEBUG
         // This local diagnostic must not depend on a visible window mounting while the Mac is locked.
         if ProcessInfo.processInfo.arguments.contains("--render-projects") || EvaluationLaunchGuard.modes.contains(where: { mode in mode.first.map(ProcessInfo.processInfo.arguments.contains) ?? false }) {
@@ -101,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.async { Task { await WidgetSizesPreview.render(dashboard); NSApp.terminate(nil) } }
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
-            DispatchQueue.main.async { Task { await ChatSendPreview.render(dashboard) } }
+            DispatchQueue.main.async { Task { if ProcessInfo.processInfo.arguments.contains("--lab-replies") { await ChatRepliesLab.render(dashboard) } else { await ChatSendPreview.render(dashboard) } } }
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await SettingsContextPreview.render(dashboard) } }
@@ -117,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Window("3PO", id: ProcessInfo.processInfo.arguments.contains("--preview-chat-approval") ? "chatApprovalPreview" : ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") ? "reviewInboxPreview" : ProcessInfo.processInfo.arguments.contains("--validate-review-inbox") ? "reviewInboxValidation" : ProcessInfo.processInfo.arguments.contains("--preview-life-and-plans") ? "lifePlansPreview" : ProcessInfo.processInfo.arguments.contains("--validate-commitment-reports") ? "commitmentValidation" : ProcessInfo.processInfo.arguments.contains("--validate-advice-context") ? "adviceValidation" : ProcessInfo.processInfo.arguments.contains("--preview-memory-review") ? "memoryReviewPreview" : "dashboard") {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--preview-chat-approval") {
-                if ProcessInfo.processInfo.arguments.contains("--dashboard") { DashboardPreview(model:model) } else { ChatApprovalPreview(model:model) }
+                if ProcessInfo.processInfo.arguments.contains("--dashboard") { DashboardPreview(model:model) } else if ProcessInfo.processInfo.arguments.contains("--lab-alongside") { ChatAlongsidePreview(model:model) } else { ChatApprovalPreview(model:model) }
             } else if ProcessInfo.processInfo.arguments.contains("--preview-calendar-drag") {
                 CalendarDragPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-calendar-scroll") {
@@ -128,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 WidgetSizesPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") {
                 // --snapshot draws its own window; one chat at a time keeps the run like the real app.
-                if ProcessInfo.processInfo.arguments.contains("--snapshot") { Text("Rendering the chat-send preview…").padding() } else { ChatSendPreview(model:model) }
+                if ProcessInfo.processInfo.arguments.contains("--snapshot") { Text("Rendering the chat-send preview…").padding() } else if ProcessInfo.processInfo.arguments.contains("--lab-replies") { ChatRepliesLab(model:model) } else { ChatSendPreview(model:model) }
             } else if ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") {
                 if ProcessInfo.processInfo.arguments.contains("--heartbeat-progress-preview") {HeartbeatProgressPreviewScreen(model:model)}
                 else if ProcessInfo.processInfo.arguments.contains("--workspace-colours-preview") {WorkspaceThemePreview()}

@@ -51,6 +51,10 @@ import SwiftData
     }
     func paste(_ board:NSPasteboard,registration:String)throws->[ChatImageAttachment] {
         let data=(board.pasteboardItems ?? []).compactMap { $0.data(forType:.png) ?? $0.data(forType:.tiff) ?? $0.data(forType:NSPasteboard.PasteboardType("public.jpeg")) }
+        return try addAll(data,registration:registration)
+    }
+    /// Pasted and dropped images share the same limits, errors and all-or-nothing save.
+    func addAll(_ data:[Data],registration:String)throws->[ChatImageAttachment] {
         guard !data.isEmpty,data.count <= Self.maxImages else { throw ChatImageFailure.format }
         var saved:[ChatImageAttachment]=[]
         do { for bytes in data { saved.append(try add(bytes,registration:registration)) };return saved }

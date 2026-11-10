@@ -175,6 +175,12 @@ enum ConversationStorageFailure: LocalizedError {
                 preservingUnknown(value, old: previous.first { sameID(value, $0) }, known: keys(image))
             }
         }
+        if let documents = turn.documents, let values = row["documents"] as? [[String: Any]] {
+            let previous = old?["documents"] as? [[String: Any]] ?? []
+            row["documents"] = zip(documents, values).map { document, value in
+                preservingUnknown(value, old: previous.first { sameID(value, $0) }, known: keys(document))
+            }
+        }
         return row
     }
     private static func metadata(_ conversation: AssistantConversation) -> AssistantConversation { var value = conversation; value.turns = []; return value }
