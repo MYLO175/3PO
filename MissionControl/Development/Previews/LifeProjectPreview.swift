@@ -55,7 +55,7 @@ import AppKit
         let applications = LifeItem(registration:registration,kind:.space,title:"Graduate applications",areas:[.career],icon:"briefcase")
         let northwind = LifeItem(registration:registration,kind:.space,title:"Northwind Robotics",parentID:applications.id,areas:[.career])
         let moving = LifeItem(registration:registration,kind:.space,title:"Moving out",areas:[.home],icon:"house")
-        let visa = LifeItem(registration:registration,kind:.space,title:"Visa paperwork",areas:[.administration],icon:"checkmark.seal")
+        let visa = LifeItem(registration:registration,kind:.space,title:"Visa paperwork",areas:[.administration],icon:"doc.text")
         let batches: [[LifeItem]] = [
             [signals,sheets,revision,applications,northwind,moving,visa],
             [task("Problem sheet 4",sheets,.active,due:0),task("Problem sheet 5",sheets,due:7),task("Problem sheet 3",sheets,.done),
