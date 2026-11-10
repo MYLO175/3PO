@@ -265,12 +265,12 @@ struct DashboardView: View {
                     let completing = model.completingReminderIDs.contains(item.id)
                     HStack(spacing: 8) {
                         reminderCheck(item, size: 15)
-                        Button { model.editTarget = .reminder(item) } label: {
+                        Button { openReminder(item) } label: {
                             HStack(spacing: 6) {
                                 Text(item.title).font(.callout).lineLimit(1).strikethrough(completing).opacity(completing ? 0.45 : 1).frame(maxWidth: .infinity, alignment: .leading)
                                 if let due = item.due { DueBadge(due: due, hasTime: item.hasTime).fixedSize().opacity(completing ? 0.45 : 1) }
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).help(item.title).accessibilityLabel("Edit reminder: " + item.title).disabled(model.writing)
+                        }.buttonStyle(.plain).help(item.title).accessibilityLabel("Edit reminder: " + item.title)
                     }.animation(motion.animation(.snappy(duration: 0.2)), value: completing)
                     .transition(.opacity)
                 }
@@ -314,6 +314,12 @@ struct DashboardView: View {
             }.scrollEdgeFade()
         }.panelStyle()
     }
+    /// Titles stay enabled while a save runs: disabling them dimmed the whole list on every tick.
+    /// The editor still doesn't open until the save finishes.
+    private func openReminder(_ item: TaskItem) {
+        guard !model.writing else { return }
+        model.editTarget = .reminder(item)
+    }
     /// Ticking fills the circle while the save runs; the ticked row keeps its colour rather than greying as disabled.
     private func reminderCheck(_ item: TaskItem, size: CGFloat) -> some View {
         let completing = model.completingReminderIDs.contains(item.id)
@@ -328,7 +334,7 @@ struct DashboardView: View {
         let completing = model.completingReminderIDs.contains(item.id)
         return HStack(alignment: .center, spacing: 10) {
             reminderCheck(item, size: 17)
-            Button { model.editTarget = .reminder(item) } label: {
+            Button { openReminder(item) } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title).font(.callout).fixedSize(horizontal: false, vertical: true).strikethrough(completing)
@@ -341,7 +347,7 @@ struct DashboardView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if let due = item.due { DueBadge(due: due, hasTime: item.hasTime) }
                 }.opacity(completing ? 0.45 : 1).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Edit reminder").accessibilityLabel("Edit reminder: " + item.title).disabled(model.writing)
+            }.buttonStyle(.plain).help("Edit reminder").accessibilityLabel("Edit reminder: " + item.title)
         }.padding(.vertical, 3)
         .animation(motion.animation(.snappy(duration: 0.2)), value: completing)
         .transition(.opacity)

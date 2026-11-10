@@ -213,6 +213,13 @@ struct CalendarRemovalReviewSession:Identifiable {
     private var nativeWriteGeneration = 0
     private var pendingCalendarRefresh = false
     private var pendingReminderRefresh = false
+    /// Reminders reads are numbered as they start; `reminderCollectionApplied` is the number of the latest
+    /// read shown without error. A ticked row waits for a read that started after its save (see `complete`).
+    @ObservationIgnored private var reminderCollectionsStarted = 0
+    @ObservationIgnored private var reminderCollectionApplied = 0
+    /// A Reminders change during a read (usually this app's own save) supersedes it; it is read again,
+    /// at most twice in a row, instead of being shown as a Reminders error.
+    @ObservationIgnored private var supersededReminderReads = 0
     private var pendingOrientationRefresh = false
     private var started = false
     private var sample: Bool { ProcessInfo.processInfo.arguments.contains("--sample") }
@@ -615,6 +622,8 @@ struct CalendarRemovalReviewSession:Identifiable {
         guard !sample else { return }
         if reminderHealth.loading { pendingReminderRefresh = true; return }
         reminderHealth.loading = true
+        reminderCollectionsStarted += 1
+        let collectionNumber=reminderCollectionsStarted
         let collectionRevision=sourceRevision,ownership=nativeCollectionScope
         let result = await NativeSourceCollection(snapshot: reminderData, health: reminderHealth).collecting {
             let snapshot = try await nativeSources.reminders()
@@ -626,8 +635,17 @@ struct CalendarRemovalReviewSession:Identifiable {
             if pendingReminderRefresh { pendingReminderRefresh=false;await refreshReminders() }
             return
         }
+        // Saving a reminder changes the Reminders store mid-read, which used to show a brief
+        // "source choices changed" error and keep the old list (the ticked row came back for a second).
+        if result.health.error != nil, collectionRevision != sourceRevision, supersededReminderReads < 2 {
+            supersededReminderReads += 1
+            reminderHealth.loading = false
+            await refreshReminders()
+            return
+        }
+        supersededReminderReads = 0
         reminderData = result.snapshot; reminderHealth = result.health
-        if reminderHealth.error == nil {reminderCollectionRevision = collectionRevision}
+        if reminderHealth.error == nil {reminderCollectionRevision = collectionRevision;reminderCollectionApplied = max(reminderCollectionApplied,collectionNumber)}
         persistCollection("reminders", healthKey: "reminderHealth", snapshot: reminderData, health: reminderHealth)
         if reminderHealth.error == nil, assistant.contextEnabled {
             let completed = await NativeSourceCollection(snapshot: completedReminders, health: completedReminderHealth).collecting {
@@ -728,18 +746,31 @@ struct CalendarRemovalReviewSession:Identifiable {
         writing = true; writeError = nil
         completingReminderIDs.insert(reminder.id)
         Task {
+            var saved = false
             do {
                 let baseline = try await eventKit.editSession(.reminder(reminder)).item
                 undoToken = try await eventKit.complete(id: reminder.id, valid: {
                     owner.registration == self.nativeCollectionScope.registration && owner.storage == self.nativeCollectionScope.storage
                 }, expected: baseline)
+                let readBeforeSave = reminderCollectionsStarted
                 completedReminderIDs.insert(reminder.id)
                 undoTitle = reminder.title
                 showFeedback("Completed: " + reminder.title)
+                // The save is done; what follows only settles the list, so other rows and Undo needn't wait.
+                saved = true; writing = false
                 await refreshReminders()
+                await waitForReminderRead(after: readBeforeSave)
             } catch { writeError = error.localizedDescription; await refreshReminders() }
             completingReminderIDs.remove(reminder.id); completedReminderIDs.remove(reminder.id)
-            writing = false
+            if !saved { writing = false }
+        }
+    }
+    /// The ticked row has closed up. Keep it hidden until a Reminders read that started after the save is
+    /// shown (an older or superseded read still lists it, and it would pop back before going for good),
+    /// for at most six seconds. A repeating reminder then reappears with its next date.
+    private func waitForReminderRead(after started: Int) async {
+        for _ in 0..<120 where reminderCollectionApplied <= started {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
         }
     }
     #if DEBUG
@@ -749,15 +780,27 @@ struct CalendarRemovalReviewSession:Identifiable {
         writing = true; writeError = nil
         completingReminderIDs.insert(reminder.id)
         Task {
+            var saved = false
             do {
                 try await save(reminder)
+                let readBeforeSave = reminderCollectionsStarted
                 completedReminderIDs.insert(reminder.id)
-                // Stands in for the refresh that follows a real save.
-                try? await Task.sleep(for: .milliseconds(400))
-                reminderData.reminders.removeAll { $0.id == reminder.id }
+                saved = true; writing = false
+                // Stands in for what follows a real save: the app's own read is superseded by the store
+                // change the save caused (the list still has the reminder), and the debounced read about
+                // a second later drops it.
+                try? await Task.sleep(for: .milliseconds(150))
+                reminderCollectionsStarted += 1
+                let stale = reminderCollectionsStarted
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1000))
+                    reminderData.reminders.removeAll { $0.id == reminder.id }
+                    reminderCollectionApplied = max(reminderCollectionApplied, stale)
+                }
+                await waitForReminderRead(after: readBeforeSave)
             } catch { writeError = error.localizedDescription }
             completingReminderIDs.remove(reminder.id); completedReminderIDs.remove(reminder.id)
-            writing = false
+            if !saved { writing = false }
         }
     }
     #endif
