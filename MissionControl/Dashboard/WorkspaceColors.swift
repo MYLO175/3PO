@@ -73,7 +73,9 @@ enum WorkspaceColorTheme: String, CaseIterable, Identifiable {
     }
     var profiles: [String:[String:String]] { ["light":profile("light"),"dark":profile("dark")] }
 }
-struct WorkspacePalette {
+/// Equatable so a dashboard pass that resolves the same colours again doesn't count as a new
+/// environment value and redraw every widget that reads the palette.
+struct WorkspacePalette: Equatable {
     var colors: [WorkspaceColorRole:Color]
     subscript(_ role: WorkspaceColorRole) -> Color { colors[role]! }
     static func resolved(raw: String, mode: String, theme: String, accent: String) -> Self {

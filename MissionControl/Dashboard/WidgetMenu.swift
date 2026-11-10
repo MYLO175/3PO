@@ -6,7 +6,9 @@ import AppKit
 /// updated. A problem with its source shows as a small dot in the top corner; clicking it explains.
 extension View {
     /// Declares this widget's right-click menu; the tile around it (`widgetMenuHost`) shows it.
-    func widgetMenu<Items: View>(_ title: String, status: String? = nil, health: SourceHealth? = nil, coverage: String? = nil, refresh: (() -> Void)? = nil, @ViewBuilder items: @escaping () -> Items) -> some View {
+    /// `status` is worked out when the menu opens, not on every render: some widgets' status reads all
+    /// background work, which made them re-render on every heartbeat step.
+    func widgetMenu<Items: View>(_ title: String, status: @autoclosure @escaping () -> String? = nil, health: SourceHealth? = nil, coverage: String? = nil, refresh: (() -> Void)? = nil, @ViewBuilder items: @escaping () -> Items) -> some View {
         preference(key: WidgetMenuKey.self, value: WidgetMenuDeclaration(title: title, status: status, health: health, coverage: coverage, refresh: refresh) { AnyView(items()) })
     }
     /// Shows the menu declared inside on a right-click anywhere here, padding included, and the
@@ -36,14 +38,14 @@ private struct ToolbarItemMenu<Items: View>: ViewModifier {
 
 struct WidgetMenuDeclaration {
     var title: String
-    var status: String?
+    var status: () -> String?
     var health: SourceHealth?
     var coverage: String?
     var refresh: (() -> Void)?
     var items: () -> AnyView
     var heading: String {
         if let health, health.error != nil { return title + " · couldn’t refresh" }
-        if let status, !status.isEmpty { return title + " · " + status }
+        if let status = status(), !status.isEmpty { return title + " · " + status }
         if let date = health?.lastSuccess { return title + " · updated " + date.formatted(date: .omitted, time: .shortened) }
         return title
     }

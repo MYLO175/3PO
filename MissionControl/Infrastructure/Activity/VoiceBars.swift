@@ -29,7 +29,7 @@ struct VoiceBars: View {
                     }
                 }
             } else {
-                VoiceBarsLayers(mood: mood, colour: colour, metrics: metrics).frame(width: metrics.totalWidth)
+                VoiceBarsLayers(mood: VoiceBarsMotion.shown(mood), colour: colour, metrics: metrics).frame(width: metrics.totalWidth)
             }
         }
         .frame(height: height)
@@ -55,6 +55,14 @@ enum VoiceBarsMotion {
             let rgb = NSColor(accent).usingColorSpace(.sRGB) ?? .systemBlue
             return SIMD3(Double(rgb.redComponent), Double(rgb.greenComponent), Double(rgb.blueComponent))
         }
+    }
+
+    /// A heartbeat's progress only shows as which bar is lit, so finer progress ticks map to the same
+    /// mood. Otherwise every tick restarted the loops and the talking bar paused for the settle.
+    static func shown(_ mood: VoiceBars.Mood) -> VoiceBars.Mood {
+        guard case .working(let progress?) = mood else { return mood }
+        let lit = Int(min(5, max(0, progress * 5)))
+        return .working((Double(lit) + 0.5) / 5) // the middle of that bar's range, safe from rounding
     }
 
     /// How long one bar's motion takes to repeat, or nil when it holds a steady height.

@@ -75,18 +75,26 @@ struct WorkspaceSurfaceModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let glass = surface == WorkspaceSurface.glass.rawValue && !reduceTransparency
         let dark = scheme == .dark
+        // Only the content needs clipping: every surface layer is already drawn in the shape, and
+        // clipping after them would also cut off the shadow.
         content
+            .clipShape(shape)
             .background {
                 // Glass must read as a layer above the glow: more frosted, and tinted with a less saturated
                 // widget colour so it never matches the glow behind it, with its own light along the top.
-                if glass {
-                    shape.fill(palette[.widget].mix(with: dark ? Color(white: 0.1) : .white, by: dark ? 0.45 : 0.35).opacity(dark ? 0.72 : 0.68))
-                        .background(.regularMaterial, in: shape)
-                        .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.07 : 0.3), .white.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.3))))
+                Group {
+                    if glass {
+                        shape.fill(palette[.widget].mix(with: dark ? Color(white: 0.1) : .white, by: dark ? 0.45 : 0.35).opacity(dark ? 0.72 : 0.68))
+                            .background(.regularMaterial, in: shape)
+                            .overlay(shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.07 : 0.3), .white.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.3))))
+                    }
+                    else { shape.fill(palette[.widget]) }
                 }
-                else { shape.fill(palette[.widget]) }
+                // The shadow is cast by the surface, which fills the whole shape, so it looks the same as
+                // casting it from the finished tile; but streamed text, typing dots and clocks inside the
+                // tile no longer make it redraw.
+                .shadow(color: .black.opacity(lifted ? 0.16 : dark ? 0.45 : 0.08), radius: lifted ? 22 : 18, y: lifted ? 10 : 8)
             }
-            .clipShape(shape)
             .overlay {
                 if let highlight { shape.strokeBorder(highlight, lineWidth: 2) }
                 else {
@@ -95,7 +103,6 @@ struct WorkspaceSurfaceModifier: ViewModifier {
                     if glass { shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.12 : 0.6), .white.opacity(0)], startPoint: .top, endPoint: .center), lineWidth: 1) }
                 }
             }
-            .shadow(color: .black.opacity(lifted ? 0.16 : dark ? 0.45 : 0.08), radius: lifted ? 22 : 18, y: lifted ? 10 : 8)
     }
 }
 extension View {
@@ -113,6 +120,7 @@ struct WorkspaceBackdropView: View {
     @AppStorage(WorkspaceStyleKey.backdrop) private var backdrop = WorkspaceBackdrop.ambient.rawValue
     @AppStorage(WorkspaceStyleKey.glowFollowsTime) private var followsTime = true
     @Environment(\.colorScheme) private var scheme
+    private var motion = MotionPreference()
     var body: some View {
         ZStack {
             palette[.canvas]
@@ -138,7 +146,8 @@ struct WorkspaceBackdropView: View {
             spot(palette[.userBubble].opacity(strength * 0.8), at: period.spots[2], size: 0.9)
         }
         .padding(-80)
-        .animation(.easeInOut(duration: 3), value: period)
+        // Moving the glow re-blurs every glass widget for the whole move, so Reduced motion skips it.
+        .animation(motion.animation(.easeInOut(duration: 3)), value: period)
     }
     private func spot(_ colour: Color, at point: UnitPoint, size: Double) -> some View {
         EllipticalGradient(colors: [colour, colour.opacity(0)], center: point, startRadiusFraction: 0, endRadiusFraction: 0.5 * size)
