@@ -15,7 +15,9 @@ struct DashboardView: View {
     private var reminderGroupingBinding: Binding<String> { widgetConfiguration.map { binding in Binding(get:{ binding.wrappedValue.reminderGrouping },set:{ binding.wrappedValue.reminderGrouping = $0 }) } ?? $legacyReminderGroupingMode }
     private var listExclusions: Binding<Set<String>> { widgetConfiguration.map { binding in Binding(get:{ binding.wrappedValue.sourceExclusions },set:{ binding.wrappedValue.sourceExclusions = $0 }) } ?? $model.excludedLists }
     private var accountExclusions: Binding<Set<String>> { widgetConfiguration.map { binding in Binding(get:{ binding.wrappedValue.sourceExclusions },set:{ binding.wrappedValue.sourceExclusions = $0 }) } ?? $model.excludedAccounts }
-    private var visibleReminders: [TaskItem] { model.reminderData.reminders.filter { !listExclusions.wrappedValue.contains($0.listID) } }
+    /// A just-saved completion leaves at once, so its row closes up before the refresh returns.
+    private var visibleReminders: [TaskItem] { model.reminderData.reminders.filter { !listExclusions.wrappedValue.contains($0.listID) && !model.completedReminderIDs.contains($0.id) } }
+    private var motion = MotionPreference()
     private func reminderListExpanded(_ listID:String)->Binding<Bool> {
         let registration=model.inference.activeID
         return Binding(get:{
@@ -260,19 +262,21 @@ struct DashboardView: View {
                     GlanceCount(value: due.count, label: "due today", urgent: items.contains { DateRules.group($0) == "Overdue" }).frame(width: 78, alignment: .leading)
                 }
                 GlanceRows(items: items, rowHeight: layout == .tall ? 26 : 24, empty: "No reminders.", scrolls: layout == .tall) { item in
+                    let completing = model.completingReminderIDs.contains(item.id)
                     HStack(spacing: 8) {
-                        Button { model.complete(item) } label: { Image(systemName: item.writable ? "circle" : "lock.circle").font(.system(size: 15)) }
-                            .buttonStyle(.plain).disabled(!item.writable || model.writing).help(item.writable ? "Complete reminder" : "Read-only list")
+                        reminderCheck(item, size: 15)
                         Button { model.editTarget = .reminder(item) } label: {
                             HStack(spacing: 6) {
-                                Text(item.title).font(.callout).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                if let due = item.due { DueBadge(due: due, hasTime: item.hasTime).fixedSize() }
+                                Text(item.title).font(.callout).lineLimit(1).strikethrough(completing).opacity(completing ? 0.45 : 1).frame(maxWidth: .infinity, alignment: .leading)
+                                if let due = item.due { DueBadge(due: due, hasTime: item.hasTime).fixedSize().opacity(completing ? 0.45 : 1) }
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain).help(item.title).accessibilityLabel("Edit reminder: " + item.title).disabled(model.writing)
-                    }
+                    }.animation(motion.animation(.snappy(duration: 0.2)), value: completing)
+                    .transition(.opacity)
                 }
             }
-        }.panelStyle()
+        }.animation(motion.animation(.smooth(duration: 0.3).delay(0.15)), value: model.completedReminderIDs)
+        .panelStyle()
     }
     private var remindersFull: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -306,19 +310,28 @@ struct DashboardView: View {
                             Divider()
                         }
                     }
-                }
+                }.animation(motion.animation(.smooth(duration: 0.3).delay(0.15)), value: model.completedReminderIDs)
             }.scrollEdgeFade()
         }.panelStyle()
     }
+    /// Ticking fills the circle while the save runs; the ticked row keeps its colour rather than greying as disabled.
+    private func reminderCheck(_ item: TaskItem, size: CGFloat) -> some View {
+        let completing = model.completingReminderIDs.contains(item.id)
+        return Button { model.complete(item) } label: {
+            Image(systemName: completing ? "checkmark.circle.fill" : item.writable ? "circle" : "lock.circle").font(.system(size: size))
+                .foregroundStyle(completing ? AnyShapeStyle(.tint) : AnyShapeStyle(.foreground))
+                .contentTransition(.symbolEffect(.replace))
+        }.buttonStyle(.plain).disabled(!item.writable || (model.writing && !completing)).help(item.writable ? "Complete reminder" : "Read-only list")
+    }
     /// Checkbox, title, then when it's due on the right: red today or overdue, orange tomorrow, grey later.
     func reminderRow(_ item: TaskItem, showSource: Bool, showOverdueBadge: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button { model.complete(item) } label: { Image(systemName: item.writable ? "circle" : "lock.circle").font(.system(size: 17)) }
-                .buttonStyle(.plain).disabled(!item.writable || model.writing).help(item.writable ? "Complete reminder" : "Read-only list")
+        let completing = model.completingReminderIDs.contains(item.id)
+        return HStack(alignment: .center, spacing: 10) {
+            reminderCheck(item, size: 17)
             Button { model.editTarget = .reminder(item) } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.title).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        Text(item.title).font(.callout).fixedSize(horizontal: false, vertical: true).strikethrough(completing)
                         if showSource || item.recurring {
                             HStack(spacing: 4) {
                                 if showSource { Text(item.sourceLabel) }
@@ -327,9 +340,11 @@ struct DashboardView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if let due = item.due { DueBadge(due: due, hasTime: item.hasTime) }
-                }.contentShape(Rectangle())
+                }.opacity(completing ? 0.45 : 1).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Edit reminder").accessibilityLabel("Edit reminder: " + item.title).disabled(model.writing)
         }.padding(.vertical, 3)
+        .animation(motion.animation(.snappy(duration: 0.2)), value: completing)
+        .transition(.opacity)
     }
     var inboxPanel: some View {
         PanelLayoutSwitch(full: inboxFull, glance: inboxGlance)

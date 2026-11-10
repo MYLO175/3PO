@@ -659,7 +659,7 @@ struct AssistantSourceSettings: View {
                     Picker("Check every",selection:$model.heartbeat.intervalMinutes) { Text("15 minutes").tag(15);Text("30 minutes").tag(30);Text("1 hour").tag(60);Text("2 hours").tag(120) }
                     Toggle("Include email assessment",isOn:$model.emailSummaries.enabled)
                     Toggle("Include selected WhatsApp chats",isOn:$model.heartbeat.whatsappEnabled)
-                    Toggle("Notify when review items are ready",isOn:$model.heartbeat.notificationsEnabled)
+                    NotificationSettingsRows(model:model)
                     let progress=model.heartbeat.state.accounts[model.inference.activeID]
                     LabeledContent("Last source check",value:progress?.checked?.formatted(date:.abbreviated,time:.shortened) ?? "Not recorded")
                     LabeledContent("Last completed heartbeat",value:progress?.assessed?.formatted(date:.abbreviated,time:.shortened) ?? "Not recorded")

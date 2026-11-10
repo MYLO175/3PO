@@ -41,7 +41,7 @@ extension DashboardModel {
 struct ReviewInboxBadge:View {
     var count:Int
     var body:some View {
-        if count > 0 {Text(count > 99 ? "99+" : String(count)).font(.system(size:10,weight:.semibold)).monospacedDigit().foregroundStyle(.white).padding(.horizontal,5).frame(minWidth:17,minHeight:17).background(Color.red,in:Capsule()).accessibilityLabel("\(count) items need review")}
+        if count > 0 {Text(count > 99 ? "99+" : String(count)).font(.system(size:10,weight:.semibold)).monospacedDigit().rollingNumber(count).foregroundStyle(.white).padding(.horizontal,5).frame(minWidth:17,minHeight:17).background(Color.red,in:Capsule()).accessibilityLabel("\(count) items need review")}
     }
 }
 struct PATasksView: View {
@@ -55,6 +55,14 @@ struct PATasksView: View {
     @State private var answerError:String?
     @State private var answeringLearning:PALearningQuestion?
     @State private var backgroundID:String?
+    @State private var highlightedCard:String?
+    private var motion=MotionPreference()
+    /// Changes exactly when a card is dismissed or its dismissal undone (from any Undo route), so only
+    /// those changes animate; heartbeat updates still arrive without motion.
+    private var dismissalKey:[Date?] {
+        let owner=model.inference.activeID
+        return [model.proactive.undoDate(owner),model.emailSummaries.undoDate(owner),model.briefings.undoQuestionDate(owner),model.memoryLearning.undoDate(owner)]
+    }
     private func discoveryTitle(_ item:PADiscovery)->String? {item.sourceTitle}
     private func dateLabel(_ date:Date?,hasTime:Bool,fallback:String)->String {date?.formatted(date:.abbreviated,time:hasTime ? .shortened : .omitted) ?? fallback}
     private var reviewBusy:Bool {model.heartbeat.busy || model.proactive.busy || model.emailSummaries.busy}
@@ -160,6 +168,7 @@ struct PATasksView: View {
         .popover(isPresented:showsBackground(item.id),arrowEdge:.bottom) {
             backgroundPanel {Text(PAProse.display(discoveryConnection(item) ?? "")).font(.callout).textSelection(.enabled)}
         }
+        .transition(Self.cardTransition)
     }
     @State private var showingRelevance=false
     @Environment(\.widgetLayout) private var layout
@@ -205,6 +214,7 @@ struct PATasksView: View {
     var body: some View {
         let inbox=model.reviewInbox
         return Group { if layout.compact {glance(inbox)} else {full(inbox)} }
+        .animation(motion.animation(.smooth(duration:0.28)),value:dismissalKey)
         .widgetMenu("Review inbox",status:reviewStatus) { menuItems }
         .sheet(isPresented:$showingRelevance) {ReviewPolicyView(model:model)}
         .onChange(of:model.inference.activeID) {showingRelevance=false}
@@ -255,7 +265,7 @@ struct PATasksView: View {
                     if limited { Button("Limit settings…") {settingsPage="Background";openSettings()}.buttonStyle(.borderless).font(.caption) }
                 }
             }
-            if nothingWaiting {ReviewEmptyState()} else {ScrollView {
+            if nothingWaiting {ReviewEmptyState()} else {ScrollViewReader {proxy in ScrollView {
                 LazyVStack(alignment:.leading,spacing:12) {
                     if !questions.isEmpty || !learningQuestions.isEmpty || !inbox.contextQuestions.isEmpty {Text("Questions for you").font(.headline)}
                     ContextProjectQuestionsSection(model: model, questions: inbox.contextQuestions)
@@ -266,7 +276,7 @@ struct PATasksView: View {
                             Text(sources.isEmpty ? "Your answer would help 3PO" : "Based on " + sources.map(\.label).joined(separator:", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 .help(sources.map{$0.label + ($0.date.map{" · " + $0.formatted(date:.abbreviated,time:.shortened)} ?? "")}.joined(separator:"\n"))
                             HStack {Button("Answer") {answering=item;answer="";answerError=nil};Spacer();Button("Dismiss") {_ = model.briefings.resolveQuestion(item,model:model,answered:false)}}.controlSize(.small).padding(.top,4)
-                        }.taskCard()
+                        }.taskCard().reviewCardHighlight(highlightedCard == item.id).transition(Self.cardTransition)
                     }
                     ForEach(learningQuestions) {item in
                         VStack(alignment:.leading,spacing:6) {
@@ -276,10 +286,11 @@ struct PATasksView: View {
                         }.taskCard().keepsOwnRightClickMenu()
                         .contextMenu {Button("Why 3PO is asking") {backgroundID="learning:"+item.id}}
                         .popover(isPresented:showsBackground("learning:"+item.id),arrowEdge:.bottom) {backgroundPanel("Why 3PO is asking") {Text(item.evidence).font(.callout).textSelection(.enabled)}}
+                        .transition(Self.cardTransition)
                     }
                     if !standaloneDiscoveries.isEmpty { Text("From your background review").font(.headline) }
                     ForEach(standaloneDiscoveries) { item in
-                        discoveryCard(item,showsActionEntry:standaloneEntryIDs.contains(item.id))
+                        discoveryCard(item,showsActionEntry:standaloneEntryIDs.contains(item.id)).reviewCardHighlight(highlightedCard == item.id)
                     }
                     if !emailCards.isEmpty { Text("Emails to review").font(.headline) }
                     ForEach(emailCards) { card in
@@ -306,7 +317,7 @@ struct PATasksView: View {
                                 Spacer()
                                 Button("Dismiss",action:dismiss)
                             }.controlSize(.small).padding(.top,4)
-                        }.taskCard().keepsOwnRightClickMenu()
+                        }.taskCard().reviewCardHighlight(highlightedCard == card.id).keepsOwnRightClickMenu()
                         .contextMenu {
                             Button("Explore actions") {model.openReviewSource(message)}
                             Button("View email") {model.select(message)}
@@ -327,6 +338,7 @@ struct PATasksView: View {
                                 ForEach(updates) {item in backgroundUpdate(item,emailTitle:message.subject)}
                             }
                         }
+                        .transition(Self.cardTransition)
                     }
                     if !pending.isEmpty { Text("Delegated work").font(.headline) }
                     ForEach(pending) { item in
@@ -339,7 +351,7 @@ struct PATasksView: View {
                         }.taskCard()
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.scrollEdgeFade()}
+            }.scrollEdgeFade().reviewNotificationFocus(registration:model.inference.activeID,proxy:proxy,highlighted:$highlightedCard)}}
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
     }
 }
@@ -359,6 +371,10 @@ private struct ReviewGlanceItem:Identifiable {
     var label:String
     var title:String
     var open:(()->Void)?
+}
+extension PATasksView {
+    /// A dismissed card fades and slides a little to the side; Undo brings it back the same way.
+    static let cardTransition=AnyTransition.opacity.combined(with:.offset(x:36))
 }
 private extension View {
     func taskCard()->some View { padding(12).frame(maxWidth:.infinity,alignment:.leading).background(Color.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:12)) }

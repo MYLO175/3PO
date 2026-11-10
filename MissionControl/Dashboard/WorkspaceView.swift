@@ -39,6 +39,9 @@ struct WorkspaceView: View {
                     let width = max(1,geometry.size.width-32), height = max(1,geometry.size.height-32)
                     let rows = GridRules.rows(store.selected)
                     let metrics = WorkspaceGeometry(width:width,height:height,rows:rows)
+                    // Switching dashboards cross-fades the canvas. Keyed to the page only, so dragging,
+                    // resizing and Edit layout keep their own (unanimated) behaviour.
+                    Group {
                     if store.selected.widgets.isEmpty {
                         VStack(spacing:14) { Image(systemName:"square.grid.2x2").font(.largeTitle).foregroundStyle(accentColor); Text("Make this dashboard yours").font(.title2.weight(.semibold)); Text("Add a widget, then move and resize it in Edit mode.").foregroundStyle(.secondary); addMenu }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if width < 900 && !editing && store.selected.widgets.count > 1 {
@@ -64,7 +67,9 @@ struct WorkspaceView: View {
                             }
                         }.frame(width:width,height:height,alignment:.topLeading).coordinateSpace(name:"workspaceGrid").padding(16)
                     }
-                }.clipped()
+                    }.id(store.selected.id).transition(.opacity)
+                }.animation(motion.animation(.easeInOut(duration:0.18)),value:store.selected.id)
+                .clipped()
                     .background { WorkspaceBackdropView(palette:palette) }
                     .clipShape(UnevenRoundedRectangle(topLeadingRadius:topBar ? 0 : 22,style:.continuous))
 

@@ -645,7 +645,7 @@ struct ProactiveReviewContext {
               let index=state.records.firstIndex(where:{$0.id == record.id}),state.records[index].notificationClaimed != true else { return }
         let previous=state;state.records[index].notificationClaimed=true
         do { try save() } catch { state=previous;self.error="Update saved; notification claim could not be saved.";return }
-        let content=UNMutableNotificationContent();content.title="3PO has something to review";content.body="Open Review inbox to see the evidence and proposed change.";content.sound = .default
+        let content=UNMutableNotificationContent(model.reviewNotificationContent(record))
         do { try await center.add(UNNotificationRequest(identifier:"missioncontrol-heartbeat-"+record.id,content:content,trigger:nil)) }
         catch { self.error="Update saved; notification delivery failed and will not be replayed automatically." }
     }

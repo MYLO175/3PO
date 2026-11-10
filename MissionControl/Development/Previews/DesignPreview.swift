@@ -51,6 +51,29 @@ extension DesignPreview {
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
         await renderPills()
+        await traceBars()
+    }
+    /// The moving bars as Core Animation shows them: each mood's bar heights, sampled from the
+    /// presentation layers for a second, written as text (a still image cannot show motion).
+    @MainActor private static func traceBars() async {
+        let view = VoiceBarsLayerView(frame: NSRect(x: 0, y: 0, width: 40, height: 20))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 40, height: 20), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = view; window.orderFront(nil)
+        var lines = ["Voice bar heights (points, of 17) every 0.12 s, then opacity; positions are x,y of each bar's centre."]
+        let moods: [(String, VoiceBars.Mood)] = [("ready", .ready), ("thinking", .thinking), ("heartbeat 0.5", .working(0.5)), ("done", .done), ("attention", .attention)]
+        for (name, mood) in moods {
+            view.show(mood: mood, colour: SIMD3(0.35, 0.55, 0.45), metrics: .init(height: 17))
+            try? await Task.sleep(for: .milliseconds(500))
+            let centres = view.presentedBars.map { String(format: "%.1f,%.1f", $0.frame.midX, $0.frame.midY) }.joined(separator: " ")
+            lines.append("\(name): centres \(centres)")
+            for _ in 0..<9 {
+                let bars = view.presentedBars
+                lines.append("  " + bars.map { String(format: "%5.1f", $0.frame.height) }.joined(separator: " ") + "   " + bars.map { String(format: "%.2f", $0.opacity) }.joined(separator: " "))
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+        }
+        window.close()
+        try? lines.joined(separator: "\n").write(to: EvaluationOutput.url("/tmp/missioncontrol-design-bars-trace.txt"), atomically: true, encoding: .utf8)
     }
     /// The pill at rest, working, done and needing you, on the toolbar colour, for both modes.
     @MainActor private static func renderPills() async {
@@ -143,8 +166,15 @@ private struct DesignPreviewContent: View {
         .toolbarBackground(palette[.sidebar], for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .frame(minWidth: 1240, minHeight: 800)
-        .onAppear { DesignFixtures.seedReminders(model, writable: false) }
+        .onAppear { DesignFixtures.seedReminders(model, writable: false); if let start = Self.startingMood { set(start) } }
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+    }
+    /// `--preview-design --pill-mood ready|thinking|heartbeat|done|attention`: open holding one mood,
+    /// so each can be measured on its own.
+    private static var startingMood: VoiceBars.Mood? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--pill-mood"), index + 1 < arguments.count else { return nil }
+        return ["ready": .ready, "thinking": .thinking, "heartbeat": .working(0.5), "done": .done, "attention": .attention][arguments[index + 1]]
     }
     private var current: AIActivityRecord? {
         guard case .working(let progress) = mood else { return nil }

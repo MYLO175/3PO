@@ -130,24 +130,8 @@ struct ProductionReviewConversationView:View {
     private func isReserved(_ row:ReviewPreparedRow)->Bool {
         model.reviewWork.reserved(row.id,registration:model.inference.activeID)
     }
-    @ViewBuilder private func preparedRow(_ row:ReviewPreparedRow)->some View {
-        let saved=isSaved(row)
-        HStack(alignment:.top,spacing:10) {
-            if saved {Image(systemName:"checkmark.circle.fill").foregroundStyle(palette[.accent])}
-            else if row.action != nil {Toggle("",isOn:Binding(get:{selected.contains(row.id)},set:{if $0 {selected.insert(row.id)} else {selected.remove(row.id)};model.reviewWork.selectPlan(selected,registration:model.inference.activeID,conversation:conversationID)})).labelsHidden().toggleStyle(.checkbox).disabled(isReserved(row))}
-            else {Image(systemName:"questionmark.circle").foregroundStyle(.secondary)}
-            VStack(alignment:.leading,spacing:5) {
-                Text(PAProse.display(row.title)).font(.callout.weight(.medium))
-                if !row.destination.isEmpty {Text(row.destination).font(.caption.weight(.medium)).foregroundStyle(palette[.accent])}
-                Text(PAProse.display(row.detail)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                if let error=row.error,!saved {Text(error).font(.caption).foregroundStyle(.orange)}
-                if let action=row.action,let payload=try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload),!payload.proposal.evidence.isEmpty {
-                    DisclosureGroup("Source evidence") {Text(PAProse.display(payload.proposal.evidence)).font(.caption).textSelection(.enabled)}.font(.caption)
-                }
-            }
-            Spacer(minLength:0)
-            if saved {Text("Completed").font(.caption).foregroundStyle(.secondary)}
-        }.padding(13).background(palette[.widget],in:RoundedRectangle(cornerRadius:11)).overlay(RoundedRectangle(cornerRadius:11).stroke(palette[.border].opacity(0.45)))
+    private func preparedRow(_ row:ReviewPreparedRow)->some View {
+        ReviewPreparedRowView(row:row,saved:isSaved(row),reserved:isReserved(row),selection:row.action == nil ? nil : Binding(get:{selected.contains(row.id)},set:{if $0 {selected.insert(row.id)} else {selected.remove(row.id)};model.reviewWork.selectPlan(selected,registration:model.inference.activeID,conversation:conversationID)}))
     }
     private func jobRow(_ job:ReviewWorkJob)->some View {
         VStack(alignment:.leading,spacing:8) {
@@ -185,5 +169,37 @@ struct ProductionReviewConversationView:View {
         let approval=["yes","yes please","yep","go ahead","do that","ok","okay","add these","approve","👍"].contains(text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:".! ")))
         if approval,actions.isEmpty,!rows.isEmpty {model.reviewWork.error="Select an action first, or ask 3PO for a different plan.";return}
         if model.submitReview(text,conversationID:conversationID,actions:actions,focus:[],humanControl:control,selectionActive:!rows.isEmpty) {draft=""}
+    }
+}
+
+/// One prepared action in the Explore sheet. Once its save completes the row turns green in place with a
+/// tick, matching an accepted suggestion in chat.
+struct ReviewPreparedRowView:View {
+    var row:ReviewPreparedRow
+    var saved:Bool
+    var reserved:Bool
+    /// Nil when the suggestion has no concrete action to approve.
+    var selection:Binding<Bool>?
+    @Environment(\.workspacePalette) private var palette
+    private var motion=MotionPreference()
+    init(row:ReviewPreparedRow,saved:Bool,reserved:Bool,selection:Binding<Bool>?) {self.row=row;self.saved=saved;self.reserved=reserved;self.selection=selection}
+    var body:some View {
+        HStack(alignment:.top,spacing:10) {
+            if saved {Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.green).transition(.scale(scale:0.5).combined(with:.opacity))}
+            else if let selection {Toggle("",isOn:selection).labelsHidden().toggleStyle(.checkbox).disabled(reserved).transition(.opacity)}
+            else {Image(systemName:"questionmark.circle").foregroundStyle(.secondary)}
+            VStack(alignment:.leading,spacing:5) {
+                Text(PAProse.display(row.title)).font(.callout.weight(.medium))
+                if !row.destination.isEmpty {Text(row.destination).font(.caption.weight(.medium)).foregroundStyle(palette[.accent])}
+                Text(PAProse.display(row.detail)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                if let error=row.error,!saved {Text(error).font(.caption).foregroundStyle(.orange)}
+                if let action=row.action,let payload=try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload),!payload.proposal.evidence.isEmpty {
+                    DisclosureGroup("Source evidence") {Text(PAProse.display(payload.proposal.evidence)).font(.caption).textSelection(.enabled)}.font(.caption)
+                }
+            }
+            Spacer(minLength:0)
+            if saved {Text("Completed").font(.caption).foregroundStyle(Color.green).transition(.opacity)}
+        }.padding(13).background(saved ? Color.green.opacity(0.1) : palette[.widget],in:RoundedRectangle(cornerRadius:11)).overlay(RoundedRectangle(cornerRadius:11).stroke(saved ? Color.green.opacity(0.45) : palette[.border].opacity(0.45)))
+        .animation(motion.animation(.smooth(duration:0.3)),value:saved)
     }
 }

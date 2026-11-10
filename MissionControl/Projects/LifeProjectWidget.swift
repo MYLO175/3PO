@@ -87,10 +87,15 @@ struct LifeProjectWidget: View {
     private var viewTitle:String { !shows(.tasks) && (presentation == .overview || presentation == .board) ? "Subprojects" : presentation.title }
     private var page: some View {
         VStack(alignment: .leading, spacing: 18) {
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:24) { pageHeading;Spacer(minLength:12);controls }
-                VStack(alignment:.leading,spacing:12) { pageHeading;HStack { Spacer();controls } }
-            }
+            // Headerless (9 November): the dashboard tile has no icon, title or control row; its options are
+            // in the widget's right-click menu. Inside a project one slim path line stays, as content.
+            // A widget embedded in the Life map has no tile menu, so it keeps its control row.
+            if !showsHeader {
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:24) { pageHeading;Spacer(minLength:12);controls }
+                    VStack(alignment:.leading,spacing:12) { pageHeading;HStack { Spacer();controls } }
+                }
+            } else if !atHome { pageHeading }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment:.leading,spacing:22) {
@@ -168,8 +173,11 @@ struct LifeProjectWidget: View {
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
     }
     var body: some View {
-        // Only the glance has a widget menu; the full view keeps its own header and card menus.
-        Group { if layout.compact { glance.widgetMenu("Projects") {} } else { fullBody } }
+        Group {
+            if layout.compact { glance.widgetMenu("Projects") { glanceMenuItems } }
+            else if showsHeader { fullBody.widgetMenu("Projects") { menuItems } }
+            else { fullBody }
+        }
         .sheet(item: $editing) { item in LifeItemEditor(model: model, item: item) { editing = nil } }
         .sheet(item: $notesEditing) { capture in LifeProjectNotesSheet(model:model,capture:capture) }
         .sheet(item:$matching) { item in LifeIdentitySheet(model:model,item:item) { matching=nil } }
@@ -203,6 +211,61 @@ struct LifeProjectWidget: View {
             }
             page
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    /// The right-click menu of the headerless widget: everything the old header row offered.
+    @ViewBuilder private var menuItems:some View {
+        if current?.kind.isWork != true {
+            Button("New project…",systemImage:"folder.badge.plus") { add(.space) }.disabled(registration.isEmpty || store.readOnly)
+            Button("New task…",systemImage:"plus.circle") { add(.task) }.disabled(registration.isEmpty || store.readOnly)
+            Divider()
+        }
+        if !sidebarShown {
+            Menu("Go to project",systemImage:"sidebar.left") {
+                Button("All projects") { navigateHome() }
+                if !looseWork.isEmpty { Button("Unfiled tasks") { openUnfiled() } }
+                Divider()
+                ForEach(index.spaceOutline()) { entry in Button(String(repeating:"    ",count:min(entry.depth,6))+entry.item.title) { open(entry.item) } }
+            }
+        }
+        if !atHome,current?.kind.isWork != true {
+            Menu("View",systemImage:presentation.symbol) {
+                // Saved "Board" layouts are the same page as Projects & tasks, so they show as it.
+                ForEach([LifeProjectPresentation.overview,.list,.outline,.deadlines]) { view in
+                    Toggle(view.title,isOn:Binding(get:{presentation == view || (view == .overview && presentation == .board)},set:{if $0 { setPresentation(view) }}))
+                }
+                Divider()
+                Toggle("Hide finished tasks", isOn: Binding(get: { unfinished }, set: { value in var config = configuration.wrappedValue; config.projectOnlyUnfinished = value; configuration.wrappedValue = config }))
+                if hasSubspaces { Toggle("Include subprojects",isOn:subfolderBinding) }
+            }
+        }
+        if let current {
+            Divider()
+            if !current.kind.isWork {
+                Menu("Show on this page") {
+                    ForEach(ProjectPageSection.allCases) {section in
+                        Toggle(section.title,isOn:sectionBinding(section,item:current))
+                    }
+                }
+            }
+            Button("Edit details…") { editing=current }
+            Button("Edit notes…") { notesEditing=LifeNoteEditing(item:current,noteID:current.notes.isEmpty ? nil : current.id) }
+            if !current.kind.isWork { Button("Context and purpose…") { contextProject=current } }
+            Button("Connections & organisation…") { inspecting=true }
+            Button("Move…") { moving=current }
+            Divider()
+            Toggle(current.kind.isWork ? "Open this task by default" : "Open this project by default",isOn:Binding(get:{savedRoot == current.id},set:{setRoot($0 ? current.id : nil)}))
+            Button("Delete…",role:.destructive) { deleting=current }
+        }
+        Divider()
+        if savedRoot != nil { Button("Open Projects home by default") { setRoot(nil) } }
+        Button("Recently deleted…") { showDeleted=true }
+    }
+    /// The small and medium tiles show no project page, so only home-level actions.
+    @ViewBuilder private var glanceMenuItems:some View {
+        Button("New project…",systemImage:"folder.badge.plus") { add(.space,atHome:true) }.disabled(registration.isEmpty || store.readOnly)
+        Button("New task…",systemImage:"plus.circle") { add(.task,atHome:true) }.disabled(registration.isEmpty || store.readOnly)
+        Divider()
+        Button("Recently deleted…") { showDeleted=true }
     }
     private var controls:some View {
         HStack(spacing:14) {
@@ -351,8 +414,9 @@ struct LifeProjectWidget: View {
         navigation = .init();unfiled=false;resetPage()
     }
     private func open(_ item: LifeItem) { navigation.open(item.id);unfiled=false;resetPage() }
-    private func add(_ kind:LifeItemKind,stage:LifeTaskStage = .todo) {
-        var item=LifeItem(registration:registration,conversationID:current?.conversationID ?? topicScope,kind:kind,title:"",parentID:current?.id,areas:current?.areas ?? Array(focusAreas.prefix(3)))
+    private func add(_ kind:LifeItemKind,stage:LifeTaskStage = .todo,atHome:Bool=false) {
+        let parent=atHome ? nil : current
+        var item=LifeItem(registration:registration,conversationID:parent?.conversationID ?? topicScope,kind:kind,title:"",parentID:parent?.id,areas:parent?.areas ?? Array(focusAreas.prefix(3)))
         if kind.isWork { item.status=stage.status }
         editing=item
     }
@@ -462,7 +526,7 @@ struct LifeProjectWidget: View {
         interactive(item,filing:filing) {
             HStack(alignment:.top,spacing:9) {
                 if item.kind.isWork {
-                    Button { complete(item) } label:{Image(systemName:item.status == .done ? "checkmark.circle.fill" : "circle").font(.body).foregroundStyle(item.status == .done ? LifeTaskStage.done.color : palette[.text].opacity(0.4))}.buttonStyle(.plain).accessibilityLabel((item.status == .done ? "Mark incomplete: " : "Complete task: ")+item.title).help("Changes this workspace task only").disabled(store.readOnly).padding(.top,2)
+                    Button { complete(item) } label:{Image(systemName:item.status == .done ? "checkmark.circle.fill" : "circle").font(.body).foregroundStyle(item.status == .done ? LifeTaskStage.doneGreen : palette[.text].opacity(0.4))}.buttonStyle(.plain).accessibilityLabel((item.status == .done ? "Mark incomplete: " : "Complete task: ")+item.title).help("Changes this workspace task only").disabled(store.readOnly).padding(.top,2)
                 } else { Image(systemName:item.displaySymbol).foregroundStyle(palette[.accent]).padding(.top,2) }
                 Group {
                     VStack(alignment:.leading,spacing:5) {
@@ -479,7 +543,7 @@ struct LifeProjectWidget: View {
         }
     }
     @ViewBuilder private func interactive<Content:View>(_ item:LifeItem,filing:Bool=true,@ViewBuilder content:()->Content)->some View {
-        let actions=content().contentShape(Rectangle())
+        let actions=content().contentShape(Rectangle()).keepsOwnRightClickMenu()
             .contextMenu {
                 Button("Open") { open(item) }
                 if !item.kind.isWork {
@@ -529,7 +593,7 @@ struct LifeProjectWidget: View {
     }
     private func stageHeader(_ stage:LifeTaskStage,count:Int)->some View {
         HStack(spacing:7) {
-            Circle().fill(stage.color).frame(width:7,height:7)
+            Circle().fill(stage.color(palette)).frame(width:7,height:7)
             Text(stage.rawValue).font(.caption.weight(.semibold))
             Text(String(count)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             Spacer(minLength:4)
@@ -580,8 +644,8 @@ struct LifeProjectWidget: View {
                     }
                     if tasks.isEmpty && addingStage != stage { Color.clear.frame(height:28) }
                     Spacer(minLength:12)
-                }.padding(9).frame(maxWidth:.infinity,minHeight:150,maxHeight:.infinity,alignment:.topLeading).contentShape(Rectangle()).background(stage.color.opacity(0.055),in:RoundedRectangle(cornerRadius:12))
-                    .overlay(RoundedRectangle(cornerRadius:12).stroke(dropHover == "stage:"+stage.id ? stage.color : .clear,lineWidth:2))
+                }.padding(9).frame(maxWidth:.infinity,minHeight:150,maxHeight:.infinity,alignment:.topLeading).contentShape(Rectangle()).background(stage.tint(palette),in:RoundedRectangle(cornerRadius:12))
+                    .overlay(RoundedRectangle(cornerRadius:12).stroke(dropHover == "stage:"+stage.id ? palette[.accent] : .clear,lineWidth:2))
                     .background(GeometryReader { proxy in Color.clear.preference(key:LifeBoardStageFrames.self,value:[stage.id:proxy.frame(in:.named("project-board"))]) })
                     .zIndex(tasks.contains(where:{$0.id == boardDrag?.capture.id}) ? 1 : 0)
             }
@@ -674,18 +738,24 @@ struct LifeProjectWidget: View {
 }
 
 extension LifeTaskStage {
-    var color:Color { switch self { case .todo:Color(red:0.80,green:0.34,blue:0.32);case .inProgress:Color(red:0.81,green:0.59,blue:0.23);case .done:Color(red:0.32,green:0.65,blue:0.45) } }
+    static let doneGreen=Color(red:0.32,green:0.65,blue:0.45)
+    /// Calm stage colours (9 November): not started is a quiet neutral, in progress the theme accent,
+    /// done green. Red stays for lateness only (due badges, late counts), never for a stage.
+    func color(_ palette:WorkspacePalette)->Color { switch self { case .todo:palette[.text].opacity(0.26);case .inProgress:palette[.accent];case .done:Self.doneGreen } }
+    /// The faint wash behind a board column.
+    func tint(_ palette:WorkspacePalette)->Color { self == .todo ? palette[.text].opacity(0.04) : color(palette).opacity(0.055) }
 }
 struct LifeTaskProgressView:View {
     let progress:LifeTaskProgress
     var compact=false
+    @Environment(\.workspacePalette) private var palette
     private var summary:String {
         LifeTaskStage.allCases.enumerated().map { "\($0.element.rawValue): \(progress.counts[$0.offset])" }.joined(separator:", ")
     }
     var body:some View {
         GeometryReader { proxy in
             HStack(spacing:0) { ForEach(Array(LifeTaskStage.allCases.enumerated()),id:\.element.id) { index,stage in
-                if progress.counts[index] > 0 { stage.color.frame(width:proxy.size.width*Double(progress.counts[index])/Double(max(1,progress.total))) }
+                if progress.counts[index] > 0 { stage.color(palette).frame(width:proxy.size.width*Double(progress.counts[index])/Double(max(1,progress.total))) }
             } }.clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07),lineWidth:0.5))
         }.frame(height:compact ? 7 : 12)

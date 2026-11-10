@@ -55,12 +55,14 @@ import AppKit
         let applications = LifeItem(registration:registration,kind:.space,title:"Graduate applications",areas:[.career],icon:"briefcase")
         let northwind = LifeItem(registration:registration,kind:.space,title:"Northwind Robotics",parentID:applications.id,areas:[.career])
         let moving = LifeItem(registration:registration,kind:.space,title:"Moving out",areas:[.home],icon:"house")
+        let visa = LifeItem(registration:registration,kind:.space,title:"Visa paperwork",areas:[.administration],icon:"doc.text")
         let batches: [[LifeItem]] = [
-            [signals,sheets,revision,applications,northwind,moving],
+            [signals,sheets,revision,applications,northwind,moving,visa],
             [task("Problem sheet 4",sheets,.active,due:0),task("Problem sheet 5",sheets,due:7),task("Problem sheet 3",sheets,.done),
-             task("Summary sheet, chapters 1–3",revision),task("Past paper 2024",revision,due:12),task("Coursework 1 report",signals,due:4)],
+             task("Summary sheet, chapters 1–3",revision),task("Past paper 2024",revision,due:12),task("Coursework 1 report",signals,due:4),task("Resubmit the lab report",signals,.active,due:-3)],
             [task("Cover letter",northwind,.active,due:2),task("Online test",northwind,due:13),task("Application form",northwind,.done),
-             task("Research two more companies",applications,due:20),task("Book a van",moving,due:18),task("Deposit return",moving,.waiting)]
+             task("Research two more companies",applications,due:20),task("Book a van",moving,due:18),task("Deposit return",moving,.waiting),
+             task("Submit the form",visa,.done),task("Collect the permit",visa,.done),task("Update the address",visa,.done)]
         ]
         for (number,batch) in batches.enumerated() {
             _ = try? model.assistant.projects.create(batch,receipt:.init(id:"preview-overview-\(number)",registration:registration,result:"Fictional overview",itemID:batch[0].id))
@@ -130,7 +132,8 @@ struct LifeProjectInteractivePreview: View {
                 Spacer()
                 Button("Undo project edit") { try? model.assistant.projects.undo(registration) }.disabled(model.assistant.projects.undoDate(registration) == nil)
             }
-            LifeProjectWidget(model:model,configuration:$configuration,previewRegistration:registration)
+            // The dashboard's tile hosts the widget's right-click menu; this stand-in does the same.
+            LifeProjectWidget(model:model,configuration:$configuration,previewRegistration:registration).widgetMenuHost()
         }.padding(20).frame(minWidth:350,minHeight:500)
         .task {
             guard registration.isEmpty, let (identity,_,_,project) = LifeProjectPreview.seed(model) else { return }

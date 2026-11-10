@@ -38,6 +38,13 @@ struct CalendarRemovalReviewSession:Identifiable {
     @ObservationIgnored let contextEvaluation=ContextEvaluationBatch()
     var completedReminders:[CompletedReminder] = []
     var completedReminderHealth=SourceHealth()
+    /// Presentation only: a ticked reminder while its save runs, then once saved while its row closes up.
+    private(set) var completingReminderIDs=Set<String>()
+    private(set) var completedReminderIDs=Set<String>()
+    #if DEBUG
+    /// `--lab-motion`: a fictional in-memory save, so the real rows can be ticked without Reminders.
+    @ObservationIgnored var previewReminderCompletion:((TaskItem) async throws -> Void)?
+    #endif
     var mailData = MailSnapshot(messages: [], accounts: [], errors: []) {didSet{mailLearningProjectionRevision &+= 1}}
     var mailLearningProjectionRevision=0
     @ObservationIgnored let mailLearningProjectionCache=MailLearningProjectionCache()
@@ -709,21 +716,46 @@ struct CalendarRemovalReviewSession:Identifiable {
     }
     func complete(_ reminder: TaskItem) {
         guard !sample, !writing else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") { completeInPreview(reminder); return }
+        #endif
         let owner = nativeCollectionScope
         writing = true; writeError = nil
+        completingReminderIDs.insert(reminder.id)
         Task {
             do {
                 let baseline = try await eventKit.editSession(.reminder(reminder)).item
                 undoToken = try await eventKit.complete(id: reminder.id, valid: {
                     owner.registration == self.nativeCollectionScope.registration && owner.storage == self.nativeCollectionScope.storage
                 }, expected: baseline)
+                completedReminderIDs.insert(reminder.id)
                 undoTitle = reminder.title
                 showFeedback("Completed: " + reminder.title)
                 await refreshReminders()
             } catch { writeError = error.localizedDescription; await refreshReminders() }
+            completingReminderIDs.remove(reminder.id); completedReminderIDs.remove(reminder.id)
             writing = false
         }
     }
+    #if DEBUG
+    /// Fictional previews never reach Reminders. The motion lab saves in memory; other previews refuse.
+    private func completeInPreview(_ reminder: TaskItem) {
+        guard let save = previewReminderCompletion else { writeError = "Fictional preview is read-only; no Apple write."; return }
+        writing = true; writeError = nil
+        completingReminderIDs.insert(reminder.id)
+        Task {
+            do {
+                try await save(reminder)
+                completedReminderIDs.insert(reminder.id)
+                // Stands in for the refresh that follows a real save.
+                try? await Task.sleep(for: .milliseconds(400))
+                reminderData.reminders.removeAll { $0.id == reminder.id }
+            } catch { writeError = error.localizedDescription }
+            completingReminderIDs.remove(reminder.id); completedReminderIDs.remove(reminder.id)
+            writing = false
+        }
+    }
+    #endif
     func newNativeItem(_ kind: NativeItemKind, date: Date? = nil) {
         editTarget = .create(NativeCreationRequest(kind:kind,registration:inference.activeID,preferredDate:date))
     }
