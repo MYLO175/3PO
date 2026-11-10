@@ -40,6 +40,103 @@ import Foundation
     }
 }
 
+/// A provider with the same two lanes as the real connections. Requests stay in flight until released.
+@MainActor private final class LaneBackend: PAInferenceConnection {
+    let activeID = "fictional-account", selectedModel = "fictional-gpt"
+    var usagePaused = false, inferenceVerified = true, hasSession = true
+    private var lanes = PAInferenceLaneState()
+    var busy: Bool { lanes.busy }
+    var foregroundBusy: Bool { lanes.foreground }
+    var backgroundBusy: Bool { lanes.background }
+    var release: Set<String> = []
+    var failUsage: Set<String> = []
+    private(set) var log: [String] = []
+    private func run(_ name: String, _ onDelta: (String) -> Void) async throws -> String {
+        let lane = PAInferenceLane.current
+        guard !usagePaused, lanes.claim(lane) else { log.append("refused " + name); throw CancellationError() }
+        defer { lanes.release(lane) }
+        log.append("start " + name)
+        onDelta("partial ")
+        while !release.contains(name) {
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { log.append("cancelled " + name); throw error }
+        }
+        if failUsage.contains(name) { usagePaused = true; log.append("usage " + name); throw PAInferenceRouteError.accountMismatch }
+        onDelta("done"); log.append("end " + name)
+        return name
+    }
+    func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
+        try await run(instructions, onDelta)
+    }
+    func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
+        .init(text: try await run(instructions, onDelta), output: [], calls: [])
+    }
+    func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
+        .init(text: try await run(instructions, onDelta), output: [], calls: [])
+    }
+}
+
+@MainActor private func laneChecks(defaults: UserDefaults) async throws {
+    func settle() async { for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(10)) } }
+    var state = PAInferenceLaneState()
+    assert(state.claim(.background) && !state.claim(.background) && state.claim(.foreground) && !state.claim(nil))
+    state.release(.foreground); assert(state.background && !state.foreground && !state.claim(nil), "account work needs both lanes")
+    state.release(.background); assert(state.claim(nil) && !state.claim(.foreground) && !state.claim(.background))
+    state.release(nil); assert(!state.busy)
+
+    let backend = LaneBackend()
+    let router = PAInferenceRouter(chatGPT: backend, defaults: defaults)
+    var turnActive = false
+    router.foregroundTurnActive = { turnActive }
+    func background(_ name: String) -> Task<String?, Never> { Task { try? await router.streamResponse(input: [], instructions: name, model: nil, effort: "low", purpose: .brief) { _ in } } }
+    var deltas = ""
+    func foreground(_ name: String) -> Task<String?, Never> { Task { try? await router.foreground.toolResponse(input: [], instructions: name, tools: [], model: "fictional-gpt", purpose: .conversation) { deltas += $0 }.text } }
+
+    // A held background request; a foreground request starts, streams and completes beside it.
+    let brief = background("brief"); await settle()
+    assert(router.busy && router.backgroundBusy && !router.foregroundBusy && !router.foreground.busy, "background work leaves the foreground lane free")
+    turnActive = true
+    let chat = foreground("chat"); await settle()
+    assert(router.foregroundBusy && router.foreground.busy && deltas == "partial ", "the foreground request streams while the background one is held")
+    backend.release.insert("chat")
+    let chatReply = await chat.value
+    assert(chatReply == "chat" && deltas == "partial done" && router.backgroundBusy && !router.foregroundBusy)
+
+    // Two background requests still do not overlap, and neither do two foreground ones.
+    let second = await background("second").value
+    assert(second == nil && backend.log.contains("refused second"))
+    let held = foreground("held"); await settle()
+    let extra = await foreground("extra").value
+    assert(extra == nil && backend.log.contains("refused extra"))
+
+    // Stop on the foreground request leaves the background request running.
+    held.cancel()
+    let stopped = await held.value
+    assert(stopped == nil && backend.log.contains("cancelled held") && router.backgroundBusy && !backend.log.contains("cancelled brief"))
+
+    // The finished background result is handed back only after the foreground turn ends.
+    backend.release.insert("brief"); await settle()
+    assert(backend.log.contains("end brief") && !backend.backgroundBusy && router.busy && router.backgroundBusy, "a finished result held for the turn still counts as background work")
+    turnActive = false
+    let briefReply = await brief.value
+    assert(briefReply == "brief" && !router.busy)
+
+    // A background request made while a turn is already running is never held.
+    turnActive = true; backend.release.insert("inside")
+    let inside = await background("inside").value
+    assert(inside == "inside"); turnActive = false
+
+    // A usage-limit failure in the background pauses both lanes.
+    let failing = background("failing"); await settle()
+    let waiting = foreground("waiting"); await settle()
+    backend.failUsage.insert("failing"); backend.release.insert("failing"); await settle()
+    assert(router.usagePaused && router.foreground.usagePaused, "the pause is shared")
+    backend.release.insert("waiting")
+    _ = await failing.value; _ = await waiting.value
+    let afterBackground = await background("after-background").value, afterForeground = await foreground("after-foreground").value
+    assert(afterBackground == nil && afterForeground == nil && backend.log.contains("refused after-background") && backend.log.contains("refused after-foreground"))
+    print("Inference lane checks passed")
+}
+
 @main struct Checks {
     @MainActor static func main() async throws {
         let suite = "missioncontrol-router-checks-" + UUID().uuidString
@@ -117,6 +214,7 @@ import Foundation
         let defaulted = DefaultTypedBackend()
         _ = try await defaulted.typedResult(input: [], instructions: "", tools: [], model: "fictional-gpt", effort: "medium", purpose: .learning)
         assert(defaulted.toolEfforts == ["medium"])
+        try await laneChecks(defaults: defaults)
         print("PAInferenceRouter checks passed")
     }
 }
