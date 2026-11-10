@@ -494,7 +494,7 @@ import EventKit
         guard !Task.isCancelled,model.heartbeat.notificationsEnabled,pendingQuestions(model).contains(where:{$0.id == question.id}),settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {return}
         let before=state;state.reviewQuestions?[index].notificationClaimed=true
         do {try save()} catch {state=before;return}
-        let content=UNMutableNotificationContent();content.title="Your PA has a question";content.body="Open Review inbox to answer when convenient.";content.sound = .default
+        let content=UNMutableNotificationContent(ReviewNotificationRules.question(recordID:question.id,registration:question.snapshot.registration,question:question.question))
         try? await center.add(UNNotificationRequest(identifier:"missioncontrol-review-question-"+question.id,content:content,trigger:nil))
     }
     #if DEBUG
@@ -613,7 +613,7 @@ import EventKit
         let previous = state
         guard state.claimNotification(day: day) else { return }
         do { try save() } catch { state = previous; notificationStatus = "Briefing saved; notification checkpoint failed."; return }
-        let content = UNMutableNotificationContent(); content.title = "Your morning briefing is ready"; content.body = "Open 3PO to read it."; content.sound = .default
+        let content = UNMutableNotificationContent(ReviewNotificationRules.brief(day: day, registration: record.registration, prose: BriefingRules.displayProse(record)))
         do { try await center.add(UNNotificationRequest(identifier: "missioncontrol-briefing-" + day, content: content, trigger: nil)); notificationStatus = "Briefing notification scheduled." }
         catch { notificationStatus = "Briefing saved; notification could not be delivered. It will not be retried automatically." }
     }
