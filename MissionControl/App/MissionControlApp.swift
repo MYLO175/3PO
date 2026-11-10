@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
         _model=State(initialValue:dashboard)
+        AppShortcutBridge.model=dashboard
         #if DEBUG
         // This local diagnostic must not depend on a visible window mounting while the Mac is locked.
         if ProcessInfo.processInfo.arguments.contains("--render-projects") || EvaluationLaunchGuard.modes.contains(where: { mode in mode.first.map(ProcessInfo.processInfo.arguments.contains) ?? false }) {
