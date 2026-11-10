@@ -788,7 +788,9 @@ import Observation
                 }
                 return true
             }
+            let streamedText = StreamedTextCoalescer()
             @MainActor func setResponse(_ text: String, completed: Bool) {
+                streamedText.cancel() // Any newer reply text (receipts, completion, failure) replaces a waiting streamed update.
                 if let c = allConversations.firstIndex(where:{ $0.id == id }), let t = allConversations[c].turns.firstIndex(where:{ $0.id == response.id }) {
                     var turn=allConversations[c].turns[t]
                     turn.content=text;turn.completed=completed
@@ -1015,7 +1017,7 @@ import Observation
                         finishLookup(call, output: output, succeeded: succeeded)
                         return .output(output, succeeded: succeeded)
                     }, progress: { self.toolStatus = $0 },
-                    partial: { if !setupMode { setResponse($0,completed:false) } },
+                    partial: { if !setupMode { streamedText.show($0,allowed:{ streamingAllowed() },apply:{ setResponse($0,completed:false) }) } },
                     toolRound: { setResponse(confirmedReceipts().joined(separator:"\n"),completed:false) },
                     attempted: { call in
                         startLookup(call)
@@ -1047,4 +1049,34 @@ import Observation
         }
     }
 
+}
+
+/// Streamed text arrives a few words at a time, and each update re-renders the transcript, re-parses the
+/// reply's Markdown and scrolls. Show at most about 30 updates a second: the first lands at once, later
+/// ones within a frame or two, always the latest text. The usual ownership/access check runs again
+/// before a held update is shown, and any other reply update cancels it.
+@MainActor final class StreamedTextCoalescer {
+    private var shownAt: TimeInterval = -.infinity
+    private var pending: String?
+    private var flush: Task<Void, Never>?
+    let interval: TimeInterval
+    init(interval: TimeInterval = 1.0 / 30) { self.interval = interval }
+    func show(_ text: String, allowed: @escaping @MainActor () -> Bool, apply: @escaping @MainActor (String) -> Void) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if flush == nil, now - shownAt >= interval { shownAt = now; apply(text); return }
+        pending = text
+        guard flush == nil else { return }
+        let wait = max(0.001, interval - (now - shownAt))
+        flush = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.flush = nil
+            guard let text = self.pending else { return }
+            self.pending = nil
+            guard allowed() else { return }
+            self.shownAt = ProcessInfo.processInfo.systemUptime
+            apply(text)
+        }
+    }
+    func cancel() { pending = nil; flush?.cancel(); flush = nil }
 }

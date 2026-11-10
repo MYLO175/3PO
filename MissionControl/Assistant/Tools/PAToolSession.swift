@@ -67,8 +67,27 @@ import Foundation
         var calendar:CalendarSnapshot;var reminders:ReminderSnapshot;var details:[String:NativeEditDetails]
         var life:LifeWorkspaceToolSession.Capture
     }
+    /// The captured scope an approval card compares with current settings. Cards re-render whenever a reply
+    /// starts or ends, and decoding the whole snapshot (up to 600 KB) each time stalled chat and Review.
+    /// A proposal's snapshot never changes after it is made, so its scope is decoded once (from a full,
+    /// valid decode, as before); approving still decodes the snapshot afresh.
+    private struct ApprovalScope {
+        var registration:String;var storage:String;var contextEnabled:Bool
+        var calendars:Set<String>;var lists:Set<String>;var accounts:Set<String>
+        var whatsappAccess:WhatsAppAccess;var whatsappIdentity:String
+    }
+    private static var approvalScopes:[UUID:(bytes:Int,scope:ApprovalScope?)]=[:]
+    private static func approvalScope(_ proposal:AssistantActionProposal)->ApprovalScope? {
+        if let cached=approvalScopes[proposal.id],cached.bytes == proposal.snapshot.count {return cached.scope}
+        let scope=proposal.snapshot.count <= 600_000 ? (try? JSONDecoder().decode(ApprovalSnapshot.self,from:proposal.snapshot)).map {
+            ApprovalScope(registration:$0.registration,storage:$0.storage,contextEnabled:$0.contextEnabled,calendars:$0.calendars,lists:$0.lists,accounts:$0.accounts,whatsappAccess:$0.whatsappAccess,whatsappIdentity:$0.whatsappIdentity)
+        } : nil
+        if approvalScopes.count >= 256 {approvalScopes.removeAll()}
+        approvalScopes[proposal.id]=(proposal.snapshot.count,scope)
+        return scope
+    }
     static func approvalAvailable(_ proposal:AssistantActionProposal,model:DashboardModel)->Bool {
-        guard proposal.snapshot.count <= 600_000,let value=try? JSONDecoder().decode(ApprovalSnapshot.self,from:proposal.snapshot) else {return false}
+        guard let value=approvalScope(proposal) else {return false}
         let assistant=model.assistant
         return value.registration == model.inference.activeID && value.storage == model.reviewStorageIdentity && value.contextEnabled == assistant.contextEnabled && value.calendars == assistant.excludedCalendars && value.lists == assistant.excludedLists && value.accounts == assistant.excludedAccounts && value.whatsappIdentity == model.whatsapp.linkedIdentity && value.whatsappAccess == model.whatsapp.access(for:value.registration)
     }

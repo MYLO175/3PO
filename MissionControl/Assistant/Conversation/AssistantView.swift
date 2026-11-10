@@ -66,6 +66,7 @@ private struct AssistantChatHistoryView: View {
 }
 
 struct AssistantActionApprovalView:View {
+    private var motion=MotionPreference()
     @Environment(\.workspacePalette) private var palette
     @Bindable var model:DashboardModel
     var conversationID:UUID
@@ -103,7 +104,7 @@ struct AssistantActionApprovalView:View {
             }.padding(.horizontal,14).padding(.vertical,12).frame(maxWidth:.infinity,alignment:.leading)
                 .background(done ? Color.green.opacity(0.1) : palette[.widget].opacity(0.7),in:shape)
                 .overlay(shape.strokeBorder(done ? Color.green.opacity(0.45) : palette[.text].opacity(0.09)))
-                .animation(.easeInOut(duration:0.4),value:done)
+                .animation(motion.animation(.easeInOut(duration:0.4)),value:done)
         }
     }
 }
@@ -537,12 +538,7 @@ struct AssistantPanel: View {
                 }
                 DisclosureGroup("Access details") { Text(model.providerAccessMessage).font(.caption).foregroundStyle(.orange) }.font(.caption)
             }
-            if !viewingHistory && model.inference.backgroundBusy {
-                HStack(spacing:6) {
-                    ProgressView().controlSize(.mini)
-                    Text(model.briefings.busy ? "Preparing today’s brief in the background…" : model.memoryLearning.busy ? "Learning conversation context in the background…" : model.proactive.busy ? "Checking useful suggestions in the background…" : model.emailSummaries.busy ? "Checking incoming mail in the background…" : model.inference.foregroundBusy && !assistant.busy ? "Checking your AI connection…" : "Working in the background…").font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }
+            if !viewingHistory { AssistantBackgroundStatus(model:model,assistant:assistant) }
             let queued=assistant.queue.items.filter { $0.registration == model.inference.activeID && $0.topicID == selectedTopicID && $0.chatSessionID == displayedSessionID && $0.state != .completed }
             if !queued.isEmpty {
                 DisclosureGroup("Queued requests (\(queued.count))") {
@@ -595,9 +591,9 @@ struct AssistantPanel: View {
                     .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
             }
             .padding(.horizontal,6).padding(.vertical,4)
-            .background(palette[.input],in:RoundedRectangle(cornerRadius:21,style:.continuous))
+            // The shadow belongs to the box's background, so typing and the caret don't redraw it.
+            .background { RoundedRectangle(cornerRadius:21,style:.continuous).fill(palette[.input]).shadow(color:.black.opacity(0.06),radius:8,y:3) }
             .overlay(RoundedRectangle(cornerRadius:21,style:.continuous).strokeBorder(palette[.text].opacity(composerFocused ? 0.18 : 0.1)))
-            .shadow(color:.black.opacity(0.06),radius:8,y:3)
             if let note = dictation.note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
             if errorHere && assistant.error?.contains("Choose the specific target") == true {
                 Picker("Specific action target", selection: $model.assistantActions.selectedTarget) {
@@ -868,22 +864,116 @@ struct BackgroundActivityView:View {
 }
 
 /// The PA is writing: three dots rising in turn. Still with Reduce Motion.
+/// The wave plays as Core Animation loops (as the voice bars do), so nothing runs on the main thread
+/// for each frame while a reply is awaited; a per-frame timeline redrew the whole tile 60–120 times a second.
 struct TypingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspacePalette) private var palette
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspaceStyleKey.motion) private var motion = WorkspaceMotion.full.rawValue
     var body: some View {
         let still = reduceMotion || motion == WorkspaceMotion.reduced.rawValue
-        TimelineView(.animation(minimumInterval: nil, paused: still)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { index in
-                    let wave = still ? 0 : max(0, sin((time * 2 * .pi / 1.2) - Double(index) * 0.8))
-                    Circle().frame(width: 6, height: 6).opacity(0.35 + 0.5 * wave).offset(y: -4 * wave)
-                }
-            }.padding(.vertical, 6)
+        Group {
+            if still {
+                HStack(spacing: TypingDotsLayout.spacing) {
+                    ForEach(0..<3, id: \.self) { _ in Circle().frame(width: TypingDotsLayout.size, height: TypingDotsLayout.size).opacity(0.35) }
+                }.foregroundStyle(.secondary)
+            } else {
+                TypingDotsLayers(colour: NSColor(palette[.text]), dark: scheme == .dark)
+                    .frame(width: TypingDotsLayout.width, height: TypingDotsLayout.size)
+            }
         }
-        .foregroundStyle(.secondary)
+        .padding(.vertical, 6)
         .accessibilityElement().accessibilityLabel("Thinking")
+    }
+}
+enum TypingDotsLayout {
+    static let size: CGFloat = 6, spacing: CGFloat = 5, rise: CGFloat = 4, period = 1.2
+    static var width: CGFloat { size * 3 + spacing * 2 }
+    /// 0 at rest, 1 at the top: each dot rises and falls over half the period, then rests, in turn.
+    static func wave(_ time: Double, dot: Int) -> Double { max(0, sin(time * 2 * .pi / period - Double(dot) * 0.8)) }
+}
+private struct TypingDotsLayers: NSViewRepresentable {
+    var colour: NSColor
+    var dark: Bool
+    func makeNSView(context: Context) -> TypingDotsLayerView { TypingDotsLayerView() }
+    func updateNSView(_ view: TypingDotsLayerView, context: Context) { view.show(colour: colour, dark: dark) }
+}
+final class TypingDotsLayerView: NSView {
+    private let dots = (0..<3).map { _ in CALayer() }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer = CALayer() // layer-hosting: the dots are ours, AppKit draws nothing here
+        wantsLayer = true
+        layer?.masksToBounds = false
+        dots.forEach { layer?.addSublayer($0) }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func layout() { super.layout(); place() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { animate() }
+    }
+    /// The SwiftUI version drew the dots in the secondary text colour.
+    func show(colour: NSColor, dark: Bool) {
+        var resolved = colour.withAlphaComponent(colour.alphaComponent * 0.5).cgColor
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            resolved = colour.withAlphaComponent(colour.alphaComponent * 0.5).cgColor
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        dots.forEach { $0.backgroundColor = resolved }
+        CATransaction.commit()
+    }
+    private func place() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let size = TypingDotsLayout.size, step = size + TypingDotsLayout.spacing
+        let left = (bounds.width - TypingDotsLayout.width) / 2 + size / 2
+        for (index, dot) in dots.enumerated() {
+            dot.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+            dot.cornerRadius = size / 2
+            dot.position = CGPoint(x: left + step * CGFloat(index), y: bounds.midY)
+        }
+        CATransaction.commit()
+    }
+    private func animate() {
+        let period = TypingDotsLayout.period, steps = 72, start = CACurrentMediaTime()
+        // Phase from the wall clock, as the timeline had, so a reappearing view doesn't restart the wave.
+        let clock = Date.timeIntervalSinceReferenceDate
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for (index, dot) in dots.enumerated() {
+            let waves = (0...steps).map { TypingDotsLayout.wave(clock + period * Double($0) / Double(steps), dot: index) }
+            dot.opacity = Float(0.35 + 0.5 * waves[0])
+            let rise = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            rise.values = waves.map { Double(TypingDotsLayout.rise) * $0 } // layer space: up is positive
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = waves.map { 0.35 + 0.5 * $0 }
+            let loop = CAAnimationGroup()
+            loop.animations = [rise, fade]
+            loop.duration = period
+            loop.repeatCount = .infinity
+            loop.beginTime = start
+            loop.isRemovedOnCompletion = false
+            loop.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            dot.removeAnimation(forKey: "wave")
+            dot.add(loop, forKey: "wave")
+        }
+        CATransaction.commit()
+    }
+}
+
+/// What background AI work is doing, under the chat. Its own view, so each heartbeat stage
+/// re-renders this line only, not the whole chat panel and transcript.
+private struct AssistantBackgroundStatus: View {
+    var model: DashboardModel
+    var assistant: AssistantService
+    var body: some View {
+        if model.inference.backgroundBusy {
+            HStack(spacing:6) {
+                ProgressView().controlSize(.mini)
+                Text(model.briefings.busy ? "Preparing today’s brief in the background…" : model.memoryLearning.busy ? "Learning conversation context in the background…" : model.proactive.busy ? "Checking useful suggestions in the background…" : model.emailSummaries.busy ? "Checking incoming mail in the background…" : model.inference.foregroundBusy && !assistant.busy ? "Checking your AI connection…" : "Working in the background…").font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
     }
 }
 
