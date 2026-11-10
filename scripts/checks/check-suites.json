@@ -135,6 +135,17 @@
       ]
     },
     {
+      "id": "chat-markdown",
+      "tier": "source-free",
+      "script": "scripts/checks/test-chat-markdown.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "chat-images",
       "tier": "source-free",
       "script": "scripts/checks/test-chat-images.sh",

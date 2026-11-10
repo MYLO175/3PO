@@ -1,14 +1,15 @@
 import SwiftUI
 import AppKit
 
-/// Unchanged historical replies do not parse Markdown again for each streamed word.
+/// Unchanged historical replies do not parse Markdown again for each streamed word; a completed
+/// reply's blocks are cached, so redrawing its row does not parse it again either.
 struct AssistantReplyText:View,Equatable {
     var content:String
     var completed:Bool
     var errors:[String]? = nil
     var body:some View {
         let displayed=PAProse.display(PAIntentFailure.correctedLegacyReply(content,errors:errors))
-        Text((try? AttributedString(markdown:displayed,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace))) ?? AttributedString(displayed))
+        ChatMarkdownView(document:ChatMarkdown.document(displayed,cached:completed))
             .textSelection(.enabled).lineSpacing(3)
     }
 }
