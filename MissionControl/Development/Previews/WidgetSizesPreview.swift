@@ -44,6 +44,13 @@ struct WidgetSizesPreview: View {
             store.addPage(kind.title)
             for size in [WidgetSize.extraLarge, .large, .wide, .tall, .small, .medium] { store.addWidget(kind, size: size) }
         }
+        // Last, so the numbers above stay put: the calendar's Day view at the sizes that can show it
+        // (page 11; `--evening` turns today's events into past ones to show the Tomorrow strip).
+        store.addPage("Calendar day")
+        for size in [WidgetSize.extraLarge, .large, .tall] {
+            store.addWidget(.calendar, size: size)
+            if var day = store.selected.widgets.last { day.configuration.calendarMode = "day"; store.update(day) }
+        }
         for id in original { store.removePage(id) }
         if let first = store.state.pages.first?.id { store.select(first) }
     }

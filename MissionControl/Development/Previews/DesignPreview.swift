@@ -243,9 +243,19 @@ enum DesignFixtures {
         let calendar = Calendar.current, source = SourceOption(id: "design-preview", title: "Fictional", account: "Preview", writable: false)
         var events: [AgendaEvent] = []
         var day = calendar.startOfDay(for: range.start)
+        // `--evening`: today's events are all over, so the Day view shows its Tomorrow strip.
+        let evening = ProcessInfo.processInfo.arguments.contains("--evening"), today = calendar.startOfDay(for: .now)
         while day < range.end {
+            let offset = calendar.dateComponents([.day], from: today, to: day).day ?? 0
+            if evening, offset == 0 {
+                for (back, title) in [(6.0, "Morning run"), (4.0, "Design studio"), (2.0, "Gym")] {
+                    let start = max(today, Date.now.addingTimeInterval(-back * 3600))
+                    events.append(AgendaEvent(id: "design-\(title)-\(start.timeIntervalSince1970)", calendarID: source.id, title: title, start: start, end: start.addingTimeInterval(2400), allDay: false, location: "", sourceLabel: source.title))
+                }
+                day = calendar.date(byAdding: .day, value: 1, to: day)!; continue
+            }
             for (hour, minute, length, title, place) in [(8, 0, 45, "Morning run", "Park loop"), (10, 0, 120, "Design studio", "Room 2.14"), (13, 0, 60, "Lunch with Alex", "Café by the library"),
-                                                         (15, 30, 60, "Gym", "Sports centre"), (17, 0, 30, "Tutor call", ""), (18, 0, 60, "Seminar reading", "At home")] {
+                                                         (15, 30, 60, "Gym", "Sports centre"), (17, 0, 30, "Tutor call", ""), (18, 0, 60, "Seminar reading", "At home")] where !(offset == 2 && ["Gym", "Tutor call"].contains(title)) && !(offset == 3) {
                 let start = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
                 events.append(AgendaEvent(id: "design-\(title)-\(start.timeIntervalSince1970)", calendarID: source.id, title: title, start: start, end: start.addingTimeInterval(Double(length) * 60), allDay: false, location: place, sourceLabel: source.title))
             }
