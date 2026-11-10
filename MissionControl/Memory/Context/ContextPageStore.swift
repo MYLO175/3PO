@@ -1,21 +1,42 @@
+import CryptoKit
 import Foundation
 import Observation
 import SwiftData
 
-/// One additive record, separate from paMemory. The byte CAS also protects two store instances.
-/// Reading these local pages does not validate source permission; consumers must do that before use.
+/// Additive records, separate from paMemory. Reading these local pages does not validate
+/// source permission; consumers must do that before use.
+///
+/// Saved in parts so that changing one page does not rewrite every page and its history:
+/// an index (ordered page, version and checkpoint identities), the root fields, and one
+/// record per current page, per kept version and per checkpoint. Every save rewrites the
+/// index with a fresh revision and compares its previous bytes, which protects two store
+/// instances exactly as the earlier whole-record comparison did. The earlier single
+/// "contextPages" record is converted once and then left untouched: it is the recovery
+/// original and what an older copy of 3PO would still read.
 @MainActor @Observable final class ContextPageStore {
+    /// The earlier single record.
     static let recordKey = "contextPages"
+    static let indexKey = "contextPages.chunked.index"
+    static let rootKey = "contextPages.chunked.root"
+    static func pageKey(_ id: String) -> String { "contextPages.chunked.page." + digest(id) }
+    static func versionKey(_ id: UUID) -> String { "contextPages.chunked.version." + id.uuidString }
+    static func checkpointKey(_ id: String) -> String { "contextPages.chunked.checkpoint." + digest(id) }
+    /// Page identities can be thousands of bytes; the exact identity stays in the index and in the record.
+    private static func digest(_ id: String) -> String { SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined() }
     private(set) var error: String?
     private(set) var isReadable = false
     private(set) var revision = UUID()
     var canSave: Bool { isReadable && repository != nil }
     @ObservationIgnored private let repository: LocalRecordRepository?
-    @ObservationIgnored private var loadedBytes: Data?
+    /// Exactly what storage holds, as this store last read or wrote it.
+    @ObservationIgnored private var loadedIndex: Data?
+    @ObservationIgnored private var parts: [String: Data] = [:]
+    /// The earlier single record, read successfully but not yet converted.
+    @ObservationIgnored private var legacy: Data?
     private var state = ContextPageEnvelope()
 
-    init(container: ModelContainer?) {
-        repository = container.map { LocalRecordRepository(container: $0) }
+    init(container: ModelContainer?, repository: LocalRecordRepository? = nil) {
+        self.repository = repository ?? container.map { LocalRecordRepository(container: $0) }
         reload()
     }
 
@@ -23,10 +44,21 @@ import SwiftData
     @discardableResult func reload() -> Bool {
         do {
             guard let repository else { throw ContextPageFailure.unavailable }
-            let bytes = try repository.read(Self.recordKey)
-            let next = try bytes.map { try JSONDecoder().decode(ContextPageEnvelope.self, from: $0) } ?? ContextPageEnvelope()
+            var next = ContextPageEnvelope(), index: Data?, saved: [String: Data] = [:], old: Data?
+            if let bytes = try repository.read(Self.indexKey) {
+                let decoded = try JSONDecoder().decode(Index.self, from: bytes)
+                guard decoded.version == 1 else { throw ContextPageFailure.unsupportedSchema(decoded.version) }
+                let keys = Self.keys(decoded)
+                guard Set(keys).count == keys.count else { throw ContextPageFailure.corrupt }
+                saved = try repository.readAll(keys)
+                next = try Self.assemble(decoded, parts: saved); index = bytes
+            } else if let bytes = try repository.read(Self.recordKey) {
+                next = try JSONDecoder().decode(ContextPageEnvelope.self, from: bytes); old = bytes
+            }
             try Self.validate(next)
-            state = next; loadedBytes = bytes; isReadable = true; error = nil; revision = UUID()
+            state = next; loadedIndex = index; parts = saved; legacy = old; isReadable = true; error = nil; revision = UUID()
+            // A failed conversion keeps the old record as the source of truth; it is tried again before the next save.
+            try? convert(now: .now)
             return true
         } catch {
             state = ContextPageEnvelope(); isReadable = false
@@ -191,9 +223,99 @@ import SwiftData
         var next = candidate
         next.versions = next.versions.map(ContextPageLimits.retained)
         try Self.validate(next)
-        let bytes = try LocalRecordCoding.preservingUnknown(next, original: loadedBytes)
-        try repository.write([Self.recordKey: bytes], now: now, expected: [Self.recordKey: LocalRecordVersion(loadedBytes)])
-        state = next; loadedBytes = bytes; revision = UUID(); error = nil
+        try convert(now: now)
+        // Only parts whose content changed are encoded and written; unknown saved fields are kept per part.
+        var values: [String: Data] = [:], nextParts: [String: Data] = [:]
+        func part<Value: Encodable & Equatable>(_ key: String, _ value: Value, unchangedFrom old: Value?) throws {
+            if let bytes = parts[key], old == value { nextParts[key] = bytes; return }
+            let bytes = try LocalRecordCoding.preservingUnknown(value, original: parts[key])
+            values[key] = bytes; nextParts[key] = bytes
+        }
+        let oldPages = Dictionary(state.pages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let oldVersions = Dictionary((state.versions ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let oldCheckpoints = Dictionary(state.checkpoints.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        try part(Self.rootKey, Root(schemaVersion: next.schemaVersion), unchangedFrom: Root(schemaVersion: state.schemaVersion))
+        for page in next.pages { try part(Self.pageKey(page.id), page, unchangedFrom: oldPages[page.id]) }
+        for version in next.versions ?? [] { try part(Self.versionKey(version.id), version, unchangedFrom: oldVersions[version.id]) }
+        for checkpoint in next.checkpoints { try part(Self.checkpointKey(checkpoint.id), checkpoint, unchangedFrom: oldCheckpoints[checkpoint.id]) }
+        let index = try LocalRecordCoding.preservingUnknown(Index(pages: next.pages.map(\.id), versions: next.versions?.map(\.id), checkpoints: next.checkpoints.map(\.id)), original: loadedIndex)
+        values[Self.indexKey] = index
+        var expected = [Self.indexKey: LocalRecordVersion(loadedIndex)]
+        if loadedIndex == nil { expected[Self.recordKey] = .missing }
+        try repository.write(values, removing: Set(parts.keys).subtracting(nextParts.keys), now: now, expected: expected)
+        state = next; loadedIndex = index; parts = nextParts; revision = UUID(); error = nil
+    }
+
+    /// One-time conversion of the earlier single record. Its rows are copied byte for byte
+    /// (nothing is re-encoded, so unknown fields and numbers stay exact), written and read
+    /// back while the old record is still the only source of truth. The index that switches
+    /// to them is saved only if they decode to exactly the old pages, history and checkpoints
+    /// and neither they nor the old record changed meanwhile. The old record is never rewritten.
+    private func convert(now: Date) throws {
+        guard let repository, let legacy else { return }
+        let bytes = [UInt8](legacy), members = try RawJSON.members(bytes), arrays = ["pages", "versions", "checkpoints"]
+        guard Set(members.map(\.key)).count == members.count else { throw ContextPageFailure.corrupt }
+        func rows(_ name: String) throws -> [Data] {
+            guard let member = members.first(where: { $0.key == name }) else { return [] }
+            return try RawJSON.elements(bytes, member.value).map { Data(bytes[$0]) }
+        }
+        let pageRows = try rows("pages"), versionRows = state.versions == nil ? nil : try rows("versions"), checkpointRows = try rows("checkpoints")
+        guard pageRows.count == state.pages.count, versionRows?.count == state.versions?.count, checkpointRows.count == state.checkpoints.count else { throw ContextPageFailure.corrupt }
+        let index = Index(pages: state.pages.map(\.id), versions: state.versions?.map(\.id), checkpoints: state.checkpoints.map(\.id))
+        var root = Data("{".utf8)
+        for (offset, member) in members.filter({ !arrays.contains($0.key) }).enumerated() { if offset > 0 { root.append(44) }; root.append(contentsOf: bytes[member.pair]) }
+        root.append(125)
+        var values = [Self.rootKey: root]
+        for (id, row) in zip(index.pages, pageRows) { values[Self.pageKey(id)] = row }
+        for (id, row) in zip(index.versions ?? [], versionRows ?? []) { values[Self.versionKey(id)] = row }
+        for (id, row) in zip(index.checkpoints, checkpointRows) { values[Self.checkpointKey(id)] = row }
+        let unchanged: [String: LocalRecordVersion] = [Self.indexKey: .missing, Self.recordKey: .bytes(legacy)]
+        // Parts without an index are never read, so any left by an earlier failed attempt are replaced here.
+        try repository.write(values, now: now, expected: unchanged)
+        let stored = try repository.readAll(Array(values.keys))
+        let readBack = try Self.assemble(index, parts: stored)
+        guard stored == values, readBack.schemaVersion == state.schemaVersion, readBack.pages == state.pages, readBack.versions == state.versions,
+              readBack.checkpoints == state.checkpoints else { throw ContextPageFailure.corrupt }
+        // Every saved field, known or not, must also be present: compare the parts with the old record as plain JSON.
+        func object(_ data: Data) throws -> Any { try JSONSerialization.jsonObject(with: data) }
+        guard var original = try object(legacy) as? [String: Any], var copied = try object(stored[Self.rootKey]!) as? [String: Any] else { throw ContextPageFailure.corrupt }
+        if state.versions == nil { original.removeValue(forKey: "versions") }
+        if original["pages"] != nil { copied["pages"] = try index.pages.map { try object(stored[Self.pageKey($0)]!) } }
+        if let versions = index.versions { copied["versions"] = try versions.map { try object(stored[Self.versionKey($0)]!) } }
+        if original["checkpoints"] != nil { copied["checkpoints"] = try index.checkpoints.map { try object(stored[Self.checkpointKey($0)]!) } }
+        guard (copied as NSDictionary).isEqual(original) else { throw ContextPageFailure.corrupt }
+        let indexBytes = try JSONEncoder().encode(index)
+        try repository.write([Self.indexKey: indexBytes], now: now, expected: unchanged.merging(values.mapValues { LocalRecordVersion.bytes($0) }) { first, _ in first })
+        loadedIndex = indexBytes; parts = values; self.legacy = nil
+    }
+
+    private static func keys(_ index: Index) -> [String] {
+        [rootKey] + index.pages.map(pageKey) + (index.versions ?? []).map(versionKey) + index.checkpoints.map(checkpointKey)
+    }
+    /// Every listed part must exist and carry the exact identity the index names.
+    private static func assemble(_ index: Index, parts: [String: Data]) throws -> ContextPageEnvelope {
+        func decode<Value: Decodable>(_ key: String) throws -> Value {
+            guard let data = parts[key] else { throw ContextPageFailure.corrupt }
+            return try JSONDecoder().decode(Value.self, from: data)
+        }
+        var result = ContextPageEnvelope()
+        result.schemaVersion = try (decode(rootKey) as Root).schemaVersion
+        result.pages = try index.pages.map { id in
+            let page: ContextPage = try decode(pageKey(id))
+            guard page.id == id else { throw ContextPageFailure.corrupt }
+            return page
+        }
+        result.versions = try index.versions?.map { id in
+            let version: ContextPageVersion = try decode(versionKey(id))
+            guard version.id == id else { throw ContextPageFailure.corrupt }
+            return version
+        }
+        result.checkpoints = try index.checkpoints.map { id in
+            let checkpoint: ContextPageCheckpoint = try decode(checkpointKey(id))
+            guard checkpoint.id == id else { throw ContextPageFailure.corrupt }
+            return checkpoint
+        }
+        return result
     }
 
     private static func validate(_ envelope: ContextPageEnvelope) throws {
@@ -267,6 +389,99 @@ import SwiftData
     }
     private static func message(_ error: Error) -> String {
         (error as? ContextPageFailure)?.errorDescription ?? (error as? LocalRecordFailure)?.errorDescription ?? ContextPageFailure.corrupt.errorDescription!
+    }
+}
+
+/// Saved order of every part. A fresh revision on each save makes the index the compare-and-swap token.
+private struct Index: Codable {
+    var version = 1
+    var revision = UUID()
+    var pages: [String]
+    /// Nil while a converted page-only record has not yet gained its history.
+    var versions: [UUID]?
+    var checkpoints: [String]
+}
+/// Root fields of the earlier single record, other than its three arrays.
+private struct Root: Codable, Equatable {
+    var schemaVersion = 1
+    private enum CodingKeys: String, CodingKey { case schemaVersion }
+    init(schemaVersion: Int = 1) { self.schemaVersion = schemaVersion }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = values.contains(.schemaVersion) ? try values.decode(Int.self, forKey: .schemaVersion) : 1
+    }
+}
+
+/// Byte ranges inside JSON that Foundation has already accepted, so rows can be copied without re-encoding.
+private struct RawJSON {
+    let bytes: [UInt8]
+    var index = 0
+    private mutating func space() { while index < bytes.count, [9, 10, 13, 32].contains(bytes[index]) { index += 1 } }
+    private mutating func expect(_ byte: UInt8) throws {
+        space()
+        guard index < bytes.count, bytes[index] == byte else { throw ContextPageFailure.corrupt }
+        index += 1
+    }
+    private mutating func string() throws -> Range<Int> {
+        space()
+        let start = index
+        try expect(34)
+        while index < bytes.count {
+            if bytes[index] == 92 { index += 2; continue }
+            if bytes[index] == 34 { index += 1; return start..<index }
+            index += 1
+        }
+        throw ContextPageFailure.corrupt
+    }
+    private mutating func value() throws -> Range<Int> {
+        space()
+        let start = index
+        guard index < bytes.count else { throw ContextPageFailure.corrupt }
+        switch bytes[index] {
+        case 34: _ = try string()
+        case 123, 91:
+            var depth = 0
+            repeat {
+                guard index < bytes.count else { throw ContextPageFailure.corrupt }
+                let byte = bytes[index]
+                if byte == 34 { _ = try string(); continue }
+                if byte == 123 || byte == 91 { depth += 1 } else if byte == 125 || byte == 93 { depth -= 1 }
+                index += 1
+            } while depth > 0
+        default: while index < bytes.count, ![9, 10, 13, 32, 44, 93, 125].contains(bytes[index]) { index += 1 }
+        }
+        guard index > start else { throw ContextPageFailure.corrupt }
+        return start..<index
+    }
+    private mutating func more(closing: UInt8) throws -> Bool {
+        space()
+        if index < bytes.count, bytes[index] == closing { index += 1; return false }
+        try expect(44)
+        return true
+    }
+    /// Members of the top-level object: decoded key, the whole `"key":value` range and the value range.
+    static func members(_ bytes: [UInt8]) throws -> [(key: String, pair: Range<Int>, value: Range<Int>)] {
+        var scanner = RawJSON(bytes: bytes), result: [(key: String, pair: Range<Int>, value: Range<Int>)] = []
+        try scanner.expect(123); scanner.space()
+        if scanner.index < bytes.count, bytes[scanner.index] == 125 { return result }
+        repeat {
+            let name = try scanner.string()
+            try scanner.expect(58)
+            let value = try scanner.value()
+            result.append((try JSONDecoder().decode(String.self, from: Data(bytes[name])), name.lowerBound..<value.upperBound, value))
+        } while try scanner.more(closing: 125)
+        return result
+    }
+    /// Elements of the array occupying `range`.
+    static func elements(_ bytes: [UInt8], _ range: Range<Int>) throws -> [Range<Int>] {
+        var scanner = RawJSON(bytes: Array(bytes[range])), result: [Range<Int>] = []
+        try scanner.expect(91); scanner.space()
+        if scanner.index < scanner.bytes.count, scanner.bytes[scanner.index] == 93 { return result }
+        repeat {
+            let value = try scanner.value()
+            result.append(range.lowerBound + value.lowerBound..<range.lowerBound + value.upperBound)
+        } while try scanner.more(closing: 93)
+        return result
     }
 }
 
