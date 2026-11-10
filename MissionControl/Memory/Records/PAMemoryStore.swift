@@ -25,7 +25,11 @@ import SwiftData
     private(set) var reviewPreferenceMigrationError: String?
     @ObservationIgnored var notebookProjection: ((LifeNotebook,String,UUID?,Bool)->LifeNotebook)?
     @ObservationIgnored var notebookProjectionRevision: (() -> UUID)?
-    @ObservationIgnored private var preparedNotebook: (key: NotebookKey, value: LifeNotebook)?
+    /// A few recent projections, newest last. Callers ask for different scopes in turn (an email
+    /// check selects human facts, then reads the self label from the full notebook); one slot
+    /// made them evict each other, so heartbeats rebuilt the notebook twice per checked email.
+    @ObservationIgnored private var preparedNotebooks: [(key: NotebookKey, value: LifeNotebook)] = []
+    private static let preparedNotebookLimit = 6
     @ObservationIgnored private var preparedLexical: (revision: UUID, value: MemoryLexicalIndex)?
     @ObservationIgnored private(set) var notebookBuildCount = 0
     private struct NotebookKey: Equatable {
@@ -351,11 +355,19 @@ import SwiftData
         // Recheck permissions and temporal usability before every cache lookup.
         // Custom projections without a revision provider remain uncached.
         let cacheable = notebookProjection == nil || notebookProjectionRevision != nil
-        if cacheable, let preparedNotebook, preparedNotebook.key == key { return preparedNotebook.value }
+        if cacheable, let index = preparedNotebooks.lastIndex(where: { $0.key == key }) {
+            let hit = preparedNotebooks.remove(at: index); preparedNotebooks.append(hit)
+            return hit.value
+        }
         let base = LifeNotebook.build(scoped,registration:registration,topic:topic,now:now,includeTopics:includeTopics)
         let value = notebookProjection?(base,registration,topic,includeTopics) ?? base
         notebookBuildCount += 1
-        if cacheable { preparedNotebook = (key,value) }
+        if cacheable {
+            // A memory or workspace edit makes every older key unreachable, so drop them at once.
+            preparedNotebooks.removeAll { $0.key.memory != key.memory || $0.key.workspace != key.workspace }
+            preparedNotebooks.append((key,value))
+            if preparedNotebooks.count > Self.preparedNotebookLimit { preparedNotebooks.removeFirst(preparedNotebooks.count - Self.preparedNotebookLimit) }
+        } else { preparedNotebooks.removeAll() }
         return value
     }
     func notebook(_ registration:String,topic:UUID? = nil,includeTopics:Bool=false,now:Date = .now,includeSources:Bool = true,sourceFilter:((PAMemory)->Bool)? = nil)->LifeNotebook {

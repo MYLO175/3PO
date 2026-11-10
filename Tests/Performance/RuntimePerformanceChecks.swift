@@ -118,6 +118,30 @@ import SwiftData
             }, warm: {
                 let store = makeStore(); return { try pipeline(store) }
             })
+            // A heartbeat's email check selects human facts (no sources, no Review guide entries),
+            // then reads the self label from the full notebook, once per checked email. With a
+            // single cached projection the two scopes evicted each other on every email.
+            let emailChecks = 50
+            func alternatingScopes(_ store: PAMemoryStore) -> Observation {
+                var observed = Observation(count: 0, bytes: 0)
+                for _ in 0..<emailChecks {
+                    let human = store.selectionContext(registration, query: query, includeSources: false, recordFilter: { $0.reviewPreference != true }, now: now)
+                    let label = store.notebook(registration, includeTopics: false, now: now).selfLabel
+                    observed = .init(count: human.selection.records.count, bytes: label.utf8.count + human.notebook.context(query: query, selectedMemoryIDs: []).utf8.count)
+                }
+                return observed
+            }
+            // A permitted source makes the two scopes differ, as a mailbox with source facts does.
+            permission = true
+            let alternating = makeStore(), beforeAlternating = alternating.notebookBuildCount
+            _ = alternatingScopes(alternating)
+            check(alternating.notebookBuildCount - beforeAlternating == 2, "Alternating email-check scopes build each projection once, not once per email")
+            try measure("alternating_scope_notebook_\(emailChecks)_emails", workload: count, cold: {
+                let store = makeStore(); return { alternatingScopes(store) }
+            }, warm: {
+                let store = makeStore(); return { alternatingScopes(store) }
+            })
+            permission = false
             func equivalent(_ store: PAMemoryStore, query: String = query, date: Date = now) -> MemorySelection {
                 let candidates = store.permittedRecords
                 let notebook = LifeNotebook.build(candidates, registration: registration, now: date).integrating(items, links: links)
@@ -137,7 +161,9 @@ import SwiftData
             check(baseline.revision == originalRevision && baseline.notebookBuildCount > built && permitted.records.contains { $0["id"] == source.id.uuidString }, "Permission change invalidates without a memory edit")
             let permittedBuild = baseline.notebookBuildCount
             sourceRevision = "v2"
-            check(!equivalent(baseline).records.contains { $0["id"] == source.id.uuidString } && baseline.notebookBuildCount > permittedBuild, "Changed source version withdraws cached support")
+            // The withdrawn scope equals the earlier unpermitted one, so its prepared projection may be
+            // reused; `equivalent` checks the cached result against an uncached build either way.
+            check(!equivalent(baseline).records.contains { $0["id"] == source.id.uuidString } && baseline.notebookBuildCount >= permittedBuild, "Changed source version withdraws cached support")
             sourceRevision = "v1"
             _ = equivalent(baseline)
             let beforeExpiry = baseline.notebookBuildCount

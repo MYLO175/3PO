@@ -25,8 +25,9 @@ import SwiftData
         permitted = true
         precondition(store.selection("fixture",query:"AI",now:now).records.count == 3 && store.notebookBuildCount == 2)
         permitted = false
-        precondition(store.selection("fixture",query:"AI",now:now).records.count == 2 && store.notebookBuildCount == 3)
-        precondition(store.selection("fixture",query:"AI",now:now.addingTimeInterval(90*86400)).records.count == 1 && store.notebookBuildCount == 4)
+        // Returning to the earlier permission state reuses that state's prepared projection.
+        precondition(store.selection("fixture",query:"AI",now:now).records.count == 2 && store.notebookBuildCount == 2)
+        precondition(store.selection("fixture",query:"AI",now:now.addingTimeInterval(90*86400)).records.count == 1 && store.notebookBuildCount == 3)
         precondition(store.selection("other",query:"AI",now:now).records.isEmpty)
         var projection = UUID(), label = "First"
         store.notebookProjectionRevision = { projection }
