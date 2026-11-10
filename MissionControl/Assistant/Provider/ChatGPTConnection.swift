@@ -51,13 +51,18 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     var activeID: String = UserDefaults.standard.string(forKey: "chatgptActiveClient") ?? ""
     var models: [ChatGPTModel] = []
     var selectedModel = UserDefaults.standard.string(forKey: "assistantModel") ?? "gpt-5.6-sol"
-    var busy = false
+    /// A foreground and a background request may run together; sign-in, renewal and access
+    /// checks take both lanes. Each request keeps its own response details and network session.
+    private var lanes = PAInferenceLaneState()
+    var busy: Bool { lanes.busy }
+    var foregroundBusy: Bool { lanes.foreground }
+    var backgroundBusy: Bool { lanes.background }
     var message = "Not connected. The dashboard works without ChatGPT."
     var inferenceVerified = false
     var diagnostic = UserDefaults.standard.string(forKey: "chatgptLastDiagnostic") ?? ""
-    private var responseRequestID: String?
-    private var responseHTTPStatus = 0
-    private var responseModel = ""
+    private struct ResponseDetails { var requestID: String?; var httpStatus = 0; var model = "" }
+    /// One renewal per account at a time: two requests must never present the same refresh token.
+    @ObservationIgnored private var renewals: [String: Task<Void, Error>] = [:]
     @ObservationIgnored weak var usageStore: AIUsageStore?
     private var blockedAccounts = Set(UserDefaults.standard.stringArray(forKey: "chatgptBlockedAccounts") ?? []) { didSet { UserDefaults.standard.set(Array(blockedAccounts), forKey: "chatgptBlockedAccounts") } }
     var usagePaused: Bool { blockedAccounts.contains(activeID) }
@@ -103,10 +108,10 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func switchAccount() { models = []; inferenceVerified = current?.verifiedModel != nil; message = hasSession ? "Signed in. Run the connection test for this account." : "Continue with ChatGPT to reconnect this account."; UserDefaults.standard.set(activeID, forKey: "chatgptActiveClient") }
     func cancel() { task?.cancel(); callback?.cancel() }
     private func run(_ operation: @escaping () async throws -> Void) {
-        guard !busy else { return }
-        busy = true; inferenceVerified = false
+        guard lanes.claim(nil) else { return }
+        inferenceVerified = false
         task = Task {
-            defer { busy = false; callback = nil }
+            defer { lanes.release(nil); callback = nil }
             do { try await operation() }
             catch is CancellationError { message = "Cancelled. Your dashboard is still available." }
             catch { message = error.localizedDescription }
@@ -117,9 +122,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         var request = URLRequest(url: URL(string: url)!)
         if let fields { request.httpMethod = "POST"; request.httpBody = ChatGPTOAuth.form(fields); request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type") }
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        responseRequestID = nil; responseHTTPStatus = 0; responseModel = ""
+        var details = ResponseDetails()
         let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse { responseRequestID = http.value(forHTTPHeaderField:"x-request-id"); responseHTTPStatus = http.statusCode }
+        if let http = response as? HTTPURLResponse { details.requestID = http.value(forHTTPHeaderField:"x-request-id"); details.httpStatus = http.statusCode }
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
             let status=(response as? HTTPURLResponse)?.statusCode ?? 0
             let code=errorCode(data)
@@ -130,7 +135,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
                 rejected.accessToken=""; rejected.refreshToken=""; rejected.idToken=""; rejected.scopes=[]
                 rejected.expiry = .distantPast; rejected.verifiedAt=nil; rejected.verifiedModel=nil
                 if activeID == client { inferenceVerified=false; models=[] }
-                let failure=apiError(data,status:status,registration:client)
+                let failure=apiError(data,status:status,registration:client,details:details)
                 do { try save(rejected,select:false) }
                 catch {
                     // Fail closed in this process even if Keychain refuses the update.
@@ -139,7 +144,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
                 }
                 throw ChatGPTError.message(failure.localizedDescription + " The unusable tokens were cleared; Continue with ChatGPT to reconnect the same account. Your chats and source choices are retained.")
             }
-            throw apiError(data,status:status,registration:registration)
+            throw apiError(data,status:status,registration:registration,details:details)
         }
         return data
     }
@@ -147,16 +152,16 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         let root=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
         return (root?["error"] as? [String:Any])?["code"] as? String ?? root?["error"] as? String ?? "request_failed"
     }
-    private func apiError(_ data: Data, status: Int, registration: String? = nil) -> ChatGPTError {
+    private func apiError(_ data: Data, status: Int, registration: String? = nil, details: ResponseDetails) -> ChatGPTError {
         let root = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any]
         let error = root?["error"]
         let code = errorCode(data)
-        return responseError(code, status: status, param:(error as? [String:Any])?["param"] as? String, shape:error is [String:Any] ? "HTTP error object" : root?["detail"] != nil ? "HTTP admission detail" : "HTTP other body",registration:registration)
+        return responseError(code, status: status, param:(error as? [String:Any])?["param"] as? String, shape:error is [String:Any] ? "HTTP error object" : root?["detail"] != nil ? "HTTP admission detail" : "HTTP other body",registration:registration,details:details)
     }
-    private func responseError(_ raw: String, status: Int = 0, param: String? = nil, shape: String = "stream error", registration: String? = nil) -> ChatGPTError {
+    private func responseError(_ raw: String, status: Int = 0, param: String? = nil, shape: String = "stream error", registration: String? = nil, details: ResponseDetails) -> ChatGPTError {
         let code = ChatGPTRecovery.safe(raw, fallback:"request_failed")
         blockedAccounts = ChatGPTRecovery.blocked(after:code,registration:registration ?? activeID,existing:blockedAccounts)
-        diagnostic = "Time: \(Date.now.ISO8601Format())\nModel: \(ChatGPTRecovery.safe(responseModel))\nHTTP: \(status == 0 ? responseHTTPStatus : status)\nStage: \(shape)\nCode: \(code)\nParameter: \(ChatGPTRecovery.safe(param))\nRequest reference: \(ChatGPTRecovery.safe(responseRequestID))"
+        diagnostic = "Time: \(Date.now.ISO8601Format())\nModel: \(ChatGPTRecovery.safe(details.model))\nHTTP: \(status == 0 ? details.httpStatus : status)\nStage: \(shape)\nCode: \(code)\nParameter: \(ChatGPTRecovery.safe(param))\nRequest reference: \(ChatGPTRecovery.safe(details.requestID))"
         UserDefaults.standard.set(diagnostic, forKey:"chatgptLastDiagnostic")
         return .message(ChatGPTRecovery.message(code:code,status:status) + " (" + code + "). No paid fallback or automatic retry.")
     }
@@ -206,8 +211,24 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         }
     }
     private func access(forceRenewal: Bool = false) async throws -> String {
-        guard var account = current, !account.accessToken.isEmpty, account.scopes.contains("chatgpt.tokens.use.direct") else { throw ChatGPTError.message("Continue with ChatGPT and enable plan usage first.") }
+        guard let account = current, !account.accessToken.isEmpty, account.scopes.contains("chatgpt.tokens.use.direct") else { throw ChatGPTError.message("Continue with ChatGPT and enable plan usage first.") }
         if forceRenewal || account.expiry.timeIntervalSinceNow < 120 {
+            // A request in the other lane may already be renewing; both then use its saved result.
+            let client = account.clientID
+            let renewal = renewals[client] ?? Task {
+                defer { self.renewals[client] = nil }
+                try await self.renew(account)
+            }
+            renewals[client] = renewal
+            try await renewal.value
+            try Task.checkCancellation()
+        }
+        guard activeID == account.clientID, let token = current?.accessToken, !token.isEmpty else { throw ChatGPTError.message("The selected ChatGPT account changed during renewal; no source request sent for the new account.") }
+        return token
+    }
+    private func renew(_ registration: ChatGPTRegistration) async throws {
+        var account = registration
+        do {
             guard !account.refreshToken.isEmpty else { throw ChatGPTError.message("Please sign in again to renew this session.") }
             let data = try await request(ChatGPTOAuth.issuer + "/api/accounts/oauth/token", fields: ["grant_type":"refresh_token", "client_id":account.clientID, "refresh_token":account.refreshToken, "resource":ChatGPTOAuth.resource])
             guard let tokens = try JSONSerialization.jsonObject(with: data) as? [String:Any], let access = tokens["access_token"] as? String, (tokens["token_type"] as? String)?.lowercased() == "bearer" else { throw ChatGPTError.message("Session renewal returned an incomplete token set.") }
@@ -221,8 +242,6 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
             try save(account,select:false)
             guard account.scopes.contains("chatgpt.tokens.use.direct") else { throw ChatGPTError.message("ChatGPT plan permission is no longer enabled.") }
         }
-        guard activeID == account.clientID else { throw ChatGPTError.message("The selected ChatGPT account changed during renewal; no source request sent for the new account.") }
-        return account.accessToken
     }
     private func loadModels() async throws {
         let registration = activeID
@@ -234,9 +253,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     }
     func testConnection() { run { try await self.loadModels(); try await self.verifyInference() } }
     func refreshModels() {
-        guard !busy else { return };busy=true
+        guard lanes.claim(nil) else { return }
         task=Task {
-            defer { busy=false }
+            defer { lanes.release(nil) }
             do { try await loadModels();message="Account model list refreshed. Your selected model is unchanged; no inference request was made." }
             catch { message=error.localizedDescription }
         }
@@ -259,11 +278,11 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         inferenceVerified = true; message = "Completed subscription inference verified with \(selectedModel). Personal sources were not sent."
     }
     func streamResponse(input: [[String:String]], instructions: String, model: String? = nil, effort: String = "medium", purpose: AIRequestPurpose = .conversation, onDelta: @escaping (String) -> Void) async throws -> String {
-        guard !busy else { throw ChatGPTError.message("Another ChatGPT operation is in progress.") }
+        let lane = PAInferenceLane.current
+        guard !lanes.isBusy(lane) else { throw ChatGPTError.message("Another ChatGPT operation is in progress.") }
         guard !usagePaused else { throw ChatGPTError.message("Subscription requests are paused after a usage failure. Use Check access in Settings once access is available.") }
-        guard hasSession, inferenceVerified else { throw ChatGPTError.message("Verify completed subscription inference in Settings first.") }
-        busy = true
-        defer { busy = false }
+        guard hasSession, inferenceVerified, lanes.claim(lane) else { throw ChatGPTError.message("Verify completed subscription inference in Settings first.") }
+        defer { lanes.release(lane) }
         let registration = activeID, requestedModel = model ?? selectedModel
         if models.isEmpty { try await loadModels() }
         guard activeID == registration else { throw ChatGPTError.message("The selected account changed before inference; no source request sent.") }
@@ -274,8 +293,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         try await toolResponse(input: input, instructions: instructions, tools: tools, model: model, effort: "medium", purpose: purpose, onDelta: onDelta)
     }
     func toolResponse(input: [[String:Any]], instructions: String, tools: [[String:Any]], model: String, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
-        guard !busy, !usagePaused, hasSession, inferenceVerified else { throw ChatGPTError.message("Subscription access is unavailable or another request is in progress.") }
-        busy = true; defer { busy = false }
+        let lane = PAInferenceLane.current
+        guard !usagePaused, hasSession, inferenceVerified, lanes.claim(lane) else { throw ChatGPTError.message("Subscription access is unavailable or another request is in progress.") }
+        defer { lanes.release(lane) }
         let registration = activeID
         if models.isEmpty { try await loadModels() }
         guard activeID == registration, models.contains(where:{ $0.id == model }), ["low", "medium", "high"].contains(effort) else { throw ChatGPTError.message("The selected account/model or reasoning level is unavailable.") }
@@ -305,7 +325,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
             body["include"] = ["reasoning.encrypted_content"]
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        responseRequestID = nil; responseHTTPStatus = 0; responseModel = model
+        var details = ResponseDetails(model: model)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 120; configuration.timeoutIntervalForResource = 180
         let inferenceSession = URLSession(configuration:configuration,delegate:NoRedirects(),delegateQueue:nil)
@@ -321,10 +341,10 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         #if DEBUG
         let responseHeadersSeconds=ProcessInfo.processInfo.systemUptime-streamClock
         #endif
-        if let http = response as? HTTPURLResponse { responseRequestID = http.value(forHTTPHeaderField:"x-request-id"); responseHTTPStatus = http.statusCode }
+        if let http = response as? HTTPURLResponse { details.requestID = http.value(forHTTPHeaderField:"x-request-id"); details.httpStatus = http.statusCode }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             var data = Data(); for try await byte in bytes { if data.count < 8192 { data.append(byte) } else { break } }
-            throw apiError(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0,registration:registration)
+            throw apiError(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0,registration:registration,details:details)
         }
         var stream = ChatGPTStream(allowsTools:!tools.isEmpty)
         #if DEBUG
@@ -344,7 +364,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
                 callbackSeconds += ProcessInfo.processInfo.systemUptime-arrived
                 #endif
             })
-            usageStore?.finish(usageID, outcome: .completed, tokens: stream.reportedTokens, httpStatus: responseHTTPStatus)
+            usageStore?.finish(usageID, outcome: .completed, tokens: stream.reportedTokens, httpStatus: details.httpStatus)
             #if DEBUG
             if let flag=ProcessInfo.processInfo.arguments.firstIndex(of:"--stream-profile-path"),ProcessInfo.processInfo.arguments.indices.contains(flag+1) {
                 let path=ProcessInfo.processInfo.arguments[flag+1]
@@ -356,8 +376,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         } catch let failure as ChatGPTStream.Failure {
             switch failure {
             case .failed(let code):
-                if responseRequestID == nil { responseRequestID = stream.responseID }
-                throw responseError(code, param:stream.errorParam,registration:registration)
+                if details.requestID == nil { details.requestID = stream.responseID }
+                throw responseError(code, param:stream.errorParam,registration:registration,details:details)
             case .incomplete: throw ChatGPTError.message("Inference was incomplete. Partial output is not a completed response.")
             case .interrupted: throw ChatGPTError.message("Stream ended without completed, nonempty inference." + (tools.isEmpty ? "" : " Tool transport: " + stream.diagnostic))
             case .invalid: throw ChatGPTError.message("Invalid response stream event.")
@@ -365,7 +385,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
             }
         }
         } catch {
-            usageStore?.finish(usageID, outcome: Task.isCancelled || activeID != registration ? .interrupted : .failed, httpStatus: responseHTTPStatus)
+            usageStore?.finish(usageID, outcome: Task.isCancelled || activeID != registration ? .interrupted : .failed, httpStatus: details.httpStatus)
             if deadline.didExpire { throw ChatGPTError.message("The subscription response exceeded three minutes without completing. Partial output was not accepted; no automatic retry or paid fallback. Try again once when ready.") }
             if Task.isCancelled { throw CancellationError() }
             throw error

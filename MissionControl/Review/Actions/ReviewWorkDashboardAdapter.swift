@@ -368,8 +368,15 @@ struct ReviewPreparedRow:Identifiable {
         #endif
         return runtime
     }
+    /// Switch point (9 November): Review replies still wait for a running heartbeat or other background
+    /// work, as before. Set true to let a Review job start beside a background request already in flight,
+    /// like ordinary chat; then also reword "Your reply will run after the heartbeat finishes".
+    static let reviewRunsBesideBackgroundRequests=false
     var reviewWorkReady:Bool {
         let needsInference=reviewWork.jobs(inference.activeID).first(where:{$0.phase == .queued})?.mode != .approval
+        if Self.reviewRunsBesideBackgroundRequests,inference.backgroundBusy {
+            return !assistant.busy && !inference.foregroundBusy && (!needsInference || (!inference.usagePaused && inference.inferenceVerified)) && !writing && heartbeat.deviceAvailable && !heartbeat.reviewComposerActive
+        }
         return !heartbeat.busy && !assistant.busy && !inference.busy && (!needsInference || (!inference.usagePaused && inference.inferenceVerified)) && !writing && !proactive.busy && !emailSummaries.busy && emailSummaries.feedback.activeID == nil && !briefings.busy && !memoryLearning.busy && !sourceLearning.busy && !nativeSourceLearning.busy && !memoryMaintenance.busy && !lifeOrganisation.busy && !projectPlacement.busy && heartbeat.deviceAvailable && !heartbeat.reviewComposerActive
     }
     func scheduleReviewWork() {

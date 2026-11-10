@@ -30,9 +30,15 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
         static let provider = "inferenceProvider"
         static let registration = "inferenceWorkspaceRegistration"
     }
-    let chatGPT: any PAInferenceConnection
+    private(set) var chatGPT: any PAInferenceConnection
     let claude: (any PAInferenceConnection)?
     @ObservationIgnored private let defaults: UserDefaults
+    /// The same router as human-driven work uses it: foreground lane, foreground `busy`.
+    @ObservationIgnored private(set) lazy var foreground = PAForegroundInference(router: self)
+    /// True while a human-driven turn (chat, Review job, setup) is running; set by the app.
+    @ObservationIgnored var foregroundTurnActive: () -> Bool = { false }
+    /// Finished background results waiting for the human-driven turn that started beside them.
+    private var handingBack = 0
     private(set) var provider: PAProvider
     /// The registration Claude work runs under; ignored while ChatGPT is selected.
     private(set) var pinnedRegistration: String
@@ -49,7 +55,10 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
 
     var activeID: String { provider == .chatGPT ? chatGPT.activeID : pinnedRegistration }
     var selectedModel: String { selected.selectedModel }
-    var busy: Bool { chatGPT.busy || claude?.busy == true }
+    /// "May background work start now": false while any request, of either lane, is in flight.
+    var busy: Bool { chatGPT.busy || claude?.busy == true || handingBack > 0 }
+    var foregroundBusy: Bool { chatGPT.foregroundBusy || claude?.foregroundBusy == true }
+    var backgroundBusy: Bool { chatGPT.backgroundBusy || claude?.backgroundBusy == true || handingBack > 0 }
     var usagePaused: Bool { selected.usagePaused }
     var inferenceVerified: Bool { selected.inferenceVerified }
     var hasSession: Bool { selected.hasSession }
@@ -74,6 +83,8 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     /// Fictional evaluations simulate accounts through ChatGPT's own state. They own their
     /// process, so this in-memory selection is never saved and never changes the human's choice.
     func useChatGPTForFictionalEvaluation() { provider = .chatGPT }
+    /// Previews answer from an offline stand-in through the real router and its lanes.
+    func useFictionalProvider(_ connection: any PAInferenceConnection) { chatGPT = connection; provider = .chatGPT }
     #endif
 
     /// A nil model means the current selection; captured models keep their provider.
@@ -89,16 +100,62 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
         }
     }
 
+    /// A background request that a human-driven turn joined keeps running, and its job gets the
+    /// result (or failure) once that turn has ended, so the job's own "is everything else idle"
+    /// checks see what they always saw. A request made while a turn was already running is the
+    /// turn's own or was admitted by its caller, and is never held.
+    private func route<T>(_ model: String?, _ request: (any PAInferenceConnection) async throws -> T) async throws -> T {
+        let backend = try backend(for: model)
+        guard PAInferenceLane.current == .background, !foregroundTurnActive() else { return try await request(backend) }
+        let result: Result<T, any Error>
+        do { result = .success(try await request(backend)) } catch { result = .failure(error) }
+        if foregroundTurnActive(), !Task.isCancelled {
+            handingBack += 1; defer { handingBack -= 1 }
+            // Two quiet looks, so the gap between queued chat requests is not mistaken for the end.
+            var quiet = 0
+            while quiet < 2 { try await Task.sleep(for: .milliseconds(100)); quiet = foregroundTurnActive() ? 0 : quiet + 1 }
+        }
+        return try result.get()
+    }
+
     func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
-        try await backend(for: model).streamResponse(input: input, instructions: instructions, model: model, effort: effort, purpose: purpose, onDelta: onDelta)
+        try await route(model) { try await $0.streamResponse(input: input, instructions: instructions, model: model, effort: effort, purpose: purpose, onDelta: onDelta) }
     }
     func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
-        try await backend(for: model).toolResponse(input: input, instructions: instructions, tools: tools, model: model, purpose: purpose, onDelta: onDelta)
+        try await route(model) { try await $0.toolResponse(input: input, instructions: instructions, tools: tools, model: model, purpose: purpose, onDelta: onDelta) }
     }
     func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
-        try await backend(for: model).toolResponse(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose, onDelta: onDelta)
+        try await route(model) { try await $0.toolResponse(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose, onDelta: onDelta) }
     }
     func typedResult(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose) async throws -> PAResponse {
-        try await backend(for: model).typedResult(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose)
+        try await route(model) { try await $0.typedResult(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose) }
+    }
+}
+
+/// The router for human-driven work. Its requests take the foreground lane and its `busy`
+/// is that lane alone, so chat, Review conversations and setup never wait for background
+/// AI work. Account, model and access state are the router's own and shared by both lanes.
+@MainActor final class PAForegroundInference: PAInferenceConnection {
+    private unowned let router: PAInferenceRouter
+    init(router: PAInferenceRouter) { self.router = router }
+    var activeID: String { router.activeID }
+    var selectedModel: String { router.selectedModel }
+    var busy: Bool { router.foregroundBusy }
+    var foregroundBusy: Bool { router.foregroundBusy }
+    var backgroundBusy: Bool { router.backgroundBusy }
+    var usagePaused: Bool { router.usagePaused }
+    var inferenceVerified: Bool { router.inferenceVerified }
+    var hasSession: Bool { router.hasSession }
+    func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
+        try await PAInferenceLane.$current.withValue(.foreground) { try await router.streamResponse(input: input, instructions: instructions, model: model, effort: effort, purpose: purpose, onDelta: onDelta) }
+    }
+    func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
+        try await PAInferenceLane.$current.withValue(.foreground) { try await router.toolResponse(input: input, instructions: instructions, tools: tools, model: model, purpose: purpose, onDelta: onDelta) }
+    }
+    func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
+        try await PAInferenceLane.$current.withValue(.foreground) { try await router.toolResponse(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose, onDelta: onDelta) }
+    }
+    func typedResult(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose) async throws -> PAResponse {
+        try await PAInferenceLane.$current.withValue(.foreground) { try await router.typedResult(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose) }
     }
 }
