@@ -83,7 +83,9 @@ import SwiftData
     #if DEBUG
     /// The caller's dedicated preview has in-memory storage and returns before startup.
     func previewProgress() async {
-        guard ProcessInfo.processInfo.arguments.contains("--preview-review-inbox"),ProcessInfo.processInfo.arguments.contains("--heartbeat-progress-preview") else {return}
+        let arguments=ProcessInfo.processInfo.arguments
+        // Also the fictional dashboard's heartbeat lab (`--preview-chat-approval --dashboard --lab-heartbeat`).
+        guard (arguments.contains("--preview-review-inbox") && arguments.contains("--heartbeat-progress-preview")) || (arguments.contains("--preview-chat-approval") && arguments.contains("--dashboard") && arguments.contains("--lab-heartbeat")) else {return}
         while !Task.isCancelled {
             var steps=PAHeartbeatRules.stages()
             let runID=UUID().uuidString

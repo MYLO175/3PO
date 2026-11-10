@@ -291,6 +291,9 @@ struct DashboardPreview: View {
     var body: some View {
         WorkspaceView(model: model)
             .environment(\.calendarPreviewSnapshot, DesignFixtures.events)
+            // `--lab-heartbeat`: simulated heartbeat stages loop (2 s each), so the pill, toolbar and tiles
+            // update as in a real heartbeat while the dashboard is used. No sources or AI.
+            .task { if ProcessInfo.processInfo.arguments.contains("--lab-heartbeat") { await model.heartbeat.previewProgress() } }
             .task {
                 guard !seeded else { return }; seeded = true
                 do { model.assistant.seedChatApprovalPreview(try await ReviewInboxEvaluation.chatApprovalFixture(model)) }
