@@ -96,7 +96,7 @@ struct AssistantActionApprovalView:View {
                         HStack {
                             Button("Approve actions",systemImage:"checkmark") {model.approveChatActions(conversationID:conversationID,responseID:turn.id)}.buttonStyle(.borderedProminent).tint(palette[.accent])
                             Button("Dismiss") {model.dismissChatActions(conversationID:conversationID,responseID:turn.id)}.buttonStyle(.bordered)
-                        }.buttonBorderShape(.capsule).disabled(model.assistant.busy || model.inference.busy || !model.heartbeat.deviceAvailable)
+                        }.buttonBorderShape(.capsule).disabled(model.assistant.busy || model.inference.foregroundBusy || !model.heartbeat.deviceAvailable)
                     }
                 } else {Text("These proposed actions are unavailable under the current account or source choices.").font(.caption).foregroundStyle(.secondary)}
             }.padding(.horizontal,14).padding(.vertical,12).frame(maxWidth:.infinity,alignment:.leading)
@@ -404,8 +404,8 @@ struct AssistantPanel: View {
                                 } else if !turn.content.isEmpty { Text(turn.content).textSelection(.enabled) }
                                 if !viewingHistory, turn.completed, turn.role == "assistant",turn.id == page.lastThreadTurnID,let choices=turn.choices {
                                     ViewThatFits(in:.horizontal) {
-                                        HStack { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) } }
-                                        VStack(alignment:.leading) { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) } }
+                                        HStack { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) } }
+                                        VStack(alignment:.leading) { ForEach(choices,id:\.self) { choice in Button(choice) { draft.wrappedValue=choice; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) } }
                                     }.controlSize(.small)
                                 }
                                 if let notes=turn.memoryNotes,!notes.isEmpty {
@@ -424,8 +424,8 @@ struct AssistantPanel: View {
                                             if !lookup.results.isEmpty {
                                                 Menu("Mail sources") { ForEach(lookup.results) { message in Button(message.account + " · " + message.subject) { model.select(message) } } }
                                             }
-                                            if !viewingHistory && lookup.hasUnavailable { Button("Retry unavailable reads") { draft.wrappedValue = "Retry unavailable mail reads."; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) }
-                                            if !viewingHistory && lookup.hasMore { Button("Continue mail search") { draft.wrappedValue = "Continue the email search."; send() }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused) }
+                                            if !viewingHistory && lookup.hasUnavailable { Button("Retry unavailable reads") { draft.wrappedValue = "Retry unavailable mail reads."; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) }
+                                            if !viewingHistory && lookup.hasMore { Button("Continue mail search") { draft.wrappedValue = "Continue the email search."; send() }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused) }
                                         }.controlSize(.small)
                                     }.font(.caption).accessibilityIdentifier("pa-mail-search-details")
                                 }
@@ -491,10 +491,10 @@ struct AssistantPanel: View {
                 }
                 DisclosureGroup("Access details") { Text(model.providerAccessMessage).font(.caption).foregroundStyle(.orange) }.font(.caption)
             }
-            if !viewingHistory && model.inference.busy && !assistant.busy {
+            if !viewingHistory && model.inference.backgroundBusy {
                 HStack(spacing:6) {
                     ProgressView().controlSize(.mini)
-                    Text(model.briefings.busy ? "Preparing today’s brief… You can draft a message while it finishes." : model.memoryLearning.busy ? "Learning conversation context… Start drafting to pause learning." : model.proactive.busy ? "Checking useful suggestions… Start drafting to pause the check." : model.emailSummaries.busy ? "Checking incoming mail… You can draft a message while it finishes." : "Checking your AI connection…").font(.caption).foregroundStyle(.secondary)
+                    Text(model.briefings.busy ? "Preparing today’s brief in the background…" : model.memoryLearning.busy ? "Learning conversation context in the background…" : model.proactive.busy ? "Checking useful suggestions in the background…" : model.emailSummaries.busy ? "Checking incoming mail in the background…" : model.inference.foregroundBusy && !assistant.busy ? "Checking your AI connection…" : "Working in the background…").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             let queued=assistant.queue.items.filter { $0.registration == model.inference.activeID && $0.topicID == selectedTopicID && $0.chatSessionID == displayedSessionID && $0.state != .completed }
@@ -507,7 +507,7 @@ struct AssistantPanel: View {
                             if item.state != .running { Button { assistant.discardQueued(item.id) } label:{ Image(systemName:"xmark") }.buttonStyle(.plain).help("Remove queued request") }
                         }
                     }
-                    Button("Continue waiting requests") { assistant.resumeQueue(model:model) }.disabled(assistant.busy || model.inference.busy || model.inference.usagePaused)
+                    Button("Continue waiting requests") { assistant.resumeQueue(model:model) }.disabled(assistant.busy || model.inference.foregroundBusy || model.inference.usagePaused)
                 }.font(.caption)
             }
             if !viewingHistory {
@@ -541,7 +541,7 @@ struct AssistantPanel: View {
                 }.buttonStyle(.plain).frame(height:composerRow)
                     .help(stopping ? "Stop" : assistant.busy ? "Queue this message" : "Send")
                     .accessibilityLabel(stopping ? "Stop" : assistant.busy ? "Queue" : "Send")
-                    .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.busy) || model.inference.usagePaused)))
+                    .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
             }
             .padding(.horizontal,6).padding(.vertical,4)
             .background(palette[.input],in:RoundedRectangle(cornerRadius:21,style:.continuous))
@@ -590,7 +590,7 @@ struct AssistantPanel: View {
     /// The right-click menu; a message keeps its own Sources & searches and Copy.
     @ViewBuilder private var chatMenuItems: some View {
         Button("New chat",systemImage:"square.and.pencil") { startNewChat() }
-            .disabled(assistant.busy || model.inference.busy || assistant.setupActive(selectedTopicID))
+            .disabled(assistant.busy || model.inference.foregroundBusy || assistant.setupActive(selectedTopicID))
         Button("Chat history…",systemImage:"clock.arrow.circlepath") {
             historyEntries = AssistantChatHistoryEntry.entries(assistant.feed)
             showHistory = true

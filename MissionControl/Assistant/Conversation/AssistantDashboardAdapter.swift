@@ -11,9 +11,9 @@ extension AssistantService {
         sendProfile(runtime: model.assistantRuntime(), topic: topic, answer: answer, control: control)
     }
     @discardableResult func send(model: DashboardModel, topicID: UUID?, prompt: String, focusAreas: [LifeArea]? = nil, images: [ChatImageAttachment] = []) -> Bool {
-        // An active assistant already owns the serial queue, including Review.
-        // A running background provider call retains the existing disabled-Send
-        // contract: keep the draft rather than cancel it before a send can start.
+        // An active assistant already owns the serial queue, including Review. The
+        // connection is the foreground lane: a background request already in flight
+        // keeps running beside this turn (9 November) and never blocks Send.
         guard busy || !connection.busy else {return false}
         if !busy,foregroundInputValid(prompt,images:images),topicID == nil || topics.contains(where:{$0.id == topicID}) {model.foregroundSendStarted()}
         return send(runtime: model.assistantRuntime(), topicID: topicID, prompt: prompt, focusAreas: focusAreas, images: images)
@@ -146,8 +146,13 @@ extension DashboardModel {
     /// Only a submitted foreground instruction takes priority. Editing or
     /// revealing a saved draft never calls this handover.
     func foregroundSendStarted(interruptReview:Bool=true) {
-        memoryLearning.cancel();sourceLearning.cancel();nativeSourceLearning.cancel();memoryMaintenance.cancel();lifeOrganisation.cancel()
-        proactive.cancel();emailSummaries.cancelReviewFeedback();heartbeat.userStartedTyping()
+        // A background request already with the provider is not cancelled: it finishes beside the
+        // foreground turn and its job resumes afterwards. Work between requests hands over as before.
+        if inference.backgroundBusy {heartbeat.noteDraftEditing()}
+        else {
+            memoryLearning.cancel();sourceLearning.cancel();nativeSourceLearning.cancel();memoryMaintenance.cancel();lifeOrganisation.cancel()
+            proactive.cancel();emailSummaries.cancelReviewFeedback();heartbeat.userStartedTyping()
+        }
         if interruptReview {reviewWork.interruptForForeground(inference.activeID)}
     }
     /// Desktop composition only. A foreground turn consumes snapshots and typed
@@ -238,7 +243,7 @@ extension DashboardModel {
         return runtime
     }
     func approveChatActions(conversationID:UUID,responseID:UUID) {
-        guard !assistant.busy,!inference.busy,heartbeat.deviceAvailable else {return}
+        guard !assistant.busy,!inference.foregroundBusy,heartbeat.deviceAvailable else {return}
         foregroundSendStarted()
         var runtime=assistantRuntime()
         if let job=reviewWork.jobs(inference.activeID,conversation:conversationID).first(where:{$0.responseTurnID == responseID && $0.mode == .conversation && $0.phase == .needsAnswer}) {

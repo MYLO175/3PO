@@ -20,7 +20,7 @@ import SwiftData
     var nativeSources: any NativeSourceReading { injectedNativeSources ?? eventKit }
     lazy var weather = WeatherService(container: container)
     lazy var aiUsage = AIUsageStore(container: container)
-    lazy var assistant = AssistantService(connection: inference, container: container, engine: conversationEngine)
+    lazy var assistant = AssistantService(connection: inference.foreground, container: container, engine: conversationEngine)
     lazy var assistantActions = AssistantActions(container: container)
     lazy var emailSummaries = EmailSummaryService(container: container, memory: assistant.memory)
     lazy var heartbeat = HeartbeatService(container: container)
