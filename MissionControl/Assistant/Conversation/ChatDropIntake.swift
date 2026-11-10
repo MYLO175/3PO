@@ -29,7 +29,9 @@ enum ChatDropIntake {
     static let imageTypes: [UTType] = [.png, .jpeg, .heic, .gif, .tiff]
     /// Types the chat tile accepts. Files arrive as file URLs; Mail offers a
     /// promised message file instead.
-    static let documentTypes: [UTType] = [.pdf, .rtf, .json, .commaSeparatedText, .plainText]
+    /// Mail offers a dragged message as a promised .eml file ("com.apple.mail.email").
+    static let emailTypes: [UTType] = [.emailMessage] + [UTType("com.apple.mail.email")].compactMap { $0 }
+    static let documentTypes: [UTType] = [.pdf, .rtf, .json, .commaSeparatedText, .plainText] + emailTypes
     static var acceptedTypes: [UTType] { [.fileURL] + imageTypes + documentTypes }
     /// Largest file read from disk. Images are then resized; documents are
     /// bounded after their text is extracted.
@@ -41,7 +43,8 @@ enum ChatDropIntake {
         return nil
     }
     static func type(of url: URL) -> UTType? {
-        (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
+        if url.pathExtension.lowercased() == "eml" { return .emailMessage }
+        return (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
     }
 
     /// Reads every dropped file it understands. Unsupported or unreadable items
@@ -129,6 +132,10 @@ enum ChatDocumentExtraction {
     static func extract(_ file: ChatDroppedFile) throws -> Result {
         guard file.data.count <= ChatDropIntake.maxFileBytes else { throw ChatDocumentFailure.size }
         if file.type.conforms(to: .pdf) { return try pdf(file) }
+        if ChatDropIntake.emailTypes.contains(where: { file.type.conforms(to: $0) }) || file.name.lowercased().hasSuffix(".eml") {
+            guard let message = try? ChatEmailMessage.parse(file.data) else { throw ChatDocumentFailure.format }
+            return Result(name: message.title, kind: "email", pageCount: nil, text: message.documentText)
+        }
         if file.type.conforms(to: .rtf) {
             guard let text = try? NSAttributedString(data: file.data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil).string else { throw ChatDocumentFailure.format }
             return Result(name: file.name, kind: "text", pageCount: nil, text: text)

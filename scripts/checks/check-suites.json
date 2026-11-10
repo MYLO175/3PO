@@ -148,6 +148,18 @@
       ]
     },
     {
+      "id": "chat-documents",
+      "tier": "source-free",
+      "script": "scripts/checks/test-chat-documents.sh",
+      "effects": [
+        "fictional values",
+        "disposable SwiftData"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "commitment-reports",
       "tier": "source-free",
       "script": "scripts/checks/test-commitment-reports.sh",
