@@ -214,7 +214,7 @@ import SwiftData
         model.inference.useChatGPTForFictionalEvaluation();model.chatGPT.activeID="other-fictional-account"
         checks["Conversation directory retains captured account ownership"] = !account.current()
         checks["Conversation directory checks perform no inference or native collection"] = fixture.provider.calls == 0 && fixture.sources.reads == 0
-        for key in ["paMemory",ContextPageStore.recordKey] {
+        for key in ["paMemory",ContextPageStore.indexKey] {
             let broken=try ContextPagesFixture();defer {broken.clean()}
             let valid=broken.model.conversationContextDirectory(registration:broken.registration)
             try LocalRecordRepository(container:broken.model.container!).write([key:Data("corrupt fictional record".utf8)])
