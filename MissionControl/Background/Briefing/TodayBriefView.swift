@@ -76,8 +76,7 @@ struct TodayBriefView: View {
     private var full: some View {
         let size=textSize.wrappedValue
         return VStack(alignment:.leading,spacing:12) {
-            if model.heartbeat.busy && !briefings.busy {Text("The heartbeat will update your brief shortly…").font(.caption).foregroundStyle(.secondary)}
-            if briefings.busy { Text(briefings.phase.isEmpty ? "Preparing today’s brief…" : briefings.phase).font(.caption).foregroundStyle(.secondary) }
+            BriefPreparationStatus(model:model,briefings:briefings)
             if let record {
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
@@ -85,7 +84,7 @@ struct TodayBriefView: View {
                         let parts=Self.masthead(BriefingRules.displayProse(record))
                         WidgetHeadline(text:parts.headline,size:(30*size/14).rounded(),lines:2)
                         BriefFreshnessNote(model:model,briefings:briefings,record:record)
-                        Text((try? AttributedString(markdown:parts.body,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace))) ?? AttributedString(parts.body)).font(.system(size:size)).lineSpacing(5*size/14).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                        BriefProse(markdown:parts.body,size:size).equatable()
                         if showsWeather.wrappedValue {WeatherBriefCard(weather:model.weather)}
                         DisclosureGroup("Sources and coverage",isExpanded:$showSources) {
                             if showSources {VStack(alignment:.leading,spacing:10) {
@@ -129,6 +128,24 @@ struct TodayBriefView: View {
     }
 }
 
+/// The heartbeat and brief progress lines. Their own view, so each step's new text re-renders
+/// only these lines, not the brief's prose.
+private struct BriefPreparationStatus:View {
+    var model:DashboardModel
+    var briefings:BriefingService
+    var body:some View {
+        if model.heartbeat.busy && !briefings.busy {Text("The heartbeat will update your brief shortly…").font(.caption).foregroundStyle(.secondary)}
+        if briefings.busy { Text(briefings.phase.isEmpty ? "Preparing today’s brief…" : briefings.phase).font(.caption).foregroundStyle(.secondary) }
+    }
+}
+/// The brief's prose, parsed and laid out again only when its text or size changes.
+private struct BriefProse:View,Equatable {
+    var markdown:String
+    var size:Double
+    var body:some View {
+        Text((try? AttributedString(markdown:markdown,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace))) ?? AttributedString(markdown)).font(.system(size:size)).lineSpacing(5*size/14).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
 /// Dated display only. Current evidence checks belong to new AI requests.
 private struct BriefFreshnessNote:View {
     var model:DashboardModel

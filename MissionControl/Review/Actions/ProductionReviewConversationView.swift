@@ -10,6 +10,9 @@ struct ProductionReviewConversationView:View {
     @State private var selected=Set<String>()
     @State private var preparing=true
     @State private var draft=""
+    /// Saving the draft rewrote the whole Review work record on every key; it now saves after a short pause
+    /// (as the chat's drafts do) and when the sheet closes.
+    @State private var draftSave:Task<Void,Never>?
     @FocusState private var composerFocused:Bool
     private var conversation:AssistantConversation? {model.assistant.conversation(conversationID)}
     /// No saved suggestion for this source: the sheet is a plain conversation about it.
@@ -120,7 +123,22 @@ struct ProductionReviewConversationView:View {
             rowGroups=DashboardModel.reviewRowGroups(rows)
             preparing=false
             if rows.isEmpty {composerFocused=true}
-        }.onChange(of:draft) {_,value in model.reviewWork.setDraft(value,registration:model.inference.activeID,conversation:conversationID)}
+        }.onChange(of:draft) {_,value in
+            draftSave?.cancel()
+            let registration=model.inference.activeID
+            draftSave=Task {@MainActor in
+                do {try await Task.sleep(for:.milliseconds(400))} catch {return}
+                draftSave=nil
+                guard model.reviewWork.draft(registration,conversation:conversationID) != value else {return}
+                model.reviewWork.setDraft(value,registration:registration,conversation:conversationID)
+            }
+        }
+        .onDisappear {
+            guard draftSave != nil else {return}
+            draftSave?.cancel();draftSave=nil
+            guard model.reviewWork.draft(model.inference.activeID,conversation:conversationID) != draft else {return}
+            model.reviewWork.setDraft(draft,registration:model.inference.activeID,conversation:conversationID)
+        }
         .onChange(of:model.reviewWork.plan(model.inference.activeID,conversation:conversationID)?.revision) {if let plan=model.reviewWork.plan(model.inference.activeID,conversation:conversationID) {load(plan)}}
         .onExitCommand {dismiss()}
     }

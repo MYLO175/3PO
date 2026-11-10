@@ -239,7 +239,7 @@ struct DashboardView: View {
         return "\(start) – \(end)"
     }
     var remindersPanel: some View {
-        PanelLayoutSwitch(full: remindersFull, glance: remindersGlance)
+        PanelLayoutSwitch(full: { remindersFull }, glance: remindersGlance)
             .widgetMenu("Reminders", health: model.reminderHealth) { reminderMenuItems }
     }
     /// The right-click menu; grouping only changes the full list.
@@ -347,7 +347,7 @@ struct DashboardView: View {
         .transition(.opacity)
     }
     var inboxPanel: some View {
-        PanelLayoutSwitch(full: inboxFull, glance: inboxGlance)
+        PanelLayoutSwitch(full: { inboxFull }, glance: inboxGlance)
             .widgetMenu("Inbox", health: model.mailHealth, coverage: model.mailCoverage, refresh: refreshMail) {
                 Button("Check for new mail", action: refreshMail).disabled(model.mailHealth.loading)
                 Menu("Mailboxes") {
@@ -388,13 +388,14 @@ struct DashboardView: View {
         }.panelStyle()
     }
     private var inboxFull: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if visibleMessages.isEmpty {
+        let messages = visibleMessages
+        return VStack(alignment: .leading, spacing: 12) {
+            if messages.isEmpty {
                 ContentUnavailableView("No inbox messages", systemImage: "tray", description: Text(model.mailHealth.error == nil ? "Recent messages appear here after Mail connects." : "Mail couldn’t connect. The dot in the corner explains why."))
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(visibleMessages) { message in
+                        ForEach(messages) { message in
                             Button { model.select(message) } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(alignment: .firstTextBaseline) {
@@ -430,11 +431,12 @@ struct DashboardView: View {
     }
 }
 /// Reads the tile's layout for panels that are computed properties of DashboardView.
+/// `full` is built only at full size: building it eagerly sorted every message even for a glance.
 private struct PanelLayoutSwitch<Full: View, Glance: View>: View {
-    var full: Full
+    var full: () -> Full
     var glance: (WidgetLayout) -> Glance
     @Environment(\.widgetLayout) private var layout
-    var body: some View { if layout.compact { glance(layout) } else { full } }
+    var body: some View { if layout.compact { glance(layout) } else { full() } }
 }
 private extension View {
     func panelStyle() -> some View {

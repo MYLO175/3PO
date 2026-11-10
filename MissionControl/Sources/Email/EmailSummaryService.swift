@@ -255,10 +255,21 @@ import SwiftData
         }.map(MemoryRetrieval.record)
         return dependencies.count == captured.count && MemoryDependencyRules.available(dependencies,records:records)
     }
+    private struct PreferenceStampPass:Hashable {var registration:String;var query:String}
     func reviewPreferenceStamp(_ message:MailMessage,model:DashboardModel,evidence:String="",humanPageSnapshot:[ContextPage]?=nil)->String? {
         guard model.assistant.memory.enabled else {return nil}
         let query=MemoryRetrieval.emailQuery(subject:message.subject,sender:message.sender,body:evidence)
         let registration=model.inference.activeID
+        // The heartbeat's pending check asks once per Mail account and again for all of them; inside
+        // one read-only pass the same query gives the same stamp, so its memory and page search run once.
+        guard humanPageSnapshot != nil else {
+            return model.contextEvaluation.value(PreferenceStampPass(registration:registration,query:query)) {
+                discoveryStamp(query:query,registration:registration,model:model,humanPageSnapshot:nil)
+            }
+        }
+        return discoveryStamp(query:query,registration:registration,model:model,humanPageSnapshot:humanPageSnapshot)
+    }
+    private func discoveryStamp(query:String,registration:String,model:DashboardModel,humanPageSnapshot:[ContextPage]?)->String? {
         let selected=PAWorkingContext.prepare(memory:model.assistant.memory,registration:registration,purpose:.emailBody,query:query,includeNotebook:false).selection.records
         let pages:[ContextPage]
         if let humanPageSnapshot {

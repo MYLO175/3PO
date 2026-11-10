@@ -125,8 +125,7 @@ struct WorkspaceView: View {
         }.defaultCustomization(visible(.assistant) ? .visible : .hidden).sharedBackgroundVisibility(.hidden)
         ToolbarSpacer(.flexible)
         ToolbarItem(id:"refresh",placement:.primaryAction) {
-            Button { model.heartbeat.check(model,manual:true) } label: { Label("Run heartbeat",systemImage:"waveform.path.ecg") }
-                .disabled(model.heartbeat.manualCheckBlockReason(model) != nil).help(model.heartbeat.manualCheckHelp(model)+" (⌘R)")
+            RunHeartbeatButton(model:model,shortcutHint:true)
         }.defaultCustomization(visible(.refresh) ? .visible : .hidden).sharedBackgroundVisibility(.hidden)
         }
         Group {
@@ -135,7 +134,7 @@ struct WorkspaceView: View {
             Button { editing.toggle() } label: { Label(editing ? "Done" : "Edit layout",systemImage:editing ? "checkmark" : "square.grid.2x2") }.help("Arrange widgets · Drag handle/corner, release to snap")
         }.defaultCustomization(visible(.edit) ? .visible : .hidden).sharedBackgroundVisibility(.hidden)
         ToolbarItem(id:"undo",placement:.primaryAction) {
-            Button { model.undoLatest() } label: { Label(model.undoLabel,systemImage:"arrow.uturn.backward") }.disabled(model.latestUndo == nil || model.writing || model.assistant.busy).help(model.undoLabel)
+            UndoLatestButton(model:model,icon:true)
         }.defaultCustomization(visible(.undo) ? .visible : .hidden).sharedBackgroundVisibility(.hidden)
         ToolbarItem(id:"appearance",placement:.primaryAction) {
             Menu {
@@ -151,11 +150,11 @@ struct WorkspaceView: View {
                 Section("Actions") {
                     if !topBar { Toggle("Show sidebar",isOn:$sidebarVisible) }
                     Button("Assistant") { showAssistant() }
-                    Button("Run heartbeat") { model.heartbeat.check(model,manual:true) }.disabled(model.heartbeat.manualCheckBlockReason(model) != nil).help(model.heartbeat.manualCheckHelp(model))
+                    RunHeartbeatButton(model:model,shortcutHint:false)
                     Button("Refresh sources only") { model.refresh() }.help("Update cached sources without AI (⌥⌘R)")
                     Menu("Add widget") { widgetChoices }
                     Toggle("Edit layout",isOn:$editing)
-                    Button(model.undoLabel) { model.undoLatest() }.disabled(model.latestUndo == nil || model.writing || model.assistant.busy)
+                    UndoLatestButton(model:model,icon:false)
                     SettingsLink { Text("Settings…") }
                 }
             } label: { Label("Toolbar options",systemImage:"slider.horizontal.3") }
@@ -251,6 +250,30 @@ struct WorkspaceView: View {
     }
     private func saveName() { if let naming { store.configurePage(naming,title:name,symbol:dashboardSymbol) } else { store.addPage(name,symbol:dashboardSymbol) }; showName = false }
     private func widgetBinding(_ original: WidgetPlacement) -> Binding<WidgetPlacement> { Binding(get:{ store.selected.widgets.first { $0.id == original.id } ?? original },set:{ store.update($0) }) }
+}
+/// Toolbar items are built inside the dashboard's body, so reading background state there re-ran the
+/// whole dashboard (and every tile) on each heartbeat step. These children observe it on their own.
+private struct RunHeartbeatButton:View {
+    var model:DashboardModel
+    var shortcutHint:Bool
+    var body:some View {
+        let blocked=model.heartbeat.manualCheckBlockReason(model)
+        let help=blocked ?? model.heartbeat.manualCheckHelp(model)
+        Button { model.heartbeat.check(model,manual:true) } label: { Label("Run heartbeat",systemImage:"waveform.path.ecg") }
+            .disabled(blocked != nil).help(shortcutHint ? help+" (⌘R)" : help)
+    }
+}
+private struct UndoLatestButton:View {
+    var model:DashboardModel
+    var icon:Bool
+    var body:some View {
+        let disabled=model.latestUndo == nil || model.writing || model.assistant.busy
+        if icon {
+            Button { model.undoLatest() } label: { Label(model.undoLabel,systemImage:"arrow.uturn.backward") }.disabled(disabled).help(model.undoLabel)
+        } else {
+            Button(model.undoLabel) { model.undoLatest() }.disabled(disabled)
+        }
+    }
 }
 #if DEBUG
 struct HeartbeatProgressPreviewScreen:View {

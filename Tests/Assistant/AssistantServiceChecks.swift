@@ -371,13 +371,34 @@ private final class ObservationCounter:@unchecked Sendable {
             observeStreaming()
         }
         await until{!streamService.busy}
-        check(transcriptChanges.value >= 200,"Each real streamed delta updates the displayed transcript")
+        // Each registration fires on the next change, so this counts registrations, not shown updates;
+        // how often streamed text is shown is checked directly below (StreamedTextCoalescer).
+        check(transcriptChanges.value >= 200,"Streamed deltas update the displayed transcript")
         check(activityChanges.value == 0,"Streamed prose never invalidates Activity metadata")
         check(streamService.transcriptRevision != streamingRevision,"The completed saved response advances the structural transcript revision")
         check(streamService.feed?.turns.last?.content == "Completed fictional streaming response","Removing Activity observation retains the full final response")
         streamProvider.activeID="different-fictional-account"
         check(streamService.activityContext(streamID) == nil && streamService.conversation(streamID) == nil,"Exact context lookup still excludes other accounts")
         print("Streaming observation:200 deltas; transcript invalidations \(transcriptChanges.value); Activity invalidations \(activityChanges.value)")
+        do {
+            // Streamed text is shown at most about 30 times a second; here a 50 ms interval.
+            final class Shown { var values:[String]=[]; var allowed=true }
+            let shown=Shown(),coalescer=StreamedTextCoalescer(interval:0.05)
+            func show(_ text:String) { coalescer.show(text,allowed:{shown.allowed},apply:{shown.values.append($0)}) }
+            for index in 1...50 { show("streamed \(index)") }
+            check(shown.values == ["streamed 1"],"The first streamed update shows at once; later ones in the same interval wait")
+            for _ in 0..<40 where shown.values.count < 2 { try await Task.sleep(for:.milliseconds(10)) }
+            check(shown.values == ["streamed 1","streamed 50"],"A held streamed update shows once, with the latest text")
+            try await Task.sleep(for:.milliseconds(120))
+            show("streamed 51")
+            check(shown.values.last == "streamed 51","After a quiet interval the next streamed update shows at once")
+            show("streamed 52"); coalescer.cancel()
+            try await Task.sleep(for:.milliseconds(150))
+            check(shown.values.last == "streamed 51","A newer reply update cancels a held streamed update")
+            show("streamed 53"); show("streamed 54"); shown.allowed=false
+            try await Task.sleep(for:.milliseconds(150))
+            check(shown.values.last == "streamed 53","A held streamed update is dropped once streaming is no longer allowed")
+        }
 
         let provider = FictionalInference(), context = FictionalContext(), container = try open("normal")
         let preferencesBeforeConstruction = NSDictionary(dictionary:settings.persistentDomain(forName:suite) ?? [:])
