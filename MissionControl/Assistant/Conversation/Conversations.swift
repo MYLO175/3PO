@@ -33,6 +33,9 @@ struct AssistantTurn: Codable, Identifiable, Equatable {
     var approvalQueuedRequestID:UUID? = nil
     /// Final verified work metadata. Never inferred from assistant prose.
     var actionResult:AssistantActionResult? = nil
+    /// Dropped documents, by reference only. Their text is untrusted data kept apart from `content`,
+    /// so it is never the human's words for intent checks, memory evidence or replayed history.
+    var documents:[ChatDocumentAttachment]? = nil
 }
 
 struct AssistantActionResult:Codable,Equatable {
@@ -401,6 +404,7 @@ struct ChatDraftState: Codable {
     var version = 1
     var values: [String:String] = [:]
     var images: [String:[ChatImageAttachment]]? = nil
+    var documents: [String:[ChatDocumentAttachment]]? = nil
 }
 enum ChatDraftRules {
     static func key(registration: String, widget: UUID, conversation: UUID?) -> String { registration + ":" + widget.uuidString + ":" + (conversation?.uuidString ?? "unselected") }
@@ -415,5 +419,23 @@ struct ChatImageAttachment: Codable, Identifiable, Equatable {
     var width: Int
     var height: Int
     var byteCount: Int
+    var digest: String
+}
+
+/// A dropped PDF, text file or email, by reference. The extracted text is stored separately
+/// in private local storage and reaches the model only as labelled untrusted data.
+struct ChatDocumentAttachment: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var registration: String
+    /// File name, or an email's subject.
+    var name: String
+    /// "pdf", "text" or "email".
+    var kind: String
+    var pageCount: Int? = nil
+    /// Size of the dropped file.
+    var fileBytes: Int
+    /// Size of the kept text after bounding.
+    var textBytes: Int
+    var shortened: Bool
     var digest: String
 }

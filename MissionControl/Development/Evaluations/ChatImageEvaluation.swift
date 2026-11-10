@@ -38,15 +38,24 @@ struct ChatImageInteractivePreview:View {
     @Bindable var model:DashboardModel
     private let widget=UUID(uuidString:"00000000-0000-0000-0000-000000000009")!
     @State private var seeded=false
+    init(model:DashboardModel) {
+        self.model=model
+        // Offline AI and fictional files before the first frame, so a send never reaches a real AI.
+        ChatAttachmentPreview.seed(model)
+    }
     var body:some View {
-        VStack {
-            Text("Disposable screenshot-paste preview").font(.headline)
-            Text("Fictional storage; no Apple source startup. Copy the fixture, then paste into the chatbox.").font(.caption)
-            Button("Copy fictional screenshot") {
-                if let data=try? ChatImageEvaluation.fixture() { NSPasteboard.general.clearContents();NSPasteboard.general.setData(data,forType:.png) }
-            }
-            AssistantPanel(model:model,assistant:model.assistant,readingMode:.constant(false),supportsReadingMode:false,widgetID:widget)
-        }.frame(minWidth:340,minHeight:460).onAppear { if !seeded { seeded=true;model.assistant.openPA() } }
+        HStack(alignment:.top,spacing:0) {
+            ChatAttachmentPreviewPanel()
+            Divider()
+            VStack {
+                Text("Disposable paste and drop preview").font(.headline)
+                Text("Fictional storage and an offline stand-in AI; no Apple source startup. Paste a screenshot or drop the files on the left.").font(.caption)
+                Button("Copy fictional screenshot") {
+                    if let data=try? ChatImageEvaluation.fixture() { NSPasteboard.general.clearContents();NSPasteboard.general.setData(data,forType:.png) }
+                }
+                AssistantPanel(model:model,assistant:model.assistant,readingMode:.constant(false),supportsReadingMode:false,widgetID:widget)
+            }.frame(minWidth:340)
+        }.frame(minWidth:620,minHeight:460).onAppear { if !seeded { seeded=true;model.assistant.openPA() } }
     }
 }
 #endif
