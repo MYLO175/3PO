@@ -104,6 +104,16 @@ struct ContextKnowledgeRecord {
 extension ContextPageReference {
     var contextKey: String { kind + ":" + key }
 }
+/// One row of chat's per-request list of what 3PO knows: an exact readable ID, a human or
+/// fixed title and a generic line. Never page bodies, synopses or source wording.
+struct ContextDirectoryEntry {
+    var id: String
+    var title: String
+    var about: String
+    var updated: Date
+    /// Lower keeps its place first when the list is capped.
+    var priority: Int = 1
+}
 enum ContextKnowledgeRules {
     static func bytePrefix(_ text: String, maximumBytes: Int) -> String {
         var result = "", count = 0
@@ -135,6 +145,22 @@ enum ContextKnowledgeRules {
     static func current(_ references: [ContextPageReference], records: [ContextKnowledgeRecord]) -> Bool {
         let current = Dictionary(records.map { ($0.reference.contextKey, $0.reference.revision) }, uniquingKeysWith: { first, _ in first })
         return references.allSatisfy { current[$0.contextKey] == $0.revision }
+    }
+    /// Chat's starting list of known pages and projects. When capped, priority and recency
+    /// choose what stays; rows are then shown by title so the same state gives the same text.
+    static let directoryLimit = 40, directoryMaximumBytes = 5000
+    static func knownPages(_ entries: [ContextDirectoryEntry], limit: Int = directoryLimit, maximumBytes: Int = directoryMaximumBytes) -> (rows: [[String: String]], omitted: Int) {
+        var seen = Set<String>(), kept: [ContextDirectoryEntry] = [], rows: [[String: String]] = []
+        let chosen = entries.sorted { ($0.priority, -$0.updated.timeIntervalSince1970, $0.id) < ($1.priority, -$1.updated.timeIntervalSince1970, $1.id) }
+        for entry in chosen where kept.count < limit && seen.insert(entry.id).inserted {
+            let title = bytePrefix(entry.title.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: 160)
+            guard !title.isEmpty else { continue }
+            let row = ["id": entry.id, "title": title, "about": bytePrefix(entry.about, maximumBytes: 160)]
+            guard json(rows + [row]).utf8.count <= maximumBytes else { continue }
+            rows.append(row); kept.append(entry)
+        }
+        rows.sort { ($0["title", default: ""].lowercased(), $0["id", default: ""]) < ($1["title", default: ""].lowercased(), $1["id", default: ""]) }
+        return (rows, Set(entries.map(\.id)).count - rows.count)
     }
     static func matches(_ query: String?, title: String, synopsis: String, key: String, selfLabel: String = "") -> Bool {
         guard let query else { return true }

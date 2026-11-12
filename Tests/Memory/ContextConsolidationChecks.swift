@@ -446,8 +446,28 @@ import Foundation
         let worstRecord=ContextKnowledgeRecord(reference:.init(kind:"memory",key:"longest-original",revision:"v1"),title:"Long original",text:String(repeating:"a",count:1600),date:date)
         var longest=aliasTargets[0];longest.records=(0..<52).map{index in var value=worstRecord;value.reference = .init(kind:"memory",key:"long-\(index)",revision:"v1");return value}
         check(!ContextConsolidationRules.tools([longest]).isEmpty && ContextKnowledgeRules.json(ContextConsolidationRules.tools([longest])).utf8.count <= 6000, "A single maximum-capacity target retains an issuable bounded schema even with four passages per original")
+        knownPageChecks(check, date: date)
 
         print("Context consolidation: \(passed) checks passed; fictional records, no model/source/native requests.")
     }
     static func unseenReference() -> ContextPageReference { .init(kind: "memory", key: "previously-processed", revision: "v1") }
+    /// Chat's starting list of known pages: exact IDs and titles, deterministic, capped honestly.
+    static func knownPageChecks(_ check: (Bool, String) -> Void, date: Date) {
+        let dissertation = ContextDirectoryEntry(id: "context-page:owner:project:diss", title: "Dissertation", about: "Project", updated: date)
+        let overview = ContextDirectoryEntry(id: "context-page:owner:overview:everyday", title: "Everyday", about: "Everyday orientation", updated: date.addingTimeInterval(-9_999), priority: 0)
+        let garden = ContextDirectoryEntry(id: "context-page:owner:note:garden", title: "garden plans", about: "Context written by you", updated: date.addingTimeInterval(60))
+        let listed = ContextKnowledgeRules.knownPages([garden, dissertation, overview])
+        check(listed.rows.map { $0["title"]! } == ["Dissertation", "Everyday", "garden plans"] && listed.omitted == 0, "Known pages are listed by title, case-insensitively, whatever order the store returns")
+        check(listed.rows.first?["id"] == dissertation.id && listed.rows.allSatisfy { Set($0.keys) == ["id", "title", "about"] }, "Each known page carries its exact readable ID, title and one short line only")
+        check(ContextKnowledgeRules.knownPages([overview, dissertation, garden]).rows == listed.rows, "The same pages always produce the same list")
+        let many = (0..<60).map { ContextDirectoryEntry(id: "context-page:owner:project:\($0)", title: "Fictional project \($0)", about: "Project", updated: date.addingTimeInterval(Double($0))) }
+        let capped = ContextKnowledgeRules.knownPages(many + [overview])
+        check(capped.rows.count == ContextKnowledgeRules.directoryLimit && capped.omitted == 61 - ContextKnowledgeRules.directoryLimit, "The list stops at forty and counts the rest honestly")
+        check(capped.rows.contains { $0["id"] == overview.id } && capped.rows.contains { $0["title"] == "Fictional project 59" } && !capped.rows.contains { $0["title"] == "Fictional project 0" }, "A capped list keeps orientation first, then the most recently updated pages")
+        let long = (0..<40).map { ContextDirectoryEntry(id: "context-page:owner:project:long-\($0)", title: String(repeating: "Ž", count: 400), about: String(repeating: "x", count: 400), updated: date) }
+        let bounded = ContextKnowledgeRules.knownPages(long)
+        check(ContextKnowledgeRules.json(bounded.rows).utf8.count <= ContextKnowledgeRules.directoryMaximumBytes && bounded.rows.count + bounded.omitted == 40 && bounded.rows.allSatisfy { $0["title"]!.utf8.count <= 160 }, "Long Unicode titles stay within the byte bound, and dropped rows are counted")
+        let blank = ContextDirectoryEntry(id: "context-page:owner:note:blank", title: "  ", about: "Context written by you", updated: date)
+        check(ContextKnowledgeRules.knownPages([blank, dissertation, dissertation]).rows.count == 1 && ContextKnowledgeRules.knownPages([blank, dissertation, dissertation]).omitted == 1, "Blank titles and repeated IDs are never listed twice")
+    }
 }

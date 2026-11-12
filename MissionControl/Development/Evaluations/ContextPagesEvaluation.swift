@@ -193,14 +193,21 @@ import SwiftData
         let fullPolicy=String(repeating:"Give practical fictional explanations. ",count:200)+"FINAL_ASSISTANT_POLICY_MARKER"
         var policy=try model.contextPages.save(.init(registration:owner,kind:.instruction,key:"assistant",owner:.human,title:"Assistant",markdown:fullPolicy),expectedRevision:nil)
         let builds=model.contextKnowledgeBuildCount,capture=model.conversationContextDirectory(registration:owner)
-        checks["Conversation directory contains complete Assistant policy without personal knowledge"] = capture.current() && capture.text.contains(fullPolicy) && !["PRIVATE_FACT_MARKER","PRIVATE_PROJECT_MARKER","PRIVATE_PROJECT_BODY","PRIVATE_TOPIC_BODY","PRIVATE_REVIEW_POLICY"].contains(where:(capture.text+capture.guideText).contains) && capture.pageIDs.isEmpty && capture.memoryIDs.isEmpty && capture.workspaceIDs.isEmpty
-        checks["Conversation directory never builds a knowledge projection"] = model.contextKnowledgeBuildCount == builds
+        let afterCapture=model.contextKnowledgeBuildCount
+        checks["Conversation directory contains complete Assistant policy without personal knowledge"] = capture.current() && capture.text.contains(fullPolicy) && !["PRIVATE_FACT_MARKER","PRIVATE_PROJECT_BODY","PRIVATE_TOPIC_BODY","PRIVATE_REVIEW_POLICY"].contains(where:(capture.text+capture.guideText).contains) && capture.pageIDs.isEmpty && capture.memoryIDs.isEmpty && capture.workspaceIDs.isEmpty
+        let known=(try? JSONSerialization.jsonObject(with:Data(capture.text.utf8)) as? [String:Any])?["knownPages"] as? [[String:String]] ?? []
+        checks["Conversation directory lists known page and project titles with exact IDs, outside the cached guide"] = known.contains{$0["title"] == "PRIVATE_PROJECT_MARKER" && $0["id"] == ContextPage.stableID(registration:owner,kind:.project,key:space.id.uuidString)} && known.contains{$0["title"] == "PRIVATE_TOPIC_MARKER" && $0["id"] == topic.id} && !capture.guideText.contains("PRIVATE_PROJECT_MARKER") && !capture.guideText.contains("PRIVATE_TOPIC_MARKER")
+        checks["Conversation directory builds at most one knowledge projection"] = afterCapture - builds <= 1
         let receipts=Array(repeating:capture.referenceVersions,count:40)
         let availability=model.withContextPageAvailability(registration:owner,captures:receipts) { available in receipts.map { available($0) } }
-        checks["Conversation directory validates forty history receipts without projecting personal knowledge"] = availability.allSatisfy{$0} && model.contextKnowledgeBuildCount == builds
+        checks["Conversation directory validates forty history receipts without projecting personal knowledge"] = availability.allSatisfy{$0} && model.contextKnowledgeBuildCount == afterCapture
         var changed=fact;changed.text="Unrelated fact changed";guard model.assistant.memory.put(changed) else {throw IntegrationError.verification}
         topic.markdown="Unrelated topic changed";topic=try model.contextPages.save(topic,expectedRevision:topic.revision)
         checks["Conversation directory ignores unrelated facts and page changes"] = capture.current() && model.contextKnowledgeAvailable(registration:owner,versions:capture.referenceVersions)
+        let retitled=LifeItem(registration:owner,kind:.space,title:"Fictional later project")
+        _=try model.assistant.projects.create([retitled],receipt:.init(id:UUID().uuidString,registration:owner,result:"Fixture",itemID:retitled.id))
+        let later=model.conversationContextDirectory(registration:owner)
+        checks["Conversation directory keeps its cached guide identical while the known-page list changes"] = later.guideText == capture.guideText && later.guideFingerprint == capture.guideFingerprint && later.text.contains("Fictional later project") && !capture.text.contains("Fictional later project") && capture.current()
         policy.markdown="Revised Assistant policy";policy=try model.contextPages.save(policy,expectedRevision:policy.revision)
         checks["Conversation directory invalidates live and historical supplied policy on edit"] = !capture.current() && !model.contextKnowledgeAvailable(registration:owner,versions:capture.referenceVersions)
         let beforeLearning=model.conversationContextDirectory(registration:owner)
