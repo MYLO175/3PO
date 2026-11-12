@@ -340,9 +340,9 @@ import EventKit
     }
     /// What chat may read for a page (12 November). Exact support as before; for chat reads a
     /// maintained page whose cited facts (or the human messages they came from) were corrected,
-    /// or whose cited project/source records were edited, stays readable beside those newer records. A forgotten, retired, resolved,
-    /// aged-out or withdrawn citation, a human page, every other purpose and every write check
-    /// keep the exact rule. `memories` returns this account's permitted records by ID.
+    /// or whose cited project/source records were edited, stays readable beside those newer
+    /// records. A forgotten, retired, resolved, aged-out or withdrawn citation, a human page,
+    /// every other purpose and every write check keep the exact rule. `memories` returns this account's permitted records by ID.
     func contextPageReading(_ page: ContextPage, records: [ContextKnowledgeRecord], purpose: ContextKnowledgePurpose,
                             mailAccounts: Set<String>? = nil, whatsappReady: Bool = true, memories: () -> [UUID: PAMemory]) -> ContextPageReadingSupport? {
         if contextPageEligible(page, records: records) { return .init(references: page.references) }
@@ -350,18 +350,18 @@ import EventKit
               page.registration == inference.activeID, assistant.memory.enabled,
               page.kind != .project || records.contains(where: { $0.reference.kind == "project" && $0.reference.key == page.key }) else { return nil }
         let allowed = { (memory: PAMemory) in self.contextMemoryAllowed(memory, purpose: purpose, mailAccounts: mailAccounts, whatsappReady: whatsappReady) }
-        func facts(_ ids: [UUID]) -> [ContextKnowledgeRecord]? {
-            let found = ids.compactMap { id in records.first { $0.reference.contextKey == "memory:" + id.uuidString } }
+        let facts = Dictionary(records.compactMap { record in record.memoryID.map { ($0, record) } }, uniquingKeysWith: { first, _ in first })
+        func current(_ ids: [UUID]) -> [ContextKnowledgeRecord]? {
+            let found = ids.compactMap { facts[$0] }
             return found.count == ids.count ? found : nil
         }
         return ContextKnowledgeRules.readingSupport(page.references, records: records) { reference in
             switch reference.kind {
             case "memory":
-                return UUID(uuidString: reference.key).flatMap { ContextKnowledgeRules.correctedSuccessor(of: $0, memories: memories(), allowed: allowed) }.flatMap { facts([$0]) }
+                return UUID(uuidString: reference.key).flatMap { ContextKnowledgeRules.correctedSuccessor(of: $0, memories: memories(), allowed: allowed) }.flatMap { current([$0]) }
             case "human":
-                let current = Set(records.compactMap(\.memoryID))
-                return ContextKnowledgeRules.turnCorrections(turnID: reference.key, memories: memories(), current: current,
-                    suppressed: assistant.memory.suppressed(page.registration), allowed: allowed).flatMap(facts)
+                return ContextKnowledgeRules.turnCorrections(turnID: reference.key, memories: memories(), current: Set(facts.keys),
+                    suppressed: assistant.memory.suppressed(page.registration), allowed: allowed).flatMap(current)
             default: return nil
             }
         }
