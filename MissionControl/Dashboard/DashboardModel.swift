@@ -160,6 +160,18 @@ struct CalendarRemovalReviewSession:Identifiable {
             }
             return self.nativeSourceLearning.permits(record,model:self)
         }
+        // Permission only, never snapshot freshness: a running request stops for a source fact
+        // only when the human turned off that source's use (12 Nov). Account, Calendar, list and
+        // context switches are checked separately by the request itself.
+        service.memory.sourceAccessGranted = { [weak self,weak service] record in
+            guard let self,service?.contextEnabled == true,record.registration == self.inference.activeID,let kind=record.source?.identity.kind else { return false }
+            let runtime=self.learningRuntime()
+            if kind == .whatsapp {
+                let access=runtime.whatsappLearningAccess
+                return access.enabled && access.learnContext == true && record.allSourceEvidence.allSatisfy{$0.identity.linkedIdentity == self.whatsapp.linkedIdentity && access.chats.contains($0.identity.containerID)}
+            }
+            return self.nativeSourceLearning.permittedKind(kind,model:runtime)
+        }
         service.memory.sourcePermissionProjection = { [weak self,weak service] in
             guard let self,let service,service.contextEnabled else { return [] }
             return self.nativeLearningValidation.permittedMemory {
