@@ -183,7 +183,14 @@ private let namespace: [[String: Any]] = [["type": "namespace", "name": "pa", "d
         "CLAUDE_CODE_OAUTH_TOKEN": "o", "ANTHROPIC_BASE_URL": "https://example.invalid", "DYLD_INSERT_LIBRARIES": "/x", "NODE_OPTIONS": "--inspect", "PATH": "/evil"])
     assert(environment["HOME"] == "/Users/fictional" && environment["USER"] == "fictional" && environment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin")
     assert(!environment.keys.contains { $0.hasPrefix("ANTHROPIC") || $0.hasPrefix("DYLD") || $0.hasPrefix("NODE") || $0 == "CLAUDE_CODE_OAUTH_TOKEN" })
-    assert(environment["ENABLE_TOOL_SEARCH"] == "false")
+    assert(environment["ENABLE_TOOL_SEARCH"] == "false" && environment["DISABLE_PROMPT_CACHING"] == nil)
+    // One-request background jobs send plain input; chat keeps the prompt cache (12 November).
+    for purpose in AIRequestPurpose.allCases {
+        let caches = ClaudeCodeInvocation.cachesPrompt(purpose)
+        assert(caches == [.conversation, .setup, .connectionCheck].contains(purpose), "cache policy: " + purpose.rawValue)
+        let scoped = ClaudeCodeInvocation.environment(["HOME": "/Users/fictional", "DISABLE_PROMPT_CACHING": "0", "ANTHROPIC_API_KEY": "sk-fictional"], cachesPrompt: caches)
+        assert(scoped["DISABLE_PROMPT_CACHING"] == (caches ? nil : "1") && scoped["ANTHROPIC_API_KEY"] == nil && scoped["HOME"] == "/Users/fictional")
+    }
     let mcp = ClaudeCodeInvocation.mcpConfig(node: URL(fileURLWithPath: "/n"), server: URL(fileURLWithPath: "/s.mjs"), tools: URL(fileURLWithPath: "/t.json"))
     assert(((mcp["mcpServers"] as! [String: Any])["pa"] as! [String: Any])["command"] as? String == "/n")
 

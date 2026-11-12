@@ -159,7 +159,7 @@ enum ClaudeCodeError: LocalizedError {
         let usage = usageStore?.begin(registration: registration, model: model, purpose: purpose, effort: effort)
         do {
             let line = try JSONSerialization.data(withJSONObject: request.message) + Data([10])
-            let outcome = try await ClaudeCodeProcess.run(executable: binary, arguments: arguments, environment: environment, directory: try directory("workspace"), input: line) { raw in
+            let outcome = try await ClaudeCodeProcess.run(executable: binary, arguments: arguments, environment: ClaudeCodeInvocation.environment(ProcessInfo.processInfo.environment, cachesPrompt: ClaudeCodeInvocation.cachesPrompt(purpose)), directory: try directory("workspace"), input: line) { raw in
                 if let delta = try stream.line(raw) { onDelta(delta) }
                 return stream.finished
             }
