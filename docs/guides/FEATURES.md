@@ -52,7 +52,7 @@ The PA uses the same guarded native operations for an understood current human r
 
 ## Personal assistant
 
-Choose **ChatGPT or Claude** in Settings → Connections; requests use that provider's plan, one at a time. Claude runs through your own installed Claude Code ([how it works](../architecture/HOW_IT_WORKS.md#25-october-chatgpt-or-claude)).
+Choose **ChatGPT, Claude or Claude API** in Settings → Connections; requests go to that provider, one at a time. ChatGPT and Claude use that account's plan; Claude API uses your own API key and Console credits, including the monthly credits that come with Claude Max. Claude runs through your own installed Claude Code ([how it works](../architecture/HOW_IT_WORKS.md#25-october-chatgpt-or-claude)).
 
 There is one ongoing general conversation, with optional multi-select **Life-area Focus**. Focus makes the request more relevant; it does not grant source access or action permission. Older topic conversations, drafts and tags remain saved.
 
