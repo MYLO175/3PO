@@ -25,7 +25,7 @@ struct ReviewItemEmails: View {
     private func row(_ email: ReviewInboxItemEmail) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(email.message.subject.isEmpty ? "(No subject)" : email.message.subject).font(.caption.weight(.semibold)).lineLimit(1)
-            Text(meta(email)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(meta(email)).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             if !email.line.isEmpty { Text(PAProse.display(email.line)).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
             HStack(spacing: 8) {
                 Button("View email") { model.reviewMatters.markSeen(item.group.matterID); model.select(email.message) }
