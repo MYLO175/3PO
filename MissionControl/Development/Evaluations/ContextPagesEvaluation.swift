@@ -679,7 +679,14 @@ import SwiftData
             let current = model.contextKnowledge(registration: registration)
             let fresh = model.captureContextPages(registration: registration, query: "cobalt workshop", pageID: page.id)
             checks["Context pages \(operation) suppresses the old human turn as well as its old fact"] = !current.contains { $0.reference.key == turnID.uuidString || $0.memoryID == fact.id }
-            checks["Context pages \(operation) invalidates previously supplied generated prose"] = !captured.current() && !fresh.pageIDs.contains(page.id) && !model.contextKnowledgeAvailable(registration: registration, versions: captured.referenceVersions)
+            checks["Context pages \(operation) invalidates previously supplied generated prose"] = !captured.current() && !model.contextKnowledgeAvailable(registration: registration, versions: captured.referenceVersions)
+            if operation == "forget" {
+                checks["Context pages forget keeps the generated page hidden from chat reads"] = !fresh.pageIDs.contains(page.id)
+            } else {
+                // 12 November: a corrected page stays readable in chat, labelled, beside the correction.
+                checks["Context pages correction keeps the generated page readable in chat, labelled with the newer fact"] = fresh.pageIDs.contains(page.id) && fresh.current() && fresh.text.contains("writtenBeforeChanges") && fresh.text.contains("amber laboratory")
+                checks["Context pages correction keeps the generated page hidden from briefs"] = !model.captureContextPages(registration: registration, query: "cobalt workshop", pageID: page.id, purpose: .brief).pageIDs.contains(page.id)
+            }
             checks["Context pages \(operation) invalidates transitive human-page receipts without copied source bodies"] = !model.contextKnowledgeAvailable(registration: registration, versions: minimalVersions) && !model.contextPageEligible(indirectPage, records: current)
             checks["Context pages \(operation) preserves saved page and immutable history"] = model.contextPages.page(id: page.id, registration: registration) == page && model.contextPages.history(id: page.id, registration: registration).count == 1
             if let replacementID {

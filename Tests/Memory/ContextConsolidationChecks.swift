@@ -458,7 +458,7 @@ import Foundation
         func memoryRecord(_ memory: PAMemory, revision: String) -> ContextKnowledgeRecord {
             .init(reference: .init(kind: "memory", key: memory.id.uuidString, revision: revision), title: memory.kind.rawValue, text: memory.text, date: date, memoryID: memory.id)
         }
-        var original = PAMemory(registration: "owner", text: "The fictional dissertation is due in March.", kind: .commitment, provenance: "Fictional human")
+        var original = PAMemory(registration: "owner", text: "The fictional dissertation is due in March.", kind: .commitment, provenance: "Fictional human", sourceTurnID: "turn-1")
         var corrected = PAMemory(registration: "owner", text: "The fictional dissertation is due in April.", kind: .commitment, provenance: "Fictional human", supersedes: original.id)
         original.supersededBy = corrected.id
         let steady = PAMemory(registration: "owner", text: "The fictional supervisor is Dr Example.", kind: .context, provenance: "Fictional human")
@@ -470,10 +470,18 @@ import Foundation
         let page = [memoryRecord(original, revision: "fact-v1").reference, memoryRecord(steady, revision: "steady-v1").reference, projectV1.reference, human.reference, identity.reference]
         let originalRecords = [memoryRecord(original, revision: "fact-v1"), memoryRecord(steady, revision: "steady-v1"), projectV1, human, identity]
         let permitted = { (values: [PAMemory]) in Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) }) }
-        func support(_ records: [ContextKnowledgeRecord], memories: [UUID: PAMemory], allowed: @escaping (PAMemory) -> Bool = { _ in true }) -> ContextPageReadingSupport? {
-            ContextKnowledgeRules.readingSupport(page, records: records) { reference in
-                guard let id = UUID(uuidString: reference.key), let next = ContextKnowledgeRules.correctedSuccessor(of: id, memories: memories, allowed: allowed) else { return nil }
-                return records.first { $0.reference.contextKey == "memory:" + next.uuidString }
+        // Mirrors DashboardModel.contextPageReading's correction lookup.
+        func support(_ records: [ContextKnowledgeRecord], memories: [UUID: PAMemory], suppressed: Set<String> = [], allowed: @escaping (PAMemory) -> Bool = { _ in true }) -> ContextPageReadingSupport? {
+            func facts(_ ids: [UUID]) -> [ContextKnowledgeRecord]? {
+                let found = ids.compactMap { id in records.first { $0.reference.contextKey == "memory:" + id.uuidString } }
+                return found.count == ids.count ? found : nil
+            }
+            return ContextKnowledgeRules.readingSupport(page, records: records) { reference in
+                switch reference.kind {
+                case "memory": return UUID(uuidString: reference.key).flatMap { ContextKnowledgeRules.correctedSuccessor(of: $0, memories: memories, allowed: allowed) }.flatMap { facts([$0]) }
+                case "human": return ContextKnowledgeRules.turnCorrections(turnID: reference.key, memories: memories, current: Set(records.compactMap(\.memoryID)), suppressed: suppressed, allowed: allowed).flatMap(facts)
+                default: return nil
+                }
             }
         }
         let exact = support(originalRecords, memories: permitted([original, corrected, steady]))
@@ -482,6 +490,13 @@ import Foundation
         let correctedSupport = support(afterCorrection, memories: permitted([original, corrected, steady]))
         check(correctedSupport?.outdated == true && correctedSupport?.changes.map(\.memoryID) == [corrected.id], "A page whose fact was corrected stays readable with the correction as a newer change")
         check(correctedSupport.map { ContextKnowledgeRules.current($0.references, records: afterCorrection) } == true && correctedSupport?.references.contains(where: { $0.key == original.id.uuidString }) == false, "An outdated page depends only on current versions, so its read receipt stays valid")
+        let correctionWithoutTurn = [memoryRecord(corrected, revision: "fact-v2"), memoryRecord(steady, revision: "steady-v1"), projectV1, identity]
+        let turnSupport = support(correctionWithoutTurn, memories: permitted([original, corrected, steady]))
+        check(turnSupport?.outdated == true && turnSupport?.changes.map(\.memoryID) == [corrected.id] && turnSupport.map { ContextKnowledgeRules.current($0.references, records: correctionWithoutTurn) } == true, "The human message behind a corrected fact counts as corrected, not lost")
+        check(support(correctionWithoutTurn, memories: permitted([original, corrected, steady]), suppressed: ["turn-1"]) == nil, "A forgotten human message keeps the page hidden")
+        var resolvedFromTurn = original; resolvedFromTurn.supersededBy = nil; resolvedFromTurn.resolved = date
+        check(support([memoryRecord(steady, revision: "steady-v1"), projectV1, identity], memories: permitted([resolvedFromTurn, steady])) == nil, "A human message whose fact was resolved, not corrected, keeps the page hidden")
+        check(ContextKnowledgeRules.turnCorrections(turnID: "turn-unknown", memories: permitted([original, corrected, steady]), current: [], suppressed: [], allowed: { _ in true }) == nil, "A missing human message with no corrected fact keeps the page hidden")
         let afterEdit = [memoryRecord(original, revision: "fact-v1"), memoryRecord(steady, revision: "steady-v1"), projectV2, human, identity]
         let edited = support(afterEdit, memories: permitted([original, corrected, steady]))
         check(edited?.outdated == true && edited?.changes.first?.reference == projectV2.reference && edited?.references.contains(projectV2.reference) == true, "A project-note edit labels the page and supplies the edited project")
