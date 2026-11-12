@@ -47,6 +47,7 @@ import SwiftData
         let accountScopes:[UUID?]=[nil]+assistant.topics.sorted{$0.id.uuidString < $1.id.uuidString}.map{Optional($0.id)}
         let requestedScopes:[UUID?]=manual && topic != nil ? [nil,topic] : accountScopes
         let selectedModel=model.inference.selectedModel,enabledAtStart=automatic
+        let chore=model.inference.choice(for:.organisation,main:selectedModel)
         if manual {
             let old=state
             for scope in requestedScopes {
@@ -83,7 +84,7 @@ import SwiftData
                     do { try save() } catch { state=old;throw error }
                     status="Organising \(records.count) saved facts…"
                     try model.claimInference()
-                    let output=try await model.inference.streamResponse(input:[["role":"user","content":LifeOrganisationRules.input(records)]],instructions:LifeOrganisationRules.instructions,model:selectedModel,purpose:.organisation) { _ in }
+                    let output=try await model.inference.streamResponse(input:[["role":"user","content":LifeOrganisationRules.input(records)]],instructions:LifeOrganisationRules.instructions,model:chore.model,effort:chore.effort,purpose:.organisation) { _ in }
                     try model.validateOwnership()
                     guard memoryControls == memory.controlsRevision,memory.enabled,memory.learningEnabled,registration == model.inference.activeID,
                           (manual || automatic == enabledAtStart),!assistant.busy,

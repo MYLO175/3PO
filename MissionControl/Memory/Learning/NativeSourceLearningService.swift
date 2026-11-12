@@ -110,6 +110,7 @@ import SwiftData
             let coverage=Self.coverage(kind)
             guard let input=try? NativeLearningRules.input(items:batch,candidates:candidates,existing:existing,coverage:coverage) else { error="The bounded input couldn't be prepared. Review once resumes this paused pass.";return }
             let permissionRevision=permissionRevisions[key],selectedModel=model.inference.selectedModel,contextRevision=assistant.contextRevision,memoryControls=memory.controlsRevision
+            let chore=model.inference.choice(for:.learning,main:selectedModel)
             let calendars=assistant.excludedCalendars,lists=assistant.excludedLists,accounts=assistant.excludedAccounts
             ownedHeartbeatRunID=model.ownedHeartbeatRunID;busy=true;activeKind=kind;activeRegistration=registration;error=nil
             task=Task {
@@ -133,7 +134,7 @@ import SwiftData
                 do {
                     try model.validateOwnership();guard valid() else { throw MemoryLearningFailure.changed }
                     try model.claimInference()
-                    let output=try await model.inference.streamResponse(input:[["role":"user","content":input]],instructions:NativeLearningRules.instructions+" "+LearningRuntime.inlineSourceOrganisationInstructions,model:selectedModel,purpose:.learning) { _ in }
+                    let output=try await model.inference.streamResponse(input:[["role":"user","content":input]],instructions:NativeLearningRules.instructions+" "+LearningRuntime.inlineSourceOrganisationInstructions,model:chore.model,effort:chore.effort,purpose:.learning) { _ in }
                     try model.validateOwnership()
                     guard valid(),let facts=NativeLearningRules.decode(output,items:batch,candidates:candidates,registration:registration,now:model.now()),facts.allSatisfy({permits($0,model:model)}) else { throw MemoryLearningFailure.changed }
                     let texts=Dictionary(batch.map{($0.identity,$0.text)},uniquingKeysWith:{first,_ in first})

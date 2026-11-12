@@ -96,6 +96,7 @@ import SwiftData
         // Persist a paused claim before requesting inference. An interrupted job is never retried silently on launch.
         ownedHeartbeatRunID=model.ownedHeartbeatRunID;busy = true; error = nil
         let selectedModel = model.inference.selectedModel,memoryControls=memory.controlsRevision,contextControls=assistant.contextRevision
+        let chore=model.inference.choice(for:.learning,main:selectedModel)
         let questionsEnabled = self.questionsEnabled
         let questionAllowed = questionsEnabled && model.canOfferQuestion(registration, now) && (batch.first?.conversationID == nil || assistant.topics.contains { $0.id == batch.first?.conversationID }) && LearningQuestionRules.allowed(progress:progress,records:state.questions ?? [],registration:registration,day:day)
         // Depend only on supplied beliefs and correction history. Other local edits
@@ -130,7 +131,7 @@ import SwiftData
                 let input = try MemoryLearningRules.input(turns:batch,existing:existing,timezone:TimeZone.current.identifier,questionAllowed:questionAllowed,targets:targets)
                 try model.claimInference()
                 let response = try await model.inference.typedResult(input:[["role":"user","content":input]],instructions:MemoryLearningRules.instructions + " " + MemoryLearningRules.resultInstructions,
-                    tools:MemoryLearningRules.tools(turns:batch,targets:targets,existing:issuedMemories,questionAllowed:questionAllowed),model:selectedModel,effort:"medium",purpose:.learning)
+                    tools:MemoryLearningRules.tools(turns:batch,targets:targets,existing:issuedMemories,questionAllowed:questionAllowed),model:chore.model,effort:chore.effort,purpose:.learning)
                 try model.validateOwnership()
                 guard registration == model.inference.activeID, memory.enabled, memory.learningEnabled, assistant.contextEnabled,
                       !assistant.busy,memoryCurrent() else { throw MemoryLearningFailure.changed }
