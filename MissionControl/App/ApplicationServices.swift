@@ -33,6 +33,7 @@ import SwiftData
     lazy var lifeOrganisation = LifeOrganisationService(container: container)
     lazy var nativeCreations = NativeCreationStore(container: container)
     lazy var proactive = ProactiveService(container: container)
+    lazy var reviewMatters = ReviewMatterStore(container: container)
     lazy var briefings = BriefingService(container: container)
     init(container: ModelContainer?, nativeSources: (any NativeSourceReading)? = nil) {
         self.container = container

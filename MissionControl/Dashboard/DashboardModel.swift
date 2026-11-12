@@ -197,6 +197,7 @@ struct CalendarRemovalReviewSession:Identifiable {
     }()
     var assistantActions: AssistantActions { get { services.assistantActions } set { services.assistantActions = newValue } }
     var emailSummaries: EmailSummaryService { get { services.emailSummaries } set { services.emailSummaries = newValue } }
+    var reviewMatters: ReviewMatterStore { services.reviewMatters }
     var heartbeat: HeartbeatService { get { services.heartbeat } set { services.heartbeat = newValue } }
     private var briefingPoll: Task<Void, Never>?
     private var nativePoll: Task<Void, Never>?
