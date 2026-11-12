@@ -22,6 +22,12 @@ struct AIProviderSettings: View {
         }
         if model.inference.provider == .claudeCode { ClaudeConnectionView(connection: model.claude) }
         else { ChatGPTConnectionView(connection: model.chatGPT) }
+        ChoreModelSettings(chores: model.inference.chores, provider: model.inference.provider, catalogue: catalogue,
+                           mainModel: model.inference.selectedModel, email: model.emailSummaries)
+    }
+    private var catalogue: [PAModelOption] {
+        model.inference.provider == .claudeCode ? ClaudeCodeConnection.models.map { .init(id: $0.id, name: $0.name) }
+            : model.chatGPT.models.map { .init(id: $0.id, name: $0.name) }
     }
     private func choose(_ next: PAProvider) {
         if next == .claudeCode, UserDefaults.standard.object(forKey: ClaudeCodeConnection.Keys.consent) == nil { confirmClaude = true; return }

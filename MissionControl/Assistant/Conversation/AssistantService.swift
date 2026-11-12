@@ -619,7 +619,9 @@ import Observation
         let lifeFocus=response.focusAreas
         let memoryControls = memory.useRevision
         let weatherScope = owned.weatherScope
-        let selectedModel = reviewModel ?? connection.selectedModel, capturedPreferences = pageContext.referenceVersions["instruction:assistant"] == nil ? preferences : "Applied through the captured Assistant instruction page.", capturedName = displayName
+        // Chat, Review conversations and setup use the Chat setting; checks inside the turn keep the main model at medium.
+        let chatChoice = connection.choice(for: setupMode ? .setup : .conversation, main: reviewModel), checkModel = connection.choice(for: .intentCheck, main: reviewModel).model
+        let selectedModel = chatChoice.model, capturedPreferences = pageContext.referenceVersions["instruction:assistant"] == nil ? preferences : "Applied through the captured Assistant instruction page.", capturedName = displayName
         let sourceEnabled = contextEnabled, calendars = excludedCalendars, lists = excludedLists, accounts = excludedAccounts
         let notebookObject=(try? JSONSerialization.jsonObject(with:Data(workingContext.notebook.utf8))) as? [String:Any] ?? [:]
         // The typed ledger keeps exact project bindings/relationships without another prose notebook.
@@ -674,7 +676,7 @@ import Observation
         """
         let reusableMail = toolMailRegistration == registration && mailSearchConversationID == id && mailSearchTopicID == contextID && mailSearchChatSessionID == response.chatSessionID ? toolMail : nil
         let humanContext = history.filter { $0["role"] == "user" }.suffix(8).compactMap { $0["content"] }.joined(separator:"\n")
-        let session = runtime.tools(.init(registration:registration,human:prompt,humanContext:humanContext,topicID:contextID,turnID:currentUserID,mail:reusableMail,history:history,focusAreas:lifeFocus,inferenceModel:selectedModel,historyLookup:historyLookup(runtime:runtime,registration:registration,currentTurnID:currentUserID)))
+        let session = runtime.tools(.init(registration:registration,human:prompt,humanContext:humanContext,topicID:contextID,turnID:currentUserID,mail:reusableMail,history:history,focusAreas:lifeFocus,inferenceModel:checkModel,historyLookup:historyLookup(runtime:runtime,registration:registration,currentTurnID:currentUserID)))
         var nativeOutcomeUnconfirmed=false
         var reviewConfirmed:[String:String]=[:]
         @MainActor func confirmedReceipts()->[String] {session.receipts+reviewConfirmed.keys.sorted().compactMap{reviewConfirmed[$0]}}
@@ -873,7 +875,7 @@ import Observation
                     streamingAllowed: streamingAllowed,
                     infer: { input, delta in
                         let tools=setupMode ? PAProfileSetup.tools : isReviewTurn && prepareReviewActions != nil ? ReviewPlanTools.tools : PAToolProtocol.tools
-                        return try await self.connection.toolResponse(input:requestPrompt.input(around:input),instructions:"",tools:tools,model:selectedModel,effort:"medium",purpose:setupMode ? .setup : .conversation,onDelta:delta)
+                        return try await self.connection.toolResponse(input:requestPrompt.input(around:input),instructions:"",tools:tools,model:selectedModel,effort:chatChoice.effort,purpose:setupMode ? .setup : .conversation,onDelta:delta)
                     }, execute: { call in
                         var succeeded = false
                         let mutationReferences = runtime.memoryMutationReferences(registration, call)

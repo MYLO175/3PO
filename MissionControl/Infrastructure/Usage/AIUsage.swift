@@ -69,6 +69,8 @@ struct AIUsageRecord: Codable, Identifiable, Equatable {
     var outcome: AIRequestOutcome = .running
     var tokens: AIReportedTokens? = nil
     var httpStatus: Int? = nil
+    /// The reasoning level asked for (added 12 November; older records have none).
+    var effort: String? = nil
 }
 struct AIUsageState: Codable {
     var version = 1
@@ -92,6 +94,8 @@ struct AIUsageSummary {
 }
 enum AIUsageRules {
     static let maximumRecords = 5000
+    /// Levels recorded on new calls. Saved records are not rejected for another value, so a later level never hides usage.
+    static let efforts: Set<String> = ["low", "medium", "high"]
     static func modelLabel(_ model: String) -> String {
         !model.isEmpty && model.count <= 128 && model.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.:/".contains($0)) } ? model : "Unavailable"
     }

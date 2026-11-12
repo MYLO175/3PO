@@ -36,6 +36,7 @@ enum ClaudeCodeError: LocalizedError {
     private(set) var plan: String?
     private(set) var checked = false
     var selectedModel = UserDefaults.standard.string(forKey: Keys.model) ?? models[0].id { didSet { UserDefaults.standard.set(selectedModel, forKey: Keys.model) } }
+    var modelCatalogue: [String] { Self.models.map(\.id) }
     private(set) var verifiedModel = UserDefaults.standard.string(forKey: Keys.verifiedModel)
     private(set) var usagePaused = UserDefaults.standard.bool(forKey: Keys.paused) { didSet { UserDefaults.standard.set(usagePaused, forKey: Keys.paused) } }
     /// A foreground and a background run may overlap: each is its own CLI process with its own
@@ -155,7 +156,7 @@ enum ClaudeCodeError: LocalizedError {
         let arguments = try ClaudeCodeInvocation.arguments(model: model, effort: effort, systemFile: system, mcpConfig: mcp, jsonSchema: typed?.schema)
         var stream = typed != nil ? ClaudeCodeStream(expectedTools: [ClaudeCodeStream.structuredOutputTool], endsAtToolUse: false)
             : ClaudeCodeStream(expectedTools: Set(request.tools.compactMap { ($0["name"] as? String).map { ClaudeCodeTranscript.toolPrefix + $0 } }))
-        let usage = usageStore?.begin(registration: registration, model: model, purpose: purpose)
+        let usage = usageStore?.begin(registration: registration, model: model, purpose: purpose, effort: effort)
         do {
             let line = try JSONSerialization.data(withJSONObject: request.message) + Data([10])
             let outcome = try await ClaudeCodeProcess.run(executable: binary, arguments: arguments, environment: environment, directory: try directory("workspace"), input: line) { raw in

@@ -50,6 +50,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     var accounts: [ChatGPTAccountLabel] = []
     var activeID: String = UserDefaults.standard.string(forKey: "chatgptActiveClient") ?? ""
     var models: [ChatGPTModel] = []
+    var modelCatalogue: [String] { models.map(\.id) }
     var selectedModel = UserDefaults.standard.string(forKey: "assistantModel") ?? "gpt-5.6-sol"
     /// A foreground and a background request may run together; sign-in, renewal and access
     /// checks take both lanes. Each request keeps its own response details and network session.
@@ -331,7 +332,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         let inferenceSession = URLSession(configuration:configuration,delegate:NoRedirects(),delegateQueue:nil)
         let deadline = InferenceDeadline(session:inferenceSession)
         defer { deadline.stop(); inferenceSession.invalidateAndCancel() }
-        let usageID = usageStore?.begin(registration: registration, model: model, purpose: purpose)
+        let usageID = usageStore?.begin(registration: registration, model: model, purpose: purpose, effort: effort)
         do {
         #if DEBUG
         let streamClock=ProcessInfo.processInfo.systemUptime

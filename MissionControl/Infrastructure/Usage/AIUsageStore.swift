@@ -45,8 +45,9 @@ import SwiftData
         // A failed conversion keeps the old record as the source of truth and is tried again before the next save.
         do { try convert(now: now) } catch { self.error = "Saved usage could not be moved to its new format. Its original record is preserved; new calls are not being counted." }
     }
-    @discardableResult func begin(registration: String, model: String, purpose: AIRequestPurpose, now: Date = .now) -> UUID? {
-        let value = AIUsageRecord(registration: registration, model: AIUsageRules.modelLabel(model), purpose: purpose, started: now)
+    @discardableResult func begin(registration: String, model: String, purpose: AIRequestPurpose, effort: String? = nil, now: Date = .now) -> UUID? {
+        var value = AIUsageRecord(registration: registration, model: AIUsageRules.modelLabel(model), purpose: purpose, started: now)
+        value.effort = effort.flatMap { AIUsageRules.efforts.contains($0) ? $0 : nil }
         guard AIUsageRules.valid(value) else { return nil }
         return change(now: now) { $0.records.append(value) } ? value.id : nil
     }
