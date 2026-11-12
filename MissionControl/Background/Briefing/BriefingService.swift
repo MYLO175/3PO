@@ -199,6 +199,18 @@ import EventKit
         try LocalRecordRepository(container: container).save(state, key: "dailyBriefings")
     }
     func cancel() { task?.cancel() }
+    /// Set when the last automatic check kept the saved brief because nothing changed.
+    private(set) var unchangedNote:String?
+    /// When 3PO last came to the front; an old brief may then refresh if something changed.
+    @ObservationIgnored private(set) var lastOpened:Date?
+    func noteOpened(_ now:Date = .now) {lastOpened=now}
+    /// No-AI check used by the heartbeat: has a set brief time passed since the last write or unchanged check?
+    func refreshDue(_ model:DashboardModel,now:Date = .now)->Bool {
+        let registration=model.inference.activeID
+        let written=state.updatedBriefs?[registration].flatMap{$0.day == BriefingRules.day(now) ? $0.created : nil}
+        let last=[written,state.refreshChecked?[registration]].compactMap{$0}.max()
+        return BriefingRules.refreshDue(last:last,now:now,opened:lastOpened)
+    }
     func check(_ model: DashboardModel, manual: Bool = false, live requestedUpdate: Bool = false, heartbeatID:String? = nil, mailReview:MailReviewScope? = nil, whatsappReady:Bool = true,heartbeatRequest:HeartbeatChildRequest? = nil) {
         let heartbeat=heartbeatID != nil,heartbeatControls=model.heartbeat.controlsRevision
         if heartbeat {
@@ -218,7 +230,7 @@ import EventKit
         guard !backgroundBusy(model) || (heartbeat && model.heartbeat.busy && !model.emailSummaries.busy && !model.proactive.busy && !model.sourceLearning.busy && !model.nativeSourceLearning.busy && !model.memoryMaintenance.busy && !model.memoryLearning.busy && !model.lifeOrganisation.busy && !model.projectPlacement.busy) else { if manual { error="Background work is running. Use Update brief to wait for it." };return }
         // requestAllowed admits only manual and heartbeat runs; a manual run makes the day's morning record once.
         guard live || !completed.contains(day) else { return }
-        error = nil; busy = true;phase="Reading your current sources…"
+        error = nil; busy = true;phase="Reading your current sources…";unchangedNote=nil
         let morning = morningAnchor(model)
         let registration = model.inference.activeID, selectedModel = model.inference.selectedModel, preferences = model.featureInstruction(.assistant, registration: model.inference.activeID).text
         let chore=model.inference.choice(for:.brief,main:selectedModel)
@@ -398,6 +410,19 @@ import EventKit
                 try Task.checkCancellation()
                 try await validateNative()
                 try validatePreparation()
+                // Same material as the saved brief: keep it, send nothing (12 November).
+                // A manual run always rewrites; a partial recovery pass never counts as unchanged.
+                let material=BriefingRules.materialFingerprint(input,extras:[writingPrompt.text,preferences,chore.model,chore.effort,capturedReviewPolicy.revision,scope(model)])
+                if heartbeat,!manual,recovery.omittedKinds.isEmpty,var saved=state.updatedBriefs?[registration],saved.day == day,saved.materialFingerprint == material,usable(saved,model:model) {
+                    try validateMessages()
+                    let previous=state
+                    saved.heartbeatID=heartbeatID
+                    state.updatedBriefs?[registration]=saved
+                    var checked=state.refreshChecked ?? [:];checked[registration] = .now;state.refreshChecked=checked
+                    do { try save() } catch { state = previous; throw error }
+                    unchangedNote="Nothing the brief uses has changed; kept the current brief without an AI request."
+                    return
+                }
                 // Source collection can take time. Supply the current local period immediately before inference.
                 input.merge(BriefingRules.clockInput(.now,calendar:calendar)) { _,new in new }
                 try validateMessages()
@@ -434,9 +459,11 @@ import EventKit
                 try validateMessages()
                 let response=try BriefingRules.completedJSON(result.calls.map{($0.namespace,$0.name,$0.arguments)})
                 let items = try BriefingRules.decode(response, allowedSources: Set(sources.map(\.id)))
-                let record = DailyBriefing(id: registration + ":" + day + ":" + UUID().uuidString, registration: registration, day: day, created: .now, items: items, sources: sources, coverage: coverage, sourceScope:scope(model), message:try BriefingRules.message(response),morningID:live ? morning?.id : nil,heartbeatID:heartbeatID,widgetOnly:live && morning == nil,memoryDependencies:memoryCapture.dependencies,whatsappDependencies:whatsappDependencies,reviewAcknowledgementRevision:acknowledgementRevision,reviewAcknowledgementReceipts:acknowledgementContext.map(ReviewAcknowledgementReceipt.init),emailResolutionReceipts:resolutionReceipts,contextPageDependencies:memoryCapture.contextPageDependencies,reviewPolicy:.init(capturedReviewPolicy))
+                var record = DailyBriefing(id: registration + ":" + day + ":" + UUID().uuidString, registration: registration, day: day, created: .now, items: items, sources: sources, coverage: coverage, sourceScope:scope(model), message:try BriefingRules.message(response),morningID:live ? morning?.id : nil,heartbeatID:heartbeatID,widgetOnly:live && morning == nil,memoryDependencies:memoryCapture.dependencies,whatsappDependencies:whatsappDependencies,reviewAcknowledgementRevision:acknowledgementRevision,reviewAcknowledgementReceipts:acknowledgementContext.map(ReviewAcknowledgementReceipt.init),emailResolutionReceipts:resolutionReceipts,contextPageDependencies:memoryCapture.contextPageDependencies,reviewPolicy:.init(capturedReviewPolicy))
+                if recovery.omittedKinds.isEmpty {record.materialFingerprint=material}
                 let question=heartbeat ? try BriefingRules.reviewQuestion(response,snapshot:record) : nil
                 let previous = state
+                if live {var checked=state.refreshChecked ?? [:];checked[registration] = .now;state.refreshChecked=checked}
                 if let question,BriefingRules.unreportedQuestion(question,prior:state.reviewQuestions ?? []) {
                     let questions=(state.reviewQuestions ?? [])+[question]
                     state.reviewQuestions=questions.filter{!$0.dismissed && !$0.answered}+Array(questions.filter{$0.dismissed || $0.answered}.suffix(40))

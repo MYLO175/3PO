@@ -96,6 +96,8 @@ struct DailyBriefing: Codable, Identifiable {
     var emailResolutionReceipts:[BriefingResolutionReceipt]? = nil
     var contextPageDependencies:[String:String]? = nil
     var reviewPolicy:ReviewPolicyReference? = nil
+    /// Hash of everything this brief was written from, without clocks or coverage wording.
+    var materialFingerprint:String? = nil
 }
 struct BriefingState: Codable {
     var records: [DailyBriefing] = []
@@ -104,6 +106,8 @@ struct BriefingState: Codable {
     var reviewQuestions:[BriefingQuestion]? = nil
     var writingPrompts:[String:String]? = nil
     var writingPromptRevisions:[String:UUID]? = nil
+    /// When the automatic brief was last written or found unchanged, per registration.
+    var refreshChecked:[String:Date]? = nil
     func writingPrompt(_ registration:String)->BriefWritingPrompt {
         .init(registration:registration,text:writingPrompts?[registration] ?? BriefingRules.defaultWritingPrompt,revision:writingPromptRevisions?[registration])
     }
@@ -189,6 +193,34 @@ enum BriefingRules {
     }
     static func greeting(_ now: Date, calendar: Calendar = .current) -> String {
         "Good \(period(now,calendar:calendar))."
+    }
+    /// Set times for the automatic brief (12 November), minutes after local midnight.
+    /// Placeholder choice until the human confirms: 07:00, 12:00 and 17:00.
+    static let refreshMinutes = [7*60,12*60,17*60]
+    /// Opening 3PO refreshes a brief this old, if something changed.
+    static let openedRefreshAge:TimeInterval = 3*3600
+    /// Due when a set time has passed since the last write or unchanged check, or when
+    /// the app was opened after that check and the check is old. Never by the hour.
+    static func refreshDue(last:Date?,now:Date,opened:Date? = nil,calendar:Calendar = .current,times:[Int] = refreshMinutes)->Bool {
+        guard let last else {return true}
+        let start=calendar.startOfDay(for:now)
+        if times.contains(where:{minutes in
+            guard let time=calendar.date(byAdding:.minute,value:minutes,to:start) else {return false}
+            return time <= now && last < time
+        }) {return true}
+        if let opened,opened > last,opened <= now,now.timeIntervalSince(last) >= openedRefreshAge {return true}
+        return false
+    }
+    /// The brief's input without what changes although nothing happened: the clock,
+    /// the greeting, coverage wording and the forecast's fetch time. Two equal
+    /// fingerprints mean a new brief would be written from the same material.
+    static func materialFingerprint(_ input:[String:Any],extras:[String])->String {
+        var material=input
+        for key in ["now","greeting","coverage","calendarCoverage","reminderCoverage","whatsappCoverage","sourceCollectionCoverage","communicationStatus","earlierBrief","reviewQuestions","reviewInbox"] {material[key]=nil}
+        if var weather=material["localWeather"] as? [String:Any] {weather["fetched"]=nil;weather["status"]=nil;material["localWeather"]=weather}
+        var data=(try? JSONSerialization.data(withJSONObject:material,options:[.sortedKeys])) ?? Data()
+        data.append(Data(("\n"+extras.joined(separator:"\n")).utf8))
+        return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
     }
     static func clockInput(_ now: Date, calendar: Calendar = .current) -> [String:String] {
         ["now":DateRules.localTimestamp(now,calendar:calendar),"timezone":calendar.timeZone.identifier,

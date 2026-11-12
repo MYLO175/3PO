@@ -258,6 +258,27 @@ import Foundation
             ("Keep `print(calendar_4)` as code.","Keep `print(calendar_4)` as code.")
         ]
         for (raw,expected) in examples {precondition(PAProse.display(raw) == expected,"Source-reference presentation must preserve readable prose, Markdown, links and code");precondition(PAProse.display(expected) == expected,"Presentation must be idempotent")}
+        // Set times and unchanged material (12 November).
+        var utc=Calendar(identifier:.gregorian);utc.timeZone=TimeZone(identifier:"UTC")!
+        func at(_ hour:Int,_ minute:Int = 0)->Date {utc.date(from:DateComponents(year:2026,month:11,day:12,hour:hour,minute:minute))!}
+        precondition(BriefingRules.refreshDue(last:nil,now:at(3),calendar:utc),"No brief yet is due")
+        precondition(!BriefingRules.refreshDue(last:at(7,5),now:at(11,59),calendar:utc),"Not due by the hour")
+        precondition(BriefingRules.refreshDue(last:at(7,5),now:at(12),calendar:utc),"Due once the next set time passes")
+        precondition(!BriefingRules.refreshDue(last:at(12,1),now:at(16,30),calendar:utc))
+        precondition(BriefingRules.refreshDue(last:at(12,1),now:at(17,20),calendar:utc) && !BriefingRules.refreshDue(last:at(17,21),now:at(23,50),calendar:utc))
+        precondition(BriefingRules.refreshDue(last:at(23).addingTimeInterval(-86400),now:at(7),calendar:utc) && !BriefingRules.refreshDue(last:at(23).addingTimeInterval(-86400),now:at(6,59),calendar:utc),"Yesterday's brief waits for the morning time")
+        precondition(BriefingRules.refreshDue(last:at(7,5),now:at(10,30),opened:at(10,29),calendar:utc),"Opening 3PO with an old brief is due")
+        precondition(!BriefingRules.refreshDue(last:at(7,5),now:at(9),opened:at(8,59),calendar:utc) && !BriefingRules.refreshDue(last:at(7,5),now:at(10,30),opened:at(7),calendar:utc),"A recent brief, or an opening before it, is not due")
+        let briefInput:[String:Any]=["now":"2026-11-12T12:00:00+00:00","greeting":"Good afternoon.","dayPeriod":"afternoon","localDay":"2026-11-12","coverage":"0 outdated assessments withheld.","calendar":[["id":"calendar_0","title":"Fictional seminar","start":"2026-11-12T15:00:00+00:00"]],"emailSummaries":[["id":"mail_0","subject":"Fictional form","summary":"Return the form by Friday."]],"localWeather":["status":"Recent forecast","fetched":"2026-11-12T11:40:00Z","days":[["date":"2026-11-12","conditions":"Rain"]]] as [String:Any]]
+        let briefMaterial=BriefingRules.materialFingerprint(briefInput,extras:["prompt","model"])
+        var laterInput=briefInput;laterInput["now"]="2026-11-12T12:55:00+00:00";laterInput["coverage"]="1 outdated assessments withheld.";laterInput["localWeather"]=["status":"Cached forecast; may be stale","fetched":"2026-11-12T12:40:00Z","days":[["date":"2026-11-12","conditions":"Rain"]]] as [String:Any]
+        precondition(BriefingRules.materialFingerprint(laterInput,extras:["prompt","model"]) == briefMaterial,"The clock, coverage wording and a re-fetched identical forecast are not changes")
+        var newMail=briefInput;newMail["emailSummaries"]=[["id":"mail_0","subject":"Fictional form","summary":"Return the form by Friday."],["id":"mail_1","subject":"Fictional room change","summary":"Seminar moved."]]
+        var movedEvent=briefInput;movedEvent["calendar"]=[["id":"calendar_0","title":"Fictional seminar","start":"2026-11-12T16:00:00+00:00"]]
+        var newWeather=briefInput;newWeather["localWeather"]=["status":"Recent forecast","fetched":"2026-11-12T11:40:00Z","days":[["date":"2026-11-12","conditions":"Sunny"]]] as [String:Any]
+        var evening=briefInput;evening["dayPeriod"]="evening"
+        for (changed,name) in [(newMail,"a new email"),(movedEvent,"a moved event"),(newWeather,"a changed forecast"),(evening,"a new part of the day")] {precondition(BriefingRules.materialFingerprint(changed,extras:["prompt","model"]) != briefMaterial,"\(name) is a change")}
+        precondition(BriefingRules.materialFingerprint(briefInput,extras:["edited prompt","model"]) != briefMaterial,"An edited writing prompt is a change")
         for kind in ["calendar","reminder","mail","weather","whatsapp","memory","workspace","resolved"] {precondition(PAProse.display("Readable sentence. ["+kind+"_19]") == "Readable sentence.")}
         print("PASS source-reference presentation: eight source families, grouped citations, readable bare labels, punctuation, Unicode, Markdown/link/code preservation and idempotence; no stored records changed.")
     }
