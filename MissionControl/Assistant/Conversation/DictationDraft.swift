@@ -44,9 +44,11 @@ struct DictationDraft: Equatable {
 
     /// Joins dictated words onto existing text with one space, none before punctuation.
     static func join(_ text: String, _ words: String) -> String {
-        let words = String(words.drop(while: { $0 == " " || $0 == "\t" }))
-        guard !words.isEmpty else { return text }
+        var words = String(words.drop(while: { $0 == " " || $0 == "\t" }))
         guard let last = text.last else { return words }
+        // A phrase that starts with the mark the last one ended on ("on?" then "? Hello") keeps one.
+        if let first = words.first, first == last, ".,;:!?".contains(first) { words.removeFirst(); words = String(words.drop(while: { $0 == " " })) }
+        guard !words.isEmpty else { return text }
         if last.isWhitespace || ".,;:!?)…".contains(words.first!) { return text + words }
         return text + " " + words
     }

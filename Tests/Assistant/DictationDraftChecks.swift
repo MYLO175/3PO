@@ -23,6 +23,9 @@ import Foundation
         expect(state.receive(" there", final: true), "Hello there", "no double space")
         expect(DictationDraft.join("Hi", ", Alex"), "Hi, Alex", "no space before punctuation")
         expect(DictationDraft.join("Line\n", "next"), "Line\nnext", "after newline")
+        expect(DictationDraft.join("What's going on?", "? Hello"), "What's going on? Hello", "no doubled question mark")
+        expect(DictationDraft.join("Done.", "."), "Done.", "lone repeated full stop dropped")
+        expect(DictationDraft.join("", " Hi"), "Hi", "empty box")
 
         // The human fixes an earlier word while a phrase is still being heard.
         state = DictationDraft(draft: "")

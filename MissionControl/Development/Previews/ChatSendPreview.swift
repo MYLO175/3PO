@@ -115,7 +115,8 @@ struct ChatSendPreview: View {
                 composer.insertText(word + " ", replacementRange: composer.selectedRange())
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(400))
+            if send == 1 { capture("1-typed") } // The wrapped message box before sending.
             composer.insertNewline(nil)
             try? await Task.sleep(for: .milliseconds(350))
             capture("\(send)a-replying")

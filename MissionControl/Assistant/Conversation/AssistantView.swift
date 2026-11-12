@@ -186,6 +186,11 @@ struct AssistantPanel: View {
     private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty && attachedDocuments.isEmpty }
     @State private var imageError:String?
     @State private var composerHeight:CGFloat=22
+    /// The message box has wrapped onto more than one line, so mic and send sit underneath the text.
+    @State private var composerExpanded=false
+    @Namespace private var composerSpace
+    /// A single line measures about 22 points; anything taller has wrapped.
+    private static let singleLineLimit: CGFloat = 28
     private func pasteImage(_ board:NSPasteboard) { attachImages { try assistant.images.paste(board,registration:$0) } }
     /// Pasted and dropped images go through the same limits, errors and draft save.
     private func attachImages(_ load:(String) throws->[ChatImageAttachment]) {
@@ -349,6 +354,22 @@ struct AssistantPanel: View {
     }
     /// A single line of the message field plus its padding.
     private let composerRow: CGFloat = 34
+    private var composerMic: some View {
+        DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow)
+            .disabled(widgetID != nil && !assistant.drafts.writable)
+            .matchedGeometryEffect(id:"composer-mic",in:composerSpace)
+    }
+    private var composerSend: some View {
+        let stopping = sendingHere && composerEmpty
+        return Button { if stopping { assistant.cancel() } else { sendFromButton() } } label: {
+            Image(systemName:stopping ? "stop.fill" : "arrow.up").font(.system(size:13,weight:.bold))
+                .frame(width:30,height:30).foregroundStyle(palette[.widget]).background(palette[.accent],in:Circle())
+        }.buttonStyle(.plain).frame(height:composerRow)
+            .help(stopping ? "Stop" : assistant.busy ? "Queue this message" : "Send")
+            .accessibilityLabel(stopping ? "Stop" : assistant.busy ? "Queue" : "Send")
+            .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
+            .matchedGeometryEffect(id:"composer-send",in:composerSpace)
+    }
     @Environment(\.widgetLayout) private var layout
     /// Two-row sizes keep the message box and show the latest reply above it, as much as fits.
     private func latestReply(_ turn: AssistantTurn?) -> some View {
@@ -598,27 +619,32 @@ struct AssistantPanel: View {
                     }
                 }.frame(height:88)
             }
+            // One line: mic, text and send share a pill. Once the text wraps, the text takes the full
+            // width and mic and send move to a row underneath, until the box is empty again.
+            // The editor keeps its place in the tree either way, so focus and Undo survive the change.
+            VStack(alignment:.leading,spacing:0) {
             HStack(alignment:.bottom,spacing:6) {
                 // Mic and send share the single-line field's height, so they sit centred on the text.
-                DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow).disabled(widgetID != nil && !assistant.drafts.writable)
+                if !composerExpanded { composerMic }
                 ZStack(alignment:.topLeading) {
                     if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : dictation.preparing ? "Starting dictation…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
                     PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:composerScope,enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:submitFromKeyboard,cancel:{ guard dictation.active else { return false }; cancelDictation(); return true })
                         .frame(height:composerHeight)
-                }.padding(.vertical,6)
-                let stopping = sendingHere && composerEmpty
-                Button { if stopping { assistant.cancel() } else { sendFromButton() } } label: {
-                    Image(systemName:stopping ? "stop.fill" : "arrow.up").font(.system(size:13,weight:.bold))
-                        .frame(width:30,height:30).foregroundStyle(palette[.widget]).background(palette[.accent],in:Circle())
-                }.buttonStyle(.plain).frame(height:composerRow)
-                    .help(stopping ? "Stop" : assistant.busy ? "Queue this message" : "Send")
-                    .accessibilityLabel(stopping ? "Stop" : assistant.busy ? "Queue" : "Send")
-                    .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
+                }.padding(.top,composerExpanded ? 10 : 6).padding(.bottom,composerExpanded ? 0 : 6).padding(.horizontal,composerExpanded ? 8 : 0)
+                if !composerExpanded { composerSend }
+            }
+            if composerExpanded {
+                HStack(spacing:6) { composerMic; Spacer(minLength:0); composerSend }
+            }
             }
             .padding(.horizontal,6).padding(.vertical,4)
+            .animation(motionReduced ? nil : .smooth(duration:0.22), value:composerExpanded)
             // The shadow belongs to the box's background, so typing and the caret don't redraw it.
-            .background { RoundedRectangle(cornerRadius:21,style:.continuous).fill(palette[.input]).shadow(color:.black.opacity(0.06),radius:8,y:3) }
-            .overlay(RoundedRectangle(cornerRadius:21,style:.continuous).strokeBorder(palette[.text].opacity(composerFocused ? 0.18 : 0.1)))
+            .background { RoundedRectangle(cornerRadius:composerExpanded ? 18 : 21,style:.continuous).fill(palette[.input]).shadow(color:.black.opacity(0.06),radius:8,y:3) }
+            .overlay(RoundedRectangle(cornerRadius:composerExpanded ? 18 : 21,style:.continuous).strokeBorder(palette[.text].opacity(composerFocused ? 0.18 : 0.1)))
+            .onChange(of:composerHeight) { _,height in if height > Self.singleLineLimit && !composerExpanded { composerExpanded = true } }
+            .onChange(of:draft.wrappedValue.isEmpty) { _,empty in if empty { composerExpanded = false } }
+            .onChange(of:composerScope) { composerExpanded = composerHeight > Self.singleLineLimit && !draft.wrappedValue.isEmpty }
             if let note = dictation.note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
             if errorHere && assistant.error?.contains("Choose the specific target") == true {
                 Picker("Specific action target", selection: $model.assistantActions.selectedTarget) {
