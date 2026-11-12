@@ -36,18 +36,31 @@ enum ClaudeAPIRequest {
     /// the next round resends the same transcript plus results. A one-off job (an email
     /// check, a brief, a typed result) never reuses its tail, so writing it to the cache
     /// would only cost more.
-    static func body(model: String, effort: String, system: String, content: [[String: Any]], tools: [[String: Any]], cacheTail: Bool) throws -> [String: Any] {
+    ///
+    /// The system breakpoint is a five-minute cache write at 1.25x input. It pays back only
+    /// when another request with the same tools and system prompt follows inside five
+    /// minutes (`cachesSystem`); otherwise `cacheSystem` is false and nothing is written.
+    static func body(model: String, effort: String, system: String, content: [[String: Any]], tools: [[String: Any]], cacheTail: Bool, cacheSystem: Bool = true) throws -> [String: Any] {
         guard PAReasoningEffort(rawValue: effort) != nil else { throw Failure.invalidEffort }
         let cache: [String: Any] = ["type": "ephemeral"]
         var blocks = content
         if cacheTail, var last = blocks.popLast() { last["cache_control"] = cache; blocks.append(last) }
         var body: [String: Any] = ["model": try apiModel(model), "max_tokens": maxTokens, "stream": true,
                                    "output_config": ["effort": effort], "messages": [["role": "user", "content": blocks]]]
-        if !system.isEmpty { body["system"] = [["type": "text", "text": system, "cache_control": cache]] }
+        if !system.isEmpty { body["system"] = [cacheSystem ? ["type": "text", "text": system, "cache_control": cache] : ["type": "text", "text": system]] }
         if !tools.isEmpty {
             body["tools"] = tools.map { ["name": $0["name"] ?? "", "description": $0["description"] ?? "", "input_schema": $0["inputSchema"] ?? ["type": "object"]] }
         }
         return body
+    }
+
+    /// Jobs whose requests repeat the same tools and system prompt within minutes (12 November):
+    /// chat and setup tool rounds, the action check that follows them, mail search, and the
+    /// email stage (several emails per run under one guide). Suggestions, the brief, learning,
+    /// organisation and placement send one request per run, and their result schema lists
+    /// that run's own IDs ahead of the system prompt, so a write there is never read back.
+    static func cachesSystem(_ purpose: AIRequestPurpose) -> Bool {
+        [.conversation, .setup, .intentCheck, .mailSearch, .emailReview, .replyDraft].contains(purpose)
     }
 
     static func request(key: String, body: [String: Any]) throws -> URLRequest {

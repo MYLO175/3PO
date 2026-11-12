@@ -71,6 +71,14 @@ private func requestChecks() throws {
     let typed = try ClaudeAPIRequest.body(model: apiModel, effort: "medium", system: single.system, content: [["type": "text", "text": "x"]], tools: round.tools, cacheTail: false)
     check(typed["tools"] != nil && ((typed["messages"] as! [[String: Any]])[0]["content"] as! [[String: Any]])[0]["cache_control"] == nil, "a typed result offers its tool without caching the tail")
     check(once["tools"] == nil && ((once["messages"] as! [[String: Any]])[0]["content"] as! [[String: Any]]).allSatisfy { $0["cache_control"] == nil }, "no tail breakpoint without tools")
+    // One-request jobs write nothing to the cache; repeating jobs keep the system breakpoint (12 November).
+    let plain = try ClaudeAPIRequest.body(model: apiModel, effort: "medium", system: single.system, content: [["type": "text", "text": "x"]], tools: round.tools, cacheTail: false, cacheSystem: false)
+    let plainJSON = String(decoding: try JSONSerialization.data(withJSONObject: plain), as: UTF8.self)
+    check((plain["system"] as! [[String: Any]])[0]["cache_control"] == nil && (plain["system"] as! [[String: Any]])[0]["text"] as? String == single.system && !plainJSON.contains("cache_control"), "a one-request job carries no cache breakpoint at all")
+    check((typed["system"] as! [[String: Any]])[0]["cache_control"] != nil, "the system breakpoint stays by default")
+    for purpose in AIRequestPurpose.allCases {
+        check(ClaudeAPIRequest.cachesSystem(purpose) == [.conversation, .setup, .intentCheck, .mailSearch, .emailReview, .replyDraft].contains(purpose), "system cache policy: " + purpose.rawValue)
+    }
     check((try? ClaudeAPIRequest.body(model: apiModel, effort: "max", system: "", content: [["type": "text", "text": "x"]], tools: [], cacheTail: false)) == nil, "unknown effort is refused")
     let bare = try ClaudeAPIRequest.body(model: apiModel, effort: "low", system: "", content: [["type": "text", "text": "x"]], tools: [], cacheTail: false)
     check(bare["system"] == nil, "an empty system prompt is omitted")

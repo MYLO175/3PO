@@ -170,7 +170,7 @@ private final class ClaudeAPINoRedirects: NSObject, URLSessionTaskDelegate {
         guard let key else { keySaved = false; throw ClaudeCodeError.message("No API key is saved on this Mac. Paste one in Settings.") }
         let registration = activeID
         let request = try ClaudeCodeTranscript.request(input: input, instructions: instructions, tools: mode == .text ? [] : tools)
-        let body = try ClaudeAPIRequest.body(model: model, effort: effort, system: request.system, content: request.message["message"].flatMap { ($0 as? [String: Any])?["content"] as? [[String: Any]] } ?? [], tools: request.tools, cacheTail: mode == .tools)
+        let body = try ClaudeAPIRequest.body(model: model, effort: effort, system: request.system, content: request.message["message"].flatMap { ($0 as? [String: Any])?["content"] as? [[String: Any]] } ?? [], tools: request.tools, cacheTail: mode == .tools, cacheSystem: ClaudeAPIRequest.cachesSystem(purpose))
         let urlRequest = try ClaudeAPIRequest.request(key: key, body: body)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil; configuration.urlCache = nil; configuration.httpShouldSetCookies = false
