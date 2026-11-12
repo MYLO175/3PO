@@ -447,10 +447,63 @@ import Foundation
         var longest=aliasTargets[0];longest.records=(0..<52).map{index in var value=worstRecord;value.reference = .init(kind:"memory",key:"long-\(index)",revision:"v1");return value}
         check(!ContextConsolidationRules.tools([longest]).isEmpty && ContextKnowledgeRules.json(ContextConsolidationRules.tools([longest])).utf8.count <= 6000, "A single maximum-capacity target retains an issuable bounded schema even with four passages per original")
         knownPageChecks(check, date: date)
+        outdatedPageChecks(check, date: date)
 
         print("Context consolidation: \(passed) checks passed; fictional records, no model/source/native requests.")
     }
     static func unseenReference() -> ContextPageReference { .init(kind: "memory", key: "previously-processed", revision: "v1") }
+    /// A slightly out-of-date page stays readable in chat beside its newer records; anything
+    /// forgotten, retired, withdrawn or disallowed keeps it hidden.
+    static func outdatedPageChecks(_ check: (Bool, String) -> Void, date: Date) {
+        func memoryRecord(_ memory: PAMemory, revision: String) -> ContextKnowledgeRecord {
+            .init(reference: .init(kind: "memory", key: memory.id.uuidString, revision: revision), title: memory.kind.rawValue, text: memory.text, date: date, memoryID: memory.id)
+        }
+        var original = PAMemory(registration: "owner", text: "The fictional dissertation is due in March.", kind: .commitment, provenance: "Fictional human")
+        var corrected = PAMemory(registration: "owner", text: "The fictional dissertation is due in April.", kind: .commitment, provenance: "Fictional human", supersedes: original.id)
+        original.supersededBy = corrected.id
+        let steady = PAMemory(registration: "owner", text: "The fictional supervisor is Dr Example.", kind: .context, provenance: "Fictional human")
+        let projectID = UUID()
+        let projectV1 = ContextKnowledgeRecord(reference: .init(kind: "project", key: projectID.uuidString, revision: "project-v1"), title: "Dissertation", text: "Notes v1", date: date, projectID: projectID)
+        var projectV2 = projectV1; projectV2.reference = .init(kind: "project", key: projectID.uuidString, revision: "project-v2"); projectV2.text = "Notes v2"
+        let human = ContextKnowledgeRecord(reference: .init(kind: "human", key: "turn-1", revision: "words-v1"), title: "Recent human conversation", text: "Fictional words", date: date)
+        let identity = ContextKnowledgeRecord(reference: .init(kind: "projectIdentity", key: projectID.uuidString, revision: "shared"), title: "Dissertation", text: "Existing project", date: date, projectID: projectID)
+        let page = [memoryRecord(original, revision: "fact-v1").reference, memoryRecord(steady, revision: "steady-v1").reference, projectV1.reference, human.reference, identity.reference]
+        let originalRecords = [memoryRecord(original, revision: "fact-v1"), memoryRecord(steady, revision: "steady-v1"), projectV1, human, identity]
+        let permitted = { (values: [PAMemory]) in Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) }) }
+        func support(_ records: [ContextKnowledgeRecord], memories: [UUID: PAMemory], allowed: @escaping (PAMemory) -> Bool = { _ in true }) -> ContextPageReadingSupport? {
+            ContextKnowledgeRules.readingSupport(page, records: records) { reference in
+                guard let id = UUID(uuidString: reference.key), let next = ContextKnowledgeRules.correctedSuccessor(of: id, memories: memories, allowed: allowed) else { return nil }
+                return records.first { $0.reference.contextKey == "memory:" + next.uuidString }
+            }
+        }
+        let exact = support(originalRecords, memories: permitted([original, corrected, steady]))
+        check(exact?.outdated == false && exact?.changes.isEmpty == true && exact?.references == page, "An unchanged page keeps its exact support and no change label")
+        let afterCorrection = [memoryRecord(corrected, revision: "fact-v2"), memoryRecord(steady, revision: "steady-v1"), projectV1, human, identity]
+        let correctedSupport = support(afterCorrection, memories: permitted([original, corrected, steady]))
+        check(correctedSupport?.outdated == true && correctedSupport?.changes.map(\.memoryID) == [corrected.id], "A page whose fact was corrected stays readable with the correction as a newer change")
+        check(correctedSupport.map { ContextKnowledgeRules.current($0.references, records: afterCorrection) } == true && correctedSupport?.references.contains(where: { $0.key == original.id.uuidString }) == false, "An outdated page depends only on current versions, so its read receipt stays valid")
+        let afterEdit = [memoryRecord(original, revision: "fact-v1"), memoryRecord(steady, revision: "steady-v1"), projectV2, human, identity]
+        let edited = support(afterEdit, memories: permitted([original, corrected, steady]))
+        check(edited?.outdated == true && edited?.changes.first?.reference == projectV2.reference && edited?.references.contains(projectV2.reference) == true, "A project-note edit labels the page and supplies the edited project")
+        let afterForget = [memoryRecord(steady, revision: "steady-v1"), projectV1, human, identity]
+        check(support(afterForget, memories: permitted([steady])) == nil, "A forgotten cited fact keeps the page hidden")
+        check(support(afterCorrection, memories: permitted([original, steady])) == nil, "Forgetting the corrected version keeps the page hidden")
+        check(support(afterCorrection, memories: permitted([corrected, steady])) == nil, "A fact whose source permission was withdrawn (absent from permitted records) keeps the page hidden")
+        var retired = steady; retired.retiredAt = date
+        check(support([memoryRecord(original, revision: "fact-v1"), projectV1, human, identity], memories: permitted([original, corrected, retired])) == nil, "A fact retired by the human keeps the page hidden")
+        var invalidated = original; invalidated.sourceInvalidation = .accessRemoved
+        check(support(afterCorrection, memories: permitted([invalidated, corrected, steady])) == nil, "An invalidated link in the correction lineage keeps the page hidden")
+        check(support(afterCorrection, memories: permitted([original, corrected, steady]), allowed: { $0.id != corrected.id }) == nil, "A correction not allowed for this purpose keeps the page hidden")
+        var resolved = original; resolved.supersededBy = nil; resolved.resolved = date
+        check(support(afterForget, memories: permitted([resolved, steady])) == nil, "A resolved fact (not a correction) keeps the page hidden")
+        var changedHuman = human; changedHuman.reference = .init(kind: "human", key: "turn-1", revision: "words-v2")
+        check(support([memoryRecord(original, revision: "fact-v1"), memoryRecord(steady, revision: "steady-v1"), projectV1, changedHuman, identity], memories: permitted([original, corrected, steady])) == nil, "Changed human dialogue still needs an exact match")
+        var moved = identity; moved.reference = .init(kind: "projectIdentity", key: projectID.uuidString, revision: "topic-scope")
+        check(support([memoryRecord(original, revision: "fact-v1"), memoryRecord(steady, revision: "steady-v1"), projectV1, human, moved], memories: permitted([original, corrected, steady])) == nil, "A project moved to another scope still needs an exact match")
+        var loop = original; loop.supersededBy = loop.id
+        check(ContextKnowledgeRules.correctedSuccessor(of: loop.id, memories: permitted([loop]), allowed: { _ in true }) == nil, "A correction cycle never resolves")
+        check(ContextKnowledgePurpose.conversation.readsOutdatedPages && ContextKnowledgePurpose.reviewConversation.readsOutdatedPages && !ContextKnowledgePurpose.allCases.filter { ![.conversation, .reviewConversation].contains($0) }.contains(where: \.readsOutdatedPages), "Only chat reads see outdated pages; briefs, advice, email, setup and maintenance stay exact")
+    }
     /// Chat's starting list of known pages: exact IDs and titles, deterministic, capped honestly.
     static func knownPageChecks(_ check: (Bool, String) -> Void, date: Date) {
         let dissertation = ContextDirectoryEntry(id: "context-page:owner:project:diss", title: "Dissertation", about: "Project", updated: date)

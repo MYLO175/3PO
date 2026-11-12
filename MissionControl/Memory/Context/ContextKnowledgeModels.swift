@@ -8,6 +8,9 @@ enum ContextKnowledgePurpose: String, CaseIterable {
     var humanOnly: Bool { self == .email || self == .setup }
     var includesWorkingChanges: Bool { !humanOnly }
     var usesReviewGuide: Bool { [.email, .reviewConversation, .brief, .suggestions, .manualSuggestions, .heartbeatSuggestions].contains(self) }
+    /// Chat reads may show a maintained page written before some cited records changed,
+    /// labelled with those changes. Background, advice and maintenance inputs stay exact.
+    var readsOutdatedPages: Bool { self == .conversation || self == .reviewConversation }
 }
 
 enum ContextFeature: String, CaseIterable, Identifiable {
@@ -104,6 +107,13 @@ struct ContextKnowledgeRecord {
 extension ContextPageReference {
     var contextKey: String { kind + ":" + key }
 }
+/// What chat may read for a maintained page: the current versions it depends on and, when
+/// some cited records were corrected or edited after it was written, those newer records.
+struct ContextPageReadingSupport {
+    var references: [ContextPageReference]
+    var changes: [ContextKnowledgeRecord] = []
+    var outdated = false
+}
 /// One row of chat's per-request list of what 3PO knows: an exact readable ID, a human or
 /// fixed title and a generic line. Never page bodies, synopses or source wording.
 struct ContextDirectoryEntry {
@@ -145,6 +155,42 @@ enum ContextKnowledgeRules {
     static func current(_ references: [ContextPageReference], records: [ContextKnowledgeRecord]) -> Bool {
         let current = Dictionary(records.map { ($0.reference.contextKey, $0.reference.revision) }, uniquingKeysWith: { first, _ in first })
         return references.allSatisfy { current[$0.contextKey] == $0.revision }
+    }
+    /// Kinds whose newer version may stand beside an older page. Human dialogue, actions,
+    /// project identity/scope and other pages need an exact match.
+    static func updatable(_ kind: String) -> Bool { kind == "memory" || kind == "project" || kind == "whatsapp" || kind.hasPrefix("native-") }
+    /// Exact current support, or the newer records a page predates. Nil whenever any cited
+    /// record is missing for another reason: forgotten, retired, resolved, withdrawn or out of scope.
+    static func readingSupport(_ references: [ContextPageReference], records: [ContextKnowledgeRecord],
+                               correction: (ContextPageReference) -> ContextKnowledgeRecord?) -> ContextPageReadingSupport? {
+        let current = Dictionary(records.map { ($0.reference.contextKey, $0) }, uniquingKeysWith: { first, _ in first })
+        var support = ContextPageReadingSupport(references: []), kept = Set<String>(), changed = Set<String>()
+        func keep(_ reference: ContextPageReference) { if kept.insert(reference.contextKey).inserted { support.references.append(reference) } }
+        for reference in references {
+            if let record = current[reference.contextKey], record.reference.revision == reference.revision { keep(reference); continue }
+            let newer: ContextKnowledgeRecord?
+            if let record = current[reference.contextKey] { newer = updatable(reference.kind) ? record : nil }
+            else if reference.kind == "memory", let successor = correction(reference), current[successor.reference.contextKey]?.reference == successor.reference { newer = successor }
+            else { newer = nil }
+            guard let newer else { return nil }
+            support.outdated = true; keep(newer.reference)
+            if changed.insert(newer.reference.contextKey).inserted { support.changes.append(newer) }
+        }
+        support.changes.sort { $0.date == $1.date ? $0.reference.contextKey < $1.reference.contextKey : $0.date > $1.date }
+        return support
+    }
+    /// The current version a fact was corrected into, following its correction lineage.
+    /// `memories` holds only permitted records, so forgotten facts and withdrawn sources end
+    /// the walk; any invalidated, retired or disallowed link also returns nil.
+    static func correctedSuccessor(of id: UUID, memories: [UUID: PAMemory], allowed: (PAMemory) -> Bool) -> UUID? {
+        guard var cursor = memories[id], cursor.supersededBy != nil else { return nil }
+        var seen: Set<UUID> = [id]
+        while true {
+            guard cursor.sourceInvalidation == nil, cursor.retiredAt == nil, allowed(cursor) else { return nil }
+            guard let next = cursor.supersededBy else { return cursor.id }
+            guard seen.count < 32, seen.insert(next).inserted, let value = memories[next] else { return nil }
+            cursor = value
+        }
     }
     /// Chat's starting list of known pages and projects. When capped, priority and recency
     /// choose what stays; rows are then shown by title so the same state gives the same text.

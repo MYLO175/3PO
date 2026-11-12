@@ -157,7 +157,8 @@ import EventKit
             return parts.joined(separator: " · ")
         }
         var entries: [ContextDirectoryEntry] = [], listed = Set<String>()
-        for page in contextPages.pages(registration: registration) where page.kind != .instruction && contextPageEligible(page, records: records) {
+        let memories = permittedMemoryLookup(registration: registration)
+        for page in contextPages.pages(registration: registration) where page.kind != .instruction && contextPageReading(page, records: records, purpose: .conversation, memories: memories) != nil {
             let item = page.kind == .project ? UUID(uuidString: page.key).flatMap { byID[$0] } : nil
             let about = item.map(projectLine) ?? (page.kind == .overview ? "Everyday orientation" : page.owner == .human ? "Context written by you" : "Topic context")
             entries.append(.init(id: page.id, title: item?.title ?? page.title, about: about, updated: page.updated, priority: page.kind == .overview ? 0 : 1))
@@ -337,6 +338,33 @@ import EventKit
         if page.owner == .generated, page.references.isEmpty { return false }
         return ContextKnowledgeRules.current(page.references, records: records)
     }
+    /// What chat may read for a page (12 November). Exact support as before; for chat reads a
+    /// maintained page whose cited facts were corrected, or whose cited project/source records
+    /// were edited, stays readable beside those newer records. A forgotten, retired, resolved,
+    /// aged-out or withdrawn citation, a human page, every other purpose and every write check
+    /// keep the exact rule. `memories` returns this account's permitted records by ID.
+    func contextPageReading(_ page: ContextPage, records: [ContextKnowledgeRecord], purpose: ContextKnowledgePurpose,
+                            mailAccounts: Set<String>? = nil, whatsappReady: Bool = true, memories: () -> [UUID: PAMemory]) -> ContextPageReadingSupport? {
+        if contextPageEligible(page, records: records) { return .init(references: page.references) }
+        guard purpose.readsOutdatedPages, page.owner == .generated, !page.references.isEmpty, page.kind != .calendarPurpose,
+              page.registration == inference.activeID, assistant.memory.enabled,
+              page.kind != .project || records.contains(where: { $0.reference.kind == "project" && $0.reference.key == page.key }) else { return nil }
+        return ContextKnowledgeRules.readingSupport(page.references, records: records) { reference in
+            guard let id = UUID(uuidString: reference.key),
+                  let successor = ContextKnowledgeRules.correctedSuccessor(of: id, memories: memories(), allowed: {
+                      self.contextMemoryAllowed($0, purpose: purpose, mailAccounts: mailAccounts, whatsappReady: whatsappReady) }) else { return nil }
+            return records.first { $0.reference.contextKey == "memory:" + successor.uuidString }
+        }
+    }
+    func permittedMemoryLookup(registration: String) -> () -> [UUID: PAMemory] {
+        var cached: [UUID: PAMemory]?
+        return { [unowned self] in
+            if let cached { return cached }
+            let value = Dictionary(self.assistant.memory.permittedRecords.filter { $0.registration == registration }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            cached = value
+            return value
+        }
+    }
 
     /// Small directory and current changes are computed locally; browsing never creates saved projects/pages.
     func captureContextPages(registration: String, query: String?, topic: UUID? = nil, includeTopics: Bool = true,
@@ -362,7 +390,19 @@ import EventKit
         }
         let records = contextKnowledge(registration: registration, topic: topic, includeTopics: includeTopics, allowedMemoryIDs: allowedMemoryIDs, purpose: purpose, mailAccounts: mailAccounts, whatsappReady: whatsappReady)
         let navigation = everyday ? contextNavigationGuide(registration: registration, items: spaceItems, records: records) : (text: "", references: [ContextPageReference]())
-        let visible = pages.filter { $0.kind != .instruction && contextPageEligible($0, records: records) }
+        let memories = permittedMemoryLookup(registration: registration)
+        var reading: [String: ContextPageReadingSupport] = [:]
+        for page in pages where page.kind != .instruction {
+            reading[page.id] = contextPageReading(page, records: records, purpose: purpose, mailAccounts: mailAccounts, whatsappReady: whatsappReady, memories: memories)
+        }
+        let visible = pages.filter { reading[$0.id] != nil }
+        // Current support for a page; an outdated page depends on the newer records instead.
+        func support(_ page: ContextPage) -> [ContextPageReference] { reading[page.id]?.references ?? page.references }
+        func changeRows(_ page: ContextPage) -> [[String: String]] {
+            (reading[page.id]?.changes ?? []).prefix(8).map { record in
+                var row = record.input; row["text"] = String(record.text.prefix(600)); row["page"] = page.id; return row
+            }
+        }
         let checkpoint = contextPages.checkpoint(registration: registration)
         let prior = Dictionary((checkpoint?.references ?? []).map { ($0.contextKey, $0.revision) }, uniquingKeysWith: { first, _ in first })
         let selfLabel = assistant.memory.notebook(registration, topic: topic, includeTopics: includeTopics).selfLabel
@@ -392,17 +432,24 @@ import EventKit
         var supplied: [ContextPageReference] = [], suppliedPages: [ContextPage] = []
         var directoryBindings: [String: [ContextPageReference]] = [:]
         let maximumBytes = pageID == nil ? 20_000 - navigation.text.utf8.count : 32_000
-        var rows: [[String: String]] = []
+        var rows: [[String: String]] = [], pageChanges: [[String: String]] = []
         for page in selected {
             let excerpt = ContextKnowledgeRules.excerpt(page.markdown, offset: pageID == nil ? 0 : pageOffset, limit: pageID == nil ? (everyday && page.kind == .overview ? 600 : 1800) : 4000)
-            let row = ["id": page.id, "title": page.title, "markdown": excerpt.text, "updated": page.updated.ISO8601Format(), "owner": page.owner.rawValue,
+            var row = ["id": page.id, "title": page.title, "markdown": excerpt.text, "updated": page.updated.ISO8601Format(), "owner": page.owner.rawValue,
                        "offset": String(pageID == nil ? 0 : pageOffset), "nextOffset": excerpt.next.map(String.init) ?? "end", "totalCharacters": String(excerpt.total)]
+            let changes = changeRows(page)
+            if let outdated = reading[page.id], outdated.outdated { row["writtenBeforeChanges"] = "true"; row["changeCount"] = String(outdated.changes.count) }
             var candidate = payload; candidate["pages"] = rows + [row]
+            if !changes.isEmpty || !pageChanges.isEmpty { candidate["pageChanges"] = pageChanges + changes }
             guard ContextKnowledgeRules.json(candidate).utf8.count <= (pageID == nil ? 12_000 : 24_000) else { continue }
-            rows.append(row); supplied += page.references; suppliedPages.append(page)
+            rows.append(row); pageChanges += changes; supplied += support(page); suppliedPages.append(page)
             if page.owner == .human { supplied.append(.init(kind: "page", key: page.id, revision: page.revision.uuidString)) }
         }
         payload["pages"] = rows
+        if rows.contains(where: { $0["writtenBeforeChanges"] != nil }) {
+            payload["pageChanges"] = pageChanges
+            payload["pageChangeReading"] = "A page marked writtenBeforeChanges was written before the pageChanges records with its page ID were corrected, edited or updated (changeCount counts them; at most eight are shown). Those records are newer: prefer them wherever they differ from the page. A later heartbeat rewrites the page."
+        }
         payload["pageReading"] = "If nextOffset is a number, call read_context_page with that exact page ID and offset to continue. Stored pages are never truncated."
         var changes: [[String: String]] = []
         for record in working.prefix(16) {
@@ -533,17 +580,22 @@ import EventKit
             let initialChangeKeys = Set(changes.compactMap { $0["id"] })
             let initialDirectoryReferences: [ContextPageReference] = directoryBindings.values.flatMap { $0 }
             let initialDirectoryKeys = Set(initialDirectoryReferences.map(\.contextKey))
-            let initialPageReferences = suppliedPages.flatMap { page in page.references + (page.owner == .human ? [.init(kind: "page", key: page.id, revision: page.revision.uuidString)] : []) }
+            let initialPageReferences = suppliedPages.flatMap { page in support(page) + (page.owner == .human ? [.init(kind: "page", key: page.id, revision: page.revision.uuidString)] : []) }
             let initialPageKeys = Set(initialPageReferences.map(\.contextKey))
             let fixedReferences = supplied.filter { !initialChangeKeys.contains($0.contextKey) && !initialDirectoryKeys.contains($0.contextKey) && !initialPageKeys.contains($0.contextKey) }
             var directory = payload["directory"] as? [[String: String]] ?? []
             func updateRows() {
                 payload["pages"] = rows; payload["workingChanges"] = changes
+                if payload["pageChanges"] != nil {
+                    let keptPages = Set(rows.compactMap { $0["id"] })
+                    payload["pageChanges"] = pageChanges.filter { keptPages.contains($0["page"] ?? "") }
+                }
                 payload["workingChangesOmittedCount"] = max(0, working.count - changes.count)
                 if payload["directory"] != nil { payload["directory"] = directory }
             }
             updateRows()
             while ContextKnowledgeRules.json(payload).utf8.count > maximumBytes && !changes.isEmpty { changes.removeLast(); updateRows() }
+            while ContextKnowledgeRules.json(payload).utf8.count > maximumBytes && !pageChanges.isEmpty { pageChanges.removeLast(); updateRows() }
             while ContextKnowledgeRules.json(payload).utf8.count > maximumBytes,
                   let index = rows.indices.filter({ rows[$0]["markdown", default: ""].count > 160 }).max(by: { rows[$0]["markdown", default: ""].utf8.count < rows[$1]["markdown", default: ""].utf8.count }) {
                 let text = rows[index]["markdown", default: ""]
@@ -556,7 +608,7 @@ import EventKit
             while ContextKnowledgeRules.json(payload).utf8.count > maximumBytes && rows.count > 1 { rows.removeLast(); updateRows() }
             let keptPageIDs = Set(rows.compactMap { $0["id"] })
             suppliedPages.removeAll { !keptPageIDs.contains($0.id) }
-            let pageReferences = suppliedPages.flatMap { page in page.references + (page.owner == .human ? [.init(kind: "page", key: page.id, revision: page.revision.uuidString)] : []) }
+            let pageReferences = suppliedPages.flatMap { page in support(page) + (page.owner == .human ? [.init(kind: "page", key: page.id, revision: page.revision.uuidString)] : []) }
             let keptChangeKeys = Set(changes.compactMap { $0["id"] })
             let changeReferences = working.filter { keptChangeKeys.contains($0.reference.contextKey) }.map(\.reference)
             let directoryReferences = directory.flatMap { directoryBindings[$0["id"] ?? ""] ?? [] }
