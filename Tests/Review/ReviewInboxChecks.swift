@@ -134,7 +134,9 @@ import Foundation
         precondition(quiet.assessedSourceVersions?.count == 8)
         precondition(ProactiveRules.assessed(quiet,kind:"whatsapp",id:"7",revision:"v1",context:"epoch"))
         precondition(!ProactiveRules.assessed(quiet,kind:"whatsapp",id:"7",revision:"v2",context:"epoch"))
-        precondition(!ProactiveRules.assessed(quiet,kind:"whatsapp",id:"7",revision:"v1",context:"changed-native-context"))
+        precondition(ProactiveRules.assessed(quiet,kind:"whatsapp",id:"7",revision:"v1",context:"changed-native-context"),"A compared message stays compared when Calendar, memory or other mail changes")
+        let later=ProactiveRules.completing(quiet,versions:[ProactiveRules.sourceKey("whatsapp","8"):"v1"],context:"changed-native-context",limited:false,reportedKeys:[])
+        precondition(later.assessedSourceVersions?.count == 9 && ProactiveRules.assessed(later,kind:"whatsapp",id:"7",revision:"v1",context:"another"),"A changed context keeps earlier receipts")
         let restored=try JSONDecoder().decode(ProactiveState.self,from:JSONEncoder().encode(ProactiveState(accounts:["account":quiet],records:[record])))
         precondition(restored.records == [record] && restored.accounts["account"]?.assessedSourceVersions == quiet.assessedSourceVersions)
         var legacy=record;legacy.proposedChange=nil;legacy.reviewState=nil;legacy.reviewedAt=nil

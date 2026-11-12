@@ -437,6 +437,22 @@ import CoreFoundation
         let restoredReceipts=try JSONDecoder().decode(ProactiveProgress.self,from:JSONEncoder().encode(receipts))
         precondition(restoredReceipts.reviewedProposalContexts == receipts.reviewedProposalContexts)
         precondition(queuedProposals.contains{restoredReceipts.reviewedProposalContexts?[$0.id] != "c2"},"New native/source context enables reconsideration")
+        // Message-once and card re-check rules (12 November).
+        let once=ProactiveRules.completing(.init(),versions:[ProactiveRules.sourceKey("mail","m1"):"a1"],context:"monday",limited:false,reportedKeys:[])
+        precondition(ProactiveRules.assessed(once,kind:"mail",id:"m1",revision:"a1",context:"tuesday-new-memory"),"An email is compared once whatever else changes")
+        precondition(!ProactiveRules.assessed(once,kind:"mail",id:"m1",revision:"a2",context:"monday"),"A changed email or assessment is new")
+        precondition(!ProactiveRules.assessed(once,kind:"mail",id:"m2",revision:"a1",context:"monday"),"A new email is new")
+        let coverageA=ProactiveRules.coverageRevision(events:["e1:Dentist:2026-11-20","e2:Seminar:2026-11-21"],reminders:["r1:Post form:"],completed:[],projects:["p1:rev1"],scope:"s")
+        precondition(coverageA == ProactiveRules.coverageRevision(events:["e2:Seminar:2026-11-21","e1:Dentist:2026-11-20"],reminders:["r1:Post form:"],completed:[],projects:["p1:rev1"],scope:"s"),"Row order is not a change")
+        precondition(coverageA != ProactiveRules.coverageRevision(events:["e1:Dentist:2026-11-22","e2:Seminar:2026-11-21"],reminders:["r1:Post form:"],completed:[],projects:["p1:rev1"],scope:"s"),"A moved event is a change")
+        precondition(coverageA != ProactiveRules.coverageRevision(events:["e1:Dentist:2026-11-20","e2:Seminar:2026-11-21"],reminders:[],completed:["r1:Post form"],projects:["p1:rev1"],scope:"s"),"A completed reminder is a change")
+        precondition(coverageA != ProactiveRules.coverageRevision(events:["e1:Dentist:2026-11-20","e2:Seminar:2026-11-21"],reminders:["r1:Post form:"],completed:[],projects:["p1:rev2"],scope:"s"),"An edited project is a change")
+        var cardDay=ProactiveProgress();cardDay.cardCheckDay="2026-11-12"
+        precondition(!ProactiveRules.cardRecheckDue(cardDay,day:"2026-11-12",newMessages:false),"Cards alone are reconsidered at most once a day")
+        precondition(ProactiveRules.cardRecheckDue(cardDay,day:"2026-11-12",newMessages:true),"Cards ride along with a new message")
+        precondition(ProactiveRules.cardRecheckDue(cardDay,day:"2026-11-13",newMessages:false) && ProactiveRules.cardRecheckDue(cardDay,day:"2026-11-12",newMessages:false,manual:true))
+        let savedCardDay=try JSONDecoder().decode(ProactiveProgress.self,from:JSONEncoder().encode(cardDay))
+        precondition(savedCardDay.cardCheckDay == "2026-11-12")
         let pruned=ProactiveRules.recordingReconsideration(receipts,reviewed:[],active:[],context:"c1")
         precondition(pruned.reviewedProposalContexts?.isEmpty == true)
         // Exact source chronology and persistent replacement chains; no native mutation.

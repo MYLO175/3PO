@@ -210,6 +210,8 @@ struct ProactiveProgress: Codable {
     var sourceContextRevision:String? = nil
     var assessedSourceVersions:[String:String]? = nil
     var reviewedProposalContexts:[String:String]? = nil
+    /// Local day of the last pass that reconsidered waiting cards.
+    var cardCheckDay:String? = nil
     var validationIssues:[String]? = nil
     var validationEntries:[ReviewRejectedEntry]? = nil
     var validationRunID:String? = nil
@@ -704,10 +706,25 @@ enum ProactiveRules {
         return ids.allSatisfy {id in records.first{$0.id == id && $0.registration == record.registration}.map(available) ?? false}
     }
     static func sourceKey(_ kind:String,_ id:String)->String { SHA256.hash(data:Data((kind+":"+id).utf8)).map{String(format:"%02x",$0)}.joined() }
-    static func assessed(_ progress:ProactiveProgress,kind:String,id:String,revision:String,context:String)->Bool { progress.sourceContextRevision == context && progress.assessedSourceVersions?[sourceKey(kind,id)] == revision }
+    /// A message is compared once (12 November). Its receipt is its identity and revision
+    /// only: changed memory, other mail, Calendar, Reminders or Projects never make an
+    /// already compared email or WhatsApp message new again. A changed message, or a
+    /// changed assessment of it, has a new revision. `context` is recorded, not compared.
+    static func assessed(_ progress:ProactiveProgress,kind:String,id:String,revision:String,context:String)->Bool { progress.assessedSourceVersions?[sourceKey(kind,id)] == revision }
+    /// What can retire or cover a waiting card: exact Calendar, Reminders, completed
+    /// reminder and project rows. Order-independent; no clocks, memory or mail.
+    static func coverageRevision(events:[String],reminders:[String],completed:[String],projects:[String],scope:String)->String {
+        let rows=["card-coverage-v1",scope,"events"]+events.sorted()+["reminders"]+reminders.sorted()+["completed"]+completed.sorted()+["projects"]+projects.sorted()
+        return SHA256.hash(data:Data(rows.joined(separator:"\n").utf8)).map{String(format:"%02x",$0)}.joined()
+    }
+    /// Waiting cards are reconsidered beside new messages, or alone at most once a
+    /// local day when Calendar, Reminders or Projects changed since their last check.
+    static func cardRecheckDue(_ progress:ProactiveProgress,day:String,newMessages:Bool,manual:Bool = false)->Bool {
+        manual || newMessages || progress.cardCheckDay != day
+    }
     static func completing(_ progress:ProactiveProgress,versions:[String:String],context:String,limited:Bool,reportedKeys:Set<String>,sourceFailuresAttributed:Bool = true)->ProactiveProgress {
         var result=progress
-        var seen=result.sourceContextRevision == context ? result.assessedSourceVersions ?? [:] : [:]
+        var seen=result.assessedSourceVersions ?? [:]
         for (key,version) in versions where !limited && sourceFailuresAttributed { seen[key]=version }
         // Opaque identity/revision metadata only; no quotations or message contents.
         if seen.count > 2000 { seen=Dictionary(uniqueKeysWithValues:seen.sorted{$0.key < $1.key}.suffix(2000)) }

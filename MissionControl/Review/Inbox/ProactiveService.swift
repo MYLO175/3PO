@@ -209,6 +209,15 @@ struct ProactiveReviewContext {
         return DiscoveryNativeTarget.fingerprint(values+[EmailNativeEvidence.hash(guide.referenceVersions),EmailNativeEvidence.hash(instructions)])
         } }
     }
+    /// Changes only when a Calendar event, reminder, completion or project row changes.
+    func coverageRevision(_ model:DashboardModel)->String {
+        let assistant=model.assistant,registration=model.inference.activeID
+        let events=(model.paOrientation?.calendar ?? model.calendarData).events.filter{!assistant.excludedCalendars.contains($0.calendarID)}.map{$0.id+":"+$0.calendarID+":"+$0.title+":"+$0.start.ISO8601Format()+":"+$0.end.ISO8601Format()}
+        let reminders=model.reminderData.reminders.filter{!assistant.excludedLists.contains($0.listID)}.map{$0.id+":"+$0.title+":"+($0.due?.ISO8601Format() ?? "")}
+        let completed=model.completedReminders.map{$0.item.id+":"+$0.item.title}
+        let projects=assistant.projects.items(registration,includeTopics:true).map{$0.id.uuidString+":"+$0.revision.uuidString}
+        return ProactiveRules.coverageRevision(events:events,reminders:reminders,completed:completed,projects:projects,scope:scope(model))
+    }
     /// Historical cards may be reconsidered without reusing their old interpretation
     /// as current advice. Account/source choices and uncertain operation claims still apply.
     func earlierCandidates(_ model:DashboardModel,mailReview:MailReviewScope?,whatsappReady:Bool)->[PADiscovery] {
@@ -224,10 +233,12 @@ struct ProactiveReviewContext {
         model.emailSummaries.withSharedAssessmentContext(model) {
         let registration=model.inference.activeID,progress=state.accounts[registration] ?? .init(),context=contextRevision(model,mailAccounts:mailReview?.accountIDs,whatsappReady:whatsappReady)
         if model.emailSummaries.enabled && model.emailSummaries.highlights(model,use:.heartbeatSuggestions,mailAccounts:mailReview?.accountIDs,whatsappReady:whatsappReady).contains(where:{message,summary in (mailAccountID == nil || message.accountID == mailAccountID) && canCompareEmail(message,summary,model:model,mailReview:mailReview) && model.emailSummaries.reviewPermitted(message,model:model,scope:mailReview) && summary.fingerprint == EmailSummary.fingerprint(message) && !summary.evidence.isEmpty && EmailHighlightRules.suggestionSource(summary,replied:message.replied,heartbeat:true) && EmailReviewRules.eligibleForComparison(summary,message:message,heartbeat:true,now:.now) && !ProactiveRules.assessed(progress,kind:"mail",id:message.id,revision:summary.adviceRevision(replied:message.replied),context:context)}) {return true}
-        if mailAccountID == nil,earlierCandidates(model,mailReview:mailReview,whatsappReady:whatsappReady).contains(where:{progress.reviewedProposalContexts?[$0.id] != context}) {return true}
         let access=model.whatsapp.access(for:registration)
-        guard mailAccountID == nil,whatsappReady,access.enabled,access.includeInSuggestions == true || model.heartbeat.whatsappEnabled else {return false}
-        return SourceContextRules.recent(model.whatsapp.messages,chats:model.whatsapp.chats,allowed:access.chats,now:.now).contains{!ProactiveRules.assessed(progress,kind:"whatsapp",id:$0.id,revision:$0.revision,context:context)}
+        if mailAccountID == nil,whatsappReady,access.enabled,access.includeInSuggestions == true || model.heartbeat.whatsappEnabled,SourceContextRules.recent(model.whatsapp.messages,chats:model.whatsapp.chats,allowed:access.chats,now:.now).contains(where:{!ProactiveRules.assessed(progress,kind:"whatsapp",id:$0.id,revision:$0.revision,context:context)}) {return true}
+        // Cards alone: only after a Calendar, Reminders or Projects change, once a day.
+        guard mailAccountID == nil,ProactiveRules.cardRecheckDue(progress,day:BriefingRules.day(.now),newMessages:false) else {return false}
+        let coverage=coverageRevision(model)
+        return earlierCandidates(model,mailReview:mailReview,whatsappReady:whatsappReady).contains(where:{progress.reviewedProposalContexts?[$0.id] != coverage})
         }
     }
     private func canCompareEmail(_ message:MailMessage,_ summary:EmailSummary,model:DashboardModel,mailReview:MailReviewScope?)->Bool {
@@ -276,7 +287,10 @@ struct ProactiveReviewContext {
         let waScope=model.whatsapp.scope(for:registration,purpose:.suggestions),waAccess=model.whatsapp.access(for:registration)
         let waRecent=SourceContextRules.recent(model.whatsapp.messages,chats:model.whatsapp.chats,allowed:waAccess.chats,now:now).filter { message in !ProactiveRules.assessed(progress,kind:"whatsapp",id:message.id,revision:message.revision,context:context) }
         let whatsapp=waAccess.enabled && !waScope.linkedIdentity.isEmpty && (!heartbeat || heartbeatWhatsAppReady) && ProactiveRules.whatsappReviewEnabled(manual:manual,heartbeat:heartbeat,suggestions:waAccess.includeInSuggestions == true,heartbeatSource:model.heartbeat.whatsappEnabled) ? SourceContextRules.batch(waRecent,progress:.init()) : []
-        let reconsider=earlierCandidates(model,mailReview:mailReview,whatsappReady:memoryWhatsAppReady).filter{progress.reviewedProposalContexts?[$0.id] != context}
+        // New messages always run. Waiting cards ride along, or run alone once a day
+        // after a Calendar, Reminders or Projects change.
+        var coverage=coverageRevision(model)
+        let reconsider=ProactiveRules.cardRecheckDue(progress,day:day,newMessages:!emails.isEmpty || !whatsapp.isEmpty,manual:manual) ? earlierCandidates(model,mailReview:mailReview,whatsappReady:memoryWhatsAppReady).filter{progress.reviewedProposalContexts?[$0.id] != coverage} : []
         guard !emails.isEmpty || !whatsapp.isEmpty || !reconsider.isEmpty else { return }
         let heartbeatRevision=model.heartbeat.controlsRevision
         let memoryUseRevision=assistant.memory.useRevision
@@ -351,6 +365,7 @@ struct ProactiveReviewContext {
                 // Only this fresh successful completion read can support an addressed association.
                 if !heartbeat {model.completedReminders=completed;model.completedReminderHealth = completionError.map{.init(error:$0)} ?? .init(lastSuccess:.now)}
                 context=contextRevision(model,mailAccounts:mailReview?.accountIDs,whatsappReady:memoryWhatsAppReady)
+                coverage=coverageRevision(model)
                 let candidates = emails.enumerated().map { DiscoveryCandidate(alias:"mail_\($0.offset)",mailID:$0.element.0.id,evidence:$0.element.1.evidence,followUpEvidence:$0.element.1.followUpEvidence ?? "",actionEvidence:$0.element.1.actionEvidence ?? [],sourceRevision:$0.element.1.fingerprint,sourceAssessmentRevision:$0.element.1.adviceRevision(replied:$0.element.0.replied),sourceDate:$0.element.0.received,sourceContentVersion:EmailSummary.sourceVersion($0.element.0,$0.element.1)) } + whatsapp.enumerated().map { DiscoveryCandidate(alias:"wa_\($0.offset)",mailID:$0.element.id,evidence:"",followUpEvidence:"",actionEvidence:ProactiveRules.whatsappQuotes($0.element.text),sourceKind:"whatsapp",sourceChatID:$0.element.chatID,sourceMessageID:$0.element.itemID,sourceIdentity:waScope.linkedIdentity,sourceRevision:$0.element.revision,sourceLabel:$0.element.chatName,sourceText:$0.element.text,sourceDate:$0.element.date) }
                 let recovered=ProactiveRules.recoveringPreparedMail(progress,candidates:candidates,prior:state.records,registration:registration)
                 if recovered.preparedMailVersions != progress.preparedMailVersions {
@@ -362,7 +377,7 @@ struct ProactiveReviewContext {
                 for (index,item) in tasks.prefix(120).enumerated() { targets["reminder_\(index)"]=DiscoveryNativeTarget.reminder(item) }
                 let eligibleEarlier=earlierCandidates(model,mailReview:mailReview,whatsappReady:memoryWhatsAppReady)
                 // Unchanged cards receive no new inference. Continue larger queues in bounded batches.
-                let earlierRecords=ProactiveRules.reconsiderationBatch(eligibleEarlier,progress:progress,context:context,sources:candidates)
+                let earlierRecords=ProactiveRules.reconsiderationBatch(eligibleEarlier,progress:progress,context:coverage,sources:candidates)
                 let earlier=Dictionary(uniqueKeysWithValues:earlierRecords.enumerated().map{("review_\($0.offset)",$0.element)})
                 let replaceableAliases=Set(earlier.filter{self.reviewEvidenceAvailable($0.value.id,model:model)}.keys)
                 let earlierWhatsApp=ProactiveRules.whatsappDependencies(model.whatsapp.messages,chats:Set(earlier.values.filter{$0.sourceKind == "whatsapp"}.compactMap(\.sourceChatID)),identity:waScope.linkedIdentity)
@@ -625,7 +640,8 @@ struct ProactiveReviewContext {
                 let limited=attention.limited
                 progress=ProactiveRules.recordingPreparedMail(progress,candidates:candidates,proposals:decoded,failedSources:failedSources,limited:limited)
                 progress=ProactiveRules.completing(progress,versions:versions.filter{key,_ in !candidates.contains{failedSources.contains($0.alias) && ProactiveRules.sourceKey($0.sourceKind ?? "mail",$0.mailID) == key}},context:context,limited:limited,reportedKeys:reported,sourceFailuresAttributed:failedSources.isSubset(of:Set(candidates.map(\.alias))))
-                progress=ProactiveRules.recordingReconsideration(progress,reviewed:currentIssued.filter{alias,record in !failedReviews.contains(alias) && !candidates.contains{candidate in failedSources.contains(candidate.alias) && candidate.mailID == record.mailID}}.map(\.value),active:state.records.filter{$0.registration == registration},context:context)
+                progress=ProactiveRules.recordingReconsideration(progress,reviewed:currentIssued.filter{alias,record in !failedReviews.contains(alias) && !candidates.contains{candidate in failedSources.contains(candidate.alias) && candidate.mailID == record.mailID}}.map(\.value),active:state.records.filter{$0.registration == registration},context:coverage)
+                progress.cardCheckDay=day
                 progress.validationIssues=issues.isEmpty ? nil : Array(issues.prefix(12))
                 progress.validationEntries=entries.isEmpty ? nil : Array(entries.prefix(12))
                 progress.validationRunID=heartbeatRequest?.runID
