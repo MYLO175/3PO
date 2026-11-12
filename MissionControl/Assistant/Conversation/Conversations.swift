@@ -36,6 +36,9 @@ struct AssistantTurn: Codable, Identifiable, Equatable {
     /// Dropped documents, by reference only. Their text is untrusted data kept apart from `content`,
     /// so it is never the human's words for intent checks, memory evidence or replayed history.
     var documents:[ChatDocumentAttachment]? = nil
+    /// Receipts for instructions the human told 3PO in this turn. Display only: the rules
+    /// live in canonical learned guidance. An older binary ignores this additive field.
+    var learnedRules:[AssistantLearnedRule]? = nil
 }
 
 struct AssistantActionResult:Codable,Equatable {
@@ -46,6 +49,34 @@ struct AssistantActionResult:Codable,Equatable {
     /// Explicitly verified/user-confirmed recovery only, preserving saved history.
     var resolvedActivityIDs:[String]? = nil
     var succeeded:Bool {phase == "completed" && confirmedActions > 0 && unconfirmedActions == 0 && !receipts.isEmpty}
+}
+
+/// A standing preference the human told 3PO in chat, shown under the reply as a receipt.
+/// The rule itself lives only in canonical learned guidance (a `PAMemory` with an instruction
+/// scope, the same record heartbeat learning and Review Feedback save); this is display metadata.
+struct AssistantLearnedRule: Codable, Equatable, Identifiable {
+    enum Operation: String, Codable { case added, disabled, replaced }
+    struct Destination: Codable, Equatable {
+        var memoryID: UUID
+        var scope: String
+        /// Human name of the instruction page, never an internal alias such as calendar_4.
+        var title: String
+        /// The page to open, as a `ContextInstructionRoute` id such as instructions:review.
+        var page: String
+    }
+    var id = UUID()
+    var operation: Operation
+    var text: String
+    var destinations: [Destination]
+    var created = Date.now
+    var summary: String {
+        let names = destinations.map(\.title).joined(separator: ", ")
+        switch operation {
+        case .added: return "Added to " + names + ": " + text
+        case .disabled: return "Stopped following in " + names + ": " + text
+        case .replaced: return "Changed in " + names + ": " + text
+        }
+    }
 }
 
 struct AssistantActionProposal:Codable,Equatable,Identifiable {

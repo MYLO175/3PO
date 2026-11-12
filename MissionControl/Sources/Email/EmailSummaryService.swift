@@ -112,11 +112,7 @@ import SwiftData
         } catch { self.error = "Saved email summaries could not be loaded."; paused = true }
     }
     func guidancePreferences(_ registration: String) -> [ReviewGuidancePreference] {
-        guard let memory = reviewMemory, memory.enabled else { return [] }
-        return memory.reviewPreferences(registration).filter { $0.conversationID == nil }.reversed().map {
-            let text = $0.reviewInterpretation == nil && !($0.reviewContext ?? "").isEmpty ? "For " + $0.reviewContext! + ": " + $0.text : $0.text
-            return .init(dependency: .init(id: $0.id.uuidString, fingerprint: MemoryDependencyRules.fingerprint(MemoryRetrieval.record($0))), text: text)
-        }
+        reviewMemory?.reviewGuidancePreferences(registration) ?? []
     }
     func policy(_ registration:String)->ReviewPolicyCapture {
         if let shared=sharedPolicies?[registration] {return shared}
