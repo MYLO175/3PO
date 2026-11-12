@@ -178,3 +178,66 @@ enum PAHeartbeatRules {
 }
 
 struct HeartbeatBudgetExhausted:LocalizedError { var errorDescription:String? { "Daily AI call limit reached. Change it in Settings → Background, or wait until tomorrow. Source collection continues and pending review is kept." } }
+
+/// When a heartbeat outcome still needs the human (12 November, human direction: "if one fails and
+/// the next succeeds, that's fine, the alert should go away"). Presentation only; history is kept.
+enum PAHeartbeatAlertRules {
+    enum Class: Equatable { case alert, quiet, cleared }
+    /// The same problem this many heartbeats in a row turns a quiet outcome into an alert.
+    static let repeatedFailureAlert = 3
+    /// What went wrong in a finished run: each failed stage, and the brief when it wasn't updated.
+    static func problems(_ run:PAReviewRun)->Set<String> {
+        guard run.finished != nil,run.phase == "failed" else {return []}
+        var result=Set((run.steps ?? []).filter{$0.status == "failed"}.map(\.id))
+        if run.briefUpdated != true {result.insert("brief")}
+        return result
+    }
+    /// A later run reached a stage when it finished it, skipped it or reported it failing again
+    /// (then that newer run carries the problem). Sleep pauses and Stop reach nothing.
+    static func reached(_ stage:String,in run:PAReviewRun)->Bool {
+        guard run.finished != nil,run.phase != "suspended",run.phase != "interrupted" else {return false}
+        if stage == "brief",run.briefUpdated == true {return true}
+        if problems(run).contains(stage) {return true}
+        return run.steps?.first{$0.id == stage}.map{["done","skipped","failed"].contains($0.status)} ?? false
+    }
+    static func cleared(_ run:PAReviewRun,history:[PAReviewRun])->Bool {
+        let later=history.filter{$0.id != run.id && $0.started > run.started}
+        let open=problems(run)
+        return !open.isEmpty && open.allSatisfy{stage in later.contains{reached(stage,in:$0)}}
+    }
+    /// The runs in a row, ending with this one, that share one of its problems, and the problems
+    /// they all share. Sleep pauses and Stop neither count nor break the run.
+    static func streak(_ run:PAReviewRun,history:[PAReviewRun])->(count:Int,shared:Set<String>) {
+        var shared=problems(run)
+        guard !shared.isEmpty else {return (0,[])}
+        let earlier=history.filter{$0.id != run.id && $0.started < run.started && $0.finished != nil && $0.phase != "suspended" && $0.phase != "interrupted"}.sorted{$0.started > $1.started}
+        var count=1
+        for value in earlier {
+            let overlap=shared.intersection(problems(value))
+            guard !overlap.isEmpty else {break}
+            shared=overlap;count += 1
+        }
+        return (count,shared)
+    }
+    /// `needsAction` is the human-action check on the outcome's wording (sign in, usage and so on).
+    static func classify(_ run:PAReviewRun,history:[PAReviewRun],needsAction:Bool)->Class {
+        if problems(run).isEmpty {return .quiet}
+        if cleared(run,history:history) {return .cleared}
+        if needsAction || streak(run,history:history).count >= repeatedFailureAlert {return .alert}
+        return .quiet
+    }
+    static let plainStage=["sources":"Getting your saved context ready","feedback":"Learning from your Review feedback","email":"Email review","learning":"Updating memory","suggestions":"Preparing suggestions"]
+    /// Short ordinary wording for a repeated heartbeat problem; no internal stage names or raw errors.
+    static func repeatedMessage(_ run:PAReviewRun,history:[PAReviewRun])->String {
+        let (count,shared)=streak(run,history:history)
+        let stages=PAHeartbeatRules.stages().map(\.id).filter{shared.contains($0) && $0 != "brief"}.compactMap{plainStage[$0]}
+        let what=shared.contains("brief") ? "Today’s brief hasn’t updated" : stages.count == 1 ? stages[0]+" hasn’t worked" : "Some background checks haven’t worked"
+        return what+" in the last \(count) heartbeats. Saved work is kept and the next heartbeat tries again. If it keeps happening, check AI access in Settings."
+    }
+    /// The part of a run's failure that asks the human to act, without its stage label.
+    static func actionText(_ failure:String?,needsAction:(String)->Bool)->String? {
+        guard let failure else {return nil}
+        let labels=["Feedback: ","Memory: ","Email review: ","Suggestions: "]
+        return failure.components(separatedBy:" · ").map{part in labels.first{part.hasPrefix($0)}.map{String(part.dropFirst($0.count))} ?? part}.first(where:needsAction)
+    }
+}

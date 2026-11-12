@@ -181,6 +181,50 @@ enum AIActivityPillRules {
 }
 
 
+/// Which saved outcomes still need the human (12 November). Presentation only: nothing here
+/// changes a stored outcome, and the installed app reads the same records unchanged.
+/// Alert: the human must act (sign in, usage, a save to check, permission, saved data, a question).
+/// Quiet: kept in history with no red pill, badge or Dismiss (a stop the human caused, or a
+/// legacy stop that the 12 November fix removed). Heartbeat classes live in PAHeartbeatAlertRules.
+enum AIActivityAlertRules {
+    /// Fixed category messages the app writes when the human has to do something.
+    static let actionMarkers = [
+        "sign in", "signed out", "usage limit", "api key", "couldn't be started", "check it in settings",
+        "check access", "verify your ai connection", "daily ai call limit", "could not be read",
+        "could not be saved", "changes are disabled", "needs checking"
+    ]
+    static func needsAction(_ text:String)->Bool {
+        let value=text.lowercased()
+        return actionMarkers.contains{value.contains($0)}
+    }
+    /// Stops the human caused through their own action, plus the old wording of the supplied-fact
+    /// stop, which ordinary source re-collection used to trip (fixed 12 November).
+    static let humanCausedMarkers = [
+        "you asked 3po to forget", "you turned off access", "the connected account changed",
+        "the memory-use permission changed", "the setup session changed", "source access was withdrawn",
+        "access to a source supplied to this request changed", "access to the supplied weather changed",
+        "access to the supplied whatsapp context changed", "a supplied memory was forgotten or its source access was withdrawn"
+    ]
+    static func humanCaused(_ text:String)->Bool {
+        let value=text.lowercased()
+        return value.contains("the request stopped because") && humanCausedMarkers.contains{value.contains($0)}
+    }
+    /// A chat, Review or feedback outcome that stays in the list without asking for attention.
+    /// Never quiet: an unconfirmed save, a question, or anything that asks the human to act.
+    static func quiet(_ record:AIActivityRecord)->Bool {
+        guard record.kind != .heartbeat,[.failed,.partial].contains(record.state),!needsAction(record.message) else {return false}
+        return humanCaused(record.message)
+    }
+    /// A quiet outcome is shown as a plain stop, with the old misleading reason replaced.
+    static func quietPresentation(_ record:AIActivityRecord)->AIActivityRecord {
+        var result=record;result.state = .stopped
+        if record.message.lowercased().contains("a supplied memory was forgotten") {
+            result.message=record.state == .partial ? "Stopped part way. Anything already saved is kept in the conversation." : "Stopped before finishing. Nothing was saved."
+        }
+        return result
+    }
+}
+
 /// Presentation only: retain all stored history and original result prose.
 enum AIActivitySummary {
     static let notificationDuration:TimeInterval = 24 * 60 * 60
