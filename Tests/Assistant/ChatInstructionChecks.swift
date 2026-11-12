@@ -149,6 +149,15 @@ import SwiftData
               "Instructions are not learned while saved memory is off")
         memory.enabled = true
 
+        // The chat tool schema: strict typed fields, the exact names the session handles.
+        func call(_ name: String, _ arguments: String) -> PAFunctionCall { .init(id: UUID().uuidString, name: name, namespace: "pa", arguments: arguments) }
+        let valid = "{\"operation\":\"add\",\"targets\":[\"review\"],\"ruleID\":null,\"text\":\"Fictional rule\",\"certainty\":\"stated\",\"evidence\":\"Stop putting\"}"
+        check((try? PAToolProtocol.arguments(call(PAInstructionRules.tool, valid))) != nil && (try? PAToolProtocol.arguments(call(PAInstructionRules.readTool, "{\"target\":null}"))) != nil,
+              "learn_instruction and read_instructions are advertised with the names the session executes")
+        check((try? PAToolProtocol.arguments(call(PAInstructionRules.tool, "{\"operation\":\"add\",\"targets\":[\"review\"],\"text\":\"x\",\"certainty\":\"stated\",\"evidence\":\"Stop\"}"))) == nil
+              && (try? PAToolProtocol.arguments(call(PAInstructionRules.tool, valid.replacingOccurrences(of: "\"add\"", with: "\"delete\"")))) == nil,
+              "Missing fields and unknown operations are refused before execution")
+
         // No double learning: a later heartbeat pass over the same chat turn adds nothing.
         try await learningChecks(check: check)
         print("PASS: \(count) chat instruction checks")
