@@ -48,17 +48,17 @@ struct ChatInstructionsPreview: View {
         var original: AssistantLearnedRule?
         try exchange(first, "Done. I'll keep those newsletters out of Review unless one mentions a deadline.") { human, turn in
             let receipt = try PAInstructionRules.add("Fictional Riverside Students' Union newsletters stay out of Review unless they mention a deadline.", targets: [target("review", "Review preferences")],
-                                                     evidence: "Stop putting the fictional Riverside Students' Union newsletters in my Review inbox", certainty: .stated, human: human, memory: memory, registration: registration, turnID: turn)
+                                                     human: human, memory: memory, registration: registration, turnID: turn)
             original = receipt; return receipt
         }
         try exchange("In my brief, always put coursework deadlines first, and keep that in mind when we chat too.", "Got it: coursework deadlines go first in your brief and in our chats.") { human, turn in
             try PAInstructionRules.add("Put coursework deadlines first.", targets: [target("brief", "Brief instructions"), target("assistant", "Assistant instructions")],
-                                       evidence: "always put coursework deadlines first", certainty: .stated, human: human, memory: memory, registration: registration, turnID: turn)
+                                       human: human, memory: memory, registration: registration, turnID: turn)
         }
         try exchange("Actually, only hide those Students' Union newsletters at weekends.", "Changed: they stay out of Review at weekends only.") { human, turn in
             guard let id = original?.destinations.first?.memoryID, let issued = memory.records.first(where: { $0.id == id }) else { throw PAInstructionFailure("The fictional rule is unavailable.") }
             return try PAInstructionRules.replace(issued, title: "Review preferences", text: "Fictional Riverside Students' Union newsletters stay out of Review at weekends only, unless they mention a deadline.",
-                                                  evidence: "only hide those Students' Union newsletters at weekends", certainty: .stated, human: human, memory: memory, registration: registration, turnID: turn)
+                                                  human: human, memory: memory, registration: registration, turnID: turn)
         }
         return turns
     }
