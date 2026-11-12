@@ -19,6 +19,11 @@ import Carbon.HIToolbox
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
     @ObservationIgnored private var registered: QuickAskShortcut?
+    /// Watches for clicks in other apps while the pill is open. 3PO never becomes the active app,
+    /// so macOS doesn't reliably tell the pill it lost the keyboard; a click elsewhere is the signal.
+    /// Mouse monitors need no Accessibility permission and never see what is typed.
+    @ObservationIgnored private var clickMonitor: Any?
+    @ObservationIgnored private var activationObserver: NSObjectProtocol?
 
     /// Ordinary launches only; previews and checks never take a system-wide shortcut, except the
     /// quick-ask lab, which exists to try it.
@@ -59,9 +64,9 @@ import Carbon.HIToolbox
 
     var visible: Bool { panel?.isVisible == true }
 
+    /// The shortcut opens the pill, and pressing it again while the pill shows closes it.
     func toggle() {
-        guard let panel, panel.isVisible else { show(); return }
-        if panel.isKeyWindow { hide() } else { panel.makeKeyAndOrderFront(nil) }
+        if panel?.isVisible == true { hide() } else { show() }
     }
 
     func show() {
@@ -76,12 +81,44 @@ import Carbon.HIToolbox
             }
         }
         panel.makeKeyAndOrderFront(nil)
+        watchForClicksElsewhere()
     }
 
     func hide() {
-        guard let panel, panel.isVisible else { return }
+        stopWatching()
+        // Ordering out can make the panel resign the keyboard, which asks to hide again.
+        guard let panel, panel.isVisible, !hiding else { return }
+        hiding = true; defer { hiding = false }
         panel.orderOut(nil)
         hiddenAt = .now
+    }
+    @ObservationIgnored private var hiding = false
+
+    /// A click elsewhere (another app, the desktop, the menu bar) or another app coming forward
+    /// hides the pill, unless its own reply is still arriving.
+    private func watchForClicksElsewhere() {
+        if clickMonitor == nil {
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.clickedElsewhere() } }
+            }
+        }
+        if activationObserver == nil {
+            activationObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+                MainActor.assumeIsolated { self?.clickedElsewhere() }
+            }
+        }
+    }
+    private func stopWatching() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
+    }
+    func clickedElsewhere() {
+        guard let panel, panel.isVisible, panel.attachedSheet == nil, panel.hidesOnResign() else { return }
+        hide()
     }
 
     /// Clears the pill; the messages stay in 3PO's chat.
@@ -113,7 +150,7 @@ import Carbon.HIToolbox
             let reply = assistant.feed?.turns.first(where: { $0.id == assistant.requestTurnID })?.created
             return QuickAskRules.hidesOnClickAway(busy: assistant.busy, replyCreated: reply, since: self.since)
         }
-        panel.hidden = { [weak self] in self?.hiddenAt = .now }
+        panel.hidden = { [weak self] in self?.hide() }
         self.panel = panel
         return panel
     }
@@ -162,10 +199,17 @@ final class QuickAskPanel: NSPanel {
         super.resignKey()
         // A sheet (an image preview) or menu opened from the pill keeps it.
         guard attachedSheet == nil, isVisible, hidesOnResign() else { return }
-        orderOut(nil)
         hidden()
     }
-    override func cancelOperation(_ sender: Any?) { orderOut(nil); hidden() }
+    override func cancelOperation(_ sender: Any?) { hidden() }
+    /// Escape always closes the pill. In the message box it first stops dictation, if listening.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           !(firstResponder is PAComposerTextView) {
+            hidden(); return
+        }
+        super.sendEvent(event)
+    }
 }
 
 /// The pill's content: the real chat panel in its quick layout, on a frosted rounded surface.
