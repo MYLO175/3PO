@@ -852,6 +852,47 @@ import EventKit
             model.reviewWork.seedPreviewJob(job)
         }
         model.reviewPresentation=nil
+        if ProcessInfo.processInfo.arguments.contains("--lab-review-items") {try seedReviewItemsLab(model)}
+    }
+    /// `--preview-review-inbox --lab-review-items`: Review items on top of the card fixture. A fictional interview
+    /// reminder and three cancellations a minute apart form one updated item; the coding test thread forms a second,
+    /// already seen item that holds a dismissed earlier email. No sources, AI or Apple writes.
+    static func seedReviewItemsLab(_ model:DashboardModel)throws {
+        let owner=model.inference.activeID,now=Date.now
+        func mail(_ id:String,_ index:Int,_ sender:String,_ subject:String,minutesAgo:Double)throws->MailMessage {
+            let received=max(now.addingTimeInterval(-minutesAgo*60),model.emailSummaries.monitoringSince.addingTimeInterval(Double(index)*60))
+            let raw:[String:Any]=["id":id,"accountID":"fictional-mail","account":"Fictional Mail","messageID":index,"internetMessageID":id+"@example.invalid","sender":sender,"subject":subject,"received":received.ISO8601Format(),"unread":true,"replied":false,"flagged":false]
+            return try JSONDecoder().decode(MailMessage.self,from:JSONSerialization.data(withJSONObject:raw))
+        }
+        func summary(_ message:MailMessage,_ line:String,attention:Bool=true,dismissed:Bool=false)->EmailSummary {
+            var value=EmailSummary(id:message.id,registration:owner,fingerprint:EmailSummary.fingerprint(message),summary:line,attention:attention,reason:line,evidence:line,bodyFingerprint:"fictional-body",message:message,worthReading:attention,needsReply:false)
+            if dismissed {value.dismissed=true;value.dismissedAt=now.addingTimeInterval(-2*86400);value.dismissedSourceVersion=ReviewAcknowledgementRules.emailVersion(message,value)}
+            return value
+        }
+        let talent="Northwind Talent <talent@northwind.example>"
+        let reminder=try mail("items-reminder",21,talent,"Reminder: Interview with Northwind on Friday 13 Nov",minutesAgo:290)
+        let invite=try mail("items-invite",22,"Northwind Calendar <calendar@northwind.example>","Canceled event: Northwind interview @ Fri 13 Nov 10:00",minutesAgo:7)
+        let cancelled=try mail("items-cancelled",23,talent,"Cancelled: Interview with Northwind on Friday 13 Nov",minutesAgo:6)
+        let plain=try mail("items-plain",24,talent,"Your interview",minutesAgo:5)
+        let testOriginal=try mail("items-test-original",25,"talent.team+m7912050@careers.fabrikam.example","Invitation to online coding test",minutesAgo:3*1440)
+        let lines=[reminder.id:"Your video interview with Northwind is on Friday 13 November at 10:00.",invite.id:"The calendar invite for Friday’s Northwind interview was cancelled.",
+                   cancelled.id:"Northwind cancelled Friday’s interview and will be in touch about a new time.",plain.id:"Friday’s interview will not go ahead; no new time is given.",
+                   testOriginal.id:"Complete the Fabrikam online coding test by 10 November."]
+        let added=[summary(reminder,lines[reminder.id]!),summary(invite,lines[invite.id]!),summary(cancelled,lines[cancelled.id]!),summary(plain,lines[plain.id]!,attention:false),summary(testOriginal,lines[testOriginal.id]!,dismissed:true)]
+        model.mailData = .init(messages:model.mailData.messages+[reminder,invite,cancelled,plain,testOriginal],accounts:model.mailData.accounts,errors:[])
+        try model.emailSummaries.seedAdviceFixture(model.emailSummaries.records+added)
+        func email(_ message:MailMessage,_ link:ReviewMatterLinkKind,_ evidence:String,headers:MailThreadHeaders = .empty)->ReviewMatterEmail {
+            .init(message:message,headers:headers,summary:lines[message.id] ?? "",link:link,evidence:evidence,linkedAt:message.received)
+        }
+        let interview=ReviewMatter(id:"fictional-interview-item",registration:owner,title:"Interview with Northwind, Fri 13 Nov",state:"Cancelled; Northwind will offer a new time",
+                                   emails:[email(reminder,.first,"opened this item"),email(invite,.ai,"assessment chose item_0",headers:.init(calendarUID:"fictional-interview@northwind.example")),
+                                           email(cancelled,.senderSubject,"sender-subject:talent@northwind.example · interview with northwind on friday 13 nov"),email(plain,.ai,"assessment chose item_0")],
+                                   created:reminder.received,updatedAt:plain.received)
+        guard let test=model.mailData.messages.first(where:{$0.id == "cards-test"}) else {throw SummaryFailure.invalid}
+        let codingTest=ReviewMatter(id:"fictional-coding-test-item",registration:owner,title:"Fabrikam online coding test",state:"Deadline extended to Fri 13 Nov, 23:59; time zone not stated",
+                                    emails:[email(testOriginal,.first,"opened this item"),.init(message:test,headers:.init(inReplyTo:[testOriginal.internetMessageID]),summary:"The extension moves your coding test deadline to Friday 13 November at 23:59.",link:.thread,evidence:"thread:"+testOriginal.internetMessageID,linkedAt:test.received)],
+                                    created:testOriginal.received,updatedAt:test.received,seenAt:now)
+        try model.reviewMatters.seedPreviewFixture([interview,codingTest],registration:owner)
     }
     static func seedFeedbackPreview(_ model:DashboardModel)throws {
         let body="General fictional university newsletter: campus travel tips and optional societies fair. No personal reply or action is requested."

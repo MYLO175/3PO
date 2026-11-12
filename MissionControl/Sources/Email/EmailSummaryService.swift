@@ -19,7 +19,8 @@ import SwiftData
     let feedback:ReviewFeedbackJobs
     let reviewPolicies:ReviewPolicyStore
     @ObservationIgnored private let reviewMemory: PAMemoryStore?
-    private var dismissedUndo: (String,String)?
+    /// The emails of the latest Dismiss (one card, or every email in a Review item) and their registration.
+    private var dismissedUndo: ([String],String)?
     private var dismissalDate: Date?
     func undoDate(_ registration: String) -> Date? { dismissedUndo?.1 == registration ? dismissalDate : nil }
     var canUndoDismiss: Bool { dismissedUndo != nil }
@@ -472,21 +473,29 @@ import SwiftData
         do {try save()} catch {records=previous;self.error="Review preference could not be saved."}
     }
     func undoDismiss(_ model: DashboardModel) {
-        guard let (id,registration) = dismissedUndo, registration == model.inference.activeID else { return }
-        let previous = records
-        for i in records.indices where records[i].id == id && records[i].registration == registration { records[i].dismissed = false;records[i].dismissedAt=nil;records[i].dismissedSourceVersion=nil }
+        guard let (ids,registration) = dismissedUndo, registration == model.inference.activeID else { return }
+        let previous = records,undone=Set(ids)
+        for i in records.indices where undone.contains(records[i].id) && records[i].registration == registration { records[i].dismissed = false;records[i].dismissedAt=nil;records[i].dismissedSourceVersion=nil }
         do { try save(); dismissedUndo = nil; dismissalDate = nil } catch { records = previous; self.error = "Dismissal could not be undone." }
     }
     func dismiss(_ id: String, model: DashboardModel,expectedRegistration:String,expectedVersion:String) {
+        dismiss([(id,expectedVersion)],model:model,expectedRegistration:expectedRegistration)
+    }
+    /// Acknowledges several exact emails together (a Review item with several emails); one Undo restores them all.
+    /// Each email keeps its own version check, and a changed email stops the whole dismissal.
+    func dismiss(_ targets:[(String,String)], model: DashboardModel,expectedRegistration:String) {
         guard expectedRegistration == model.inference.activeID else {self.error="The account changed before dismissal. The item has not been acknowledged.";return}
+        guard !targets.isEmpty else {return}
         let previous = records
-        for index in records.indices where records[index].id == id && records[index].registration == model.inference.activeID {
-            let message=records[index].message ?? model.mailData.messages.first{$0.id == id}
-            guard let message,records[index].fingerprint == EmailSummary.fingerprint(message),expectedVersion == ReviewAcknowledgementRules.emailVersion(message,records[index]) else {self.error="This email changed before dismissal. Review its current details; the newer item has not been acknowledged.";return}
-            records[index].dismissedSourceVersion=expectedVersion
-            records[index].dismissed = true;records[index].dismissedAt = .now
+        for (id,expectedVersion) in targets {
+            for index in records.indices where records[index].id == id && records[index].registration == model.inference.activeID {
+                let message=records[index].message ?? model.mailData.messages.first{$0.id == id}
+                guard let message,records[index].fingerprint == EmailSummary.fingerprint(message),expectedVersion == ReviewAcknowledgementRules.emailVersion(message,records[index]) else {records=previous;self.error="This email changed before dismissal. Review its current details; the newer item has not been acknowledged.";return}
+                records[index].dismissedSourceVersion=expectedVersion
+                records[index].dismissed = true;records[index].dismissedAt = .now
+            }
         }
-        do { try save(); dismissedUndo = (id,model.inference.activeID); dismissalDate = .now } catch { records = previous; self.error = "Email suggestion could not be dismissed." }
+        do { try save(); dismissedUndo = (targets.map(\.0),model.inference.activeID); dismissalDate = .now } catch { records = previous; self.error = "Email suggestion could not be dismissed." }
     }
     func coverage(_ model: DashboardModel) -> String {
         let pending = monitored(model).filter { message in
