@@ -607,8 +607,12 @@ import SwiftData
                     try validateWork()
                     guard enabled, !paused, registration == model.inference.activeID, !model.assistant.excludedAccounts.contains(message.accountID), !model.inference.busy,!model.projectPlacement.busy, !model.assistant.busy, !model.briefings.busy, !model.sourceLearning.busy,!model.nativeSourceLearning.busy,!model.memoryMaintenance.busy, !model.memoryLearning.busy, !model.proactive.busy else { return }
                     phase = "Reading Mail body"
-                    let body: String
-                    do { body = try await model.mail.body(accountID:message.accountID,messageID:message.messageID,expectedInternetMessageID:message.internetMessageID,mailboxName:message.mailboxName) }
+                    let body: String, threadHeaders: MailThreadHeaders
+                    // Thread headers are evidence for Review items (same thread or invite); they never change the assessment.
+                    do {
+                        let read = try await model.mail.bodyAndThreadHeaders(accountID:message.accountID,messageID:message.messageID,expectedInternetMessageID:message.internetMessageID,mailboxName:message.mailboxName)
+                        body = read.body; threadHeaders = MailThreadHeaders.parse(rawHeaders:read.headers,calendarPart:read.calendarPart)
+                    }
                     catch is DecodingError { throw ChatGPTError.message("Mail body retrieval returned an invalid structured response. No body was sent for this message; processing is paused.") }
                     catch let failure as MailServiceError {
                         if heartbeat,mailReview != nil {
@@ -652,10 +656,12 @@ import SwiftData
                     let discoveryHumanPages=model.contextPages.pages(registration:registration).filter{$0.owner == .human && $0.kind != .instruction}
                     // Classification keeps selected facts human-only; pages retain their exact current support separately.
                     let source = ["lifeContext":relevanceContext.input,"reviewPolicy":capturedPolicy.input,"now":Date.now.ISO8601Format(),"timezone":TimeZone.current.identifier,"sender":message.sender,"subject":message.subject,"received":message.received.ISO8601Format(),"body":excerpt,"bodyTruncated":body.count > 16000,"replied":message.replied] as [String:Any]
-                    let input = String(data: try JSONSerialization.data(withJSONObject: source), encoding: .utf8)!
+                    // Review items: an exact link, or the open items the model may name by exact ID (no extra request).
+                    let itemPlan = model.reviewMatterPlan(message,headers:threadHeaders)
+                    let input = String(data: try JSONSerialization.data(withJSONObject: source.merging(itemPlan.input){current,_ in current}), encoding: .utf8)!
                     phase = "Receiving subscription inference"
                     if heartbeat { try heartbeatRequest!.claim() }
-                    let text = try await model.inference.streamResponse(input: [["role":"user","content":input]], instructions: EmailSummary.assessmentInstructions+" "+EmailRelevanceRules.instructions+" "+ReviewPolicyRules.instructions, model: selectedModel, effort: selectedEffort,purpose: .emailReview) { _ in }
+                    let text = try await model.inference.streamResponse(input: [["role":"user","content":input]], instructions: EmailSummary.assessmentInstructions+" "+EmailRelevanceRules.instructions+" "+ReviewPolicyRules.instructions+" "+ReviewMatterLinking.instructions, model: selectedModel, effort: selectedEffort,purpose: .emailReview) { _ in }
                     try Task.checkCancellation()
                     try validateWork()
                     guard permitted(message) else {return}
@@ -693,6 +699,7 @@ import SwiftData
                     let previous = records
                     records.removeAll { $0.id == message.id && $0.registration == registration }; records.append(summary)
                     do { try save() } catch { records = previous; throw error } // Each successful message is its own resumable checkpoint.
+                    model.placeReviewMatter(message,headers:threadHeaders,summary:summary,plan:itemPlan,response:text) // Never throws; grouping cannot fail an assessment.
                 }
                 phase = "Pruning summary cache"
                 let previous = records, previousRejected = rejected
