@@ -268,8 +268,10 @@ struct AssistantPanel: View {
         composerFocused = true
     }
     @State private var dictation = DictationService()
-    /// The draft as it was when dictation began; live words are shown after it.
-    @State private var dictationBase: String?
+    /// Where dictated words go in the message box while listening.
+    @State private var dictationDraft: DictationDraft?
+    /// The draft dictation started in; words never land in another conversation's draft.
+    @State private var dictationScope: String?
     @AppStorage(WorkspaceStyleKey.motion) private var motionSetting = WorkspaceMotion.full.rawValue
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var motionReduced: Bool { systemReduceMotion || motionSetting == WorkspaceMotion.reduced.rawValue }
@@ -365,23 +367,45 @@ struct AssistantPanel: View {
             }.frame(maxWidth:.infinity,alignment:.topLeading)
         }
     }
-    /// One click starts on-device dictation straight into the message box; the next click stops.
+    private var composerScope: String { ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) }
+    /// One click starts on-device dictation straight into the message box and it keeps listening
+    /// through pauses; the next click (or Return) stops it and keeps the words. Nothing is sent.
     private func toggleDictation() {
-        if dictation.recording { dictation.stop(); return }
-        dictationBase = draft.wrappedValue
+        if dictation.preparing { cancelDictation(); return }
+        if dictation.recording { Task { await dictation.stop() }; return }
+        guard !dictation.finishing else { return }
+        dictationDraft = DictationDraft(draft:draft.wrappedValue)
+        dictationScope = composerScope
+        dictation.onText = { text, final in dictated(text, final:final) }
         composerFocused = true
         Task { await dictation.start() }
+    }
+    private func dictated(_ text: String, final: Bool) {
+        guard var state = dictationDraft, dictationScope == composerScope, assistant.drafts.writable else { return }
+        state.adopt(draft.wrappedValue)
+        let value = state.receive(text, final:final)
+        dictationDraft = state
+        draft.wrappedValue = value
     }
     /// Escape puts the draft back as it was before dictation.
     private func cancelDictation() {
         dictation.cancel()
-        if let base = dictationBase { draft.wrappedValue = base }
-        dictationBase = nil
+        if let state = dictationDraft, dictationScope == composerScope { draft.wrappedValue = state.original }
+        dictationDraft = nil
     }
-    private func showDictated(_ words: String) {
-        guard let base = dictationBase, !words.isEmpty else { return }
-        draft.wrappedValue = base.isEmpty || base.hasSuffix(" ") ? base + words : base + " " + words
-        if !dictation.recording && !dictation.finishing && !dictation.preparing { dictationBase = nil }
+    /// Return while listening stops listening and keeps the words; the next Return sends.
+    private func submitFromKeyboard() {
+        if dictation.recording || dictation.preparing { toggleDictation(); return }
+        guard !dictation.finishing else { return }
+        send()
+    }
+    /// The send button while listening stops, waits briefly for the last words, then sends.
+    private func sendFromButton() {
+        guard dictation.active else { send(); return }
+        Task {
+            if dictation.preparing { dictation.cancel() } else { await dictation.stop() }
+            send()
+        }
     }
     var body: some View {
         let conversation=assistant.feed
@@ -578,12 +602,12 @@ struct AssistantPanel: View {
                 // Mic and send share the single-line field's height, so they sit centred on the text.
                 DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow).disabled(widgetID != nil && !assistant.drafts.writable)
                 ZStack(alignment:.topLeading) {
-                    if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
-                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey),enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:send,cancel:{ guard dictation.recording || dictation.preparing else { return false }; cancelDictation(); return true })
+                    if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : dictation.preparing ? "Starting dictation…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
+                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:composerScope,enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:submitFromKeyboard,cancel:{ guard dictation.active else { return false }; cancelDictation(); return true })
                         .frame(height:composerHeight)
                 }.padding(.vertical,6)
                 let stopping = sendingHere && composerEmpty
-                Button { if stopping { assistant.cancel() } else { send() } } label: {
+                Button { if stopping { assistant.cancel() } else { sendFromButton() } } label: {
                     Image(systemName:stopping ? "stop.fill" : "arrow.up").font(.system(size:13,weight:.bold))
                         .frame(width:30,height:30).foregroundStyle(palette[.widget]).background(palette[.accent],in:Circle())
                 }.buttonStyle(.plain).frame(height:composerRow)
@@ -614,7 +638,7 @@ struct AssistantPanel: View {
             guard !Task.isCancelled, model.assistantFocusRequest == request else { return }
             composerFocused = true
             model.assistantFocusRequest = nil
-        }.onDisappear { assistant.drafts.hide(widget:imageDraftWidget); assistant.drafts.flush() }
+        }.onDisappear { if dictation.active { dictation.cancel() }; assistant.drafts.hide(widget:imageDraftWidget); assistant.drafts.flush() }
         .onChange(of:selectedID) { historySelection=nil;showHistory=false;historyEntries=[];showDraft() }
         .onChange(of:selectedTopicID) { showProfileSetup=false; showDraft() }
         .onChange(of:currentSessionID) { showDraft() }
@@ -625,8 +649,7 @@ struct AssistantPanel: View {
             if !paused, let error = assistant.error, PAProvider.isUsageLimitError(error) { assistant.error = nil }
         }.sheet(isPresented:$showRename) { PANameEditor(assistant:assistant) }.sheet(isPresented:$showBriefing) { ScrollView { BriefingView(model:model,briefings:model.briefings) }.padding(20).frame(width:650,height:600) }.sheet(isPresented:$showMemory) { ContextPagesView(model:model,registration:model.inference.activeID) }.sheet(isPresented:$showSupportingFacts) { PAMemoryView(memory:assistant.memory,registration:model.inference.activeID,conversationID:selectedTopicID,topicTitle:topic?.title,learning:model.memoryLearning,assistant:assistant,checkContext:{ model.memoryLearning.check(model,manual:true) },organisation:model.lifeOrganisation,organiseContext:{ model.lifeOrganisation.check(model,manual:true,topic:selectedTopicID) },model:model,focusAreas:focusAreas) }.sheet(item:$inspectingContext) { capture in PAContextCaptureView(capture:capture,model:model,registration:model.inference.activeID) }.sheet(item:$sourceDiscovery) { record in DiscoveryEvidenceView(record:record,model:model) }.sheet(isPresented:$showProfileSetup) {
             PAProfileSetupPanel(model:model,assistant:assistant,topicID:selectedTopicID,registration:model.inference.activeID)
-        }.onChange(of:dictation.transcript) { _,words in showDictated(words) }
-        .onChange(of:dictation.recording) { _,recording in if !recording && !dictation.finishing { dictationBase = nil } }
+        }.onChange(of:composerScope) { if dictation.active { dictation.cancel() } }
         .sheet(isPresented:$showHistory) {
             AssistantChatHistoryView(entries:historyEntries,select:{ entry in historySelection = .init(sessionID:entry.sessionID);showHistory=false },close:{showHistory=false})
         }.padding(16)
@@ -1067,7 +1090,7 @@ private struct DictationButton: View {
             }.frame(width: 30, height: 30).contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(dictation.recording ? "Stop dictation (Escape cancels)" : "Dictate on this Mac")
-        .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate a message")
+        .help(dictation.recording ? "Stop listening (Return also stops; Escape cancels)" : "Dictate on this Mac")
+        .accessibilityLabel(dictation.recording ? "Stop listening" : "Dictate a message")
     }
 }

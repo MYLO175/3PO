@@ -157,6 +157,17 @@
       ]
     },
     {
+      "id": "dictation",
+      "tier": "source-free",
+      "script": "scripts/checks/test-dictation.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "chat-images",
       "tier": "source-free",
       "script": "scripts/checks/test-chat-images.sh",
