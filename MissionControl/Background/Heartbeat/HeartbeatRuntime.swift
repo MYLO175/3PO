@@ -90,6 +90,10 @@ struct HeartbeatChildResult {
     var cancelChildren:()->Void
     var feedback:(HeartbeatChildRequest) async throws->HeartbeatChildResult = {_ in .init(skipped:true)}
     var learning:(HeartbeatChildRequest) async throws->HeartbeatChildResult = {_ in .init(skipped:true)}
+    /// No-AI checks that decide whether a run starts between full reviews.
+    var arrivals:()->Bool = {false}
+    /// Nil keeps the brief on every run (source-free fixtures); the desktop supplies its set times.
+    var briefDue:(()->Bool)? = nil
 
     var started:(_ registration:String,_ runID:String,_ date:Date)->Void = {_,_,_ in}
     var finished:(_ registration:String,_ run:PAReviewRun)->Void = {_,_ in}

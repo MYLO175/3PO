@@ -231,7 +231,8 @@ struct ProactiveReviewContext {
     }
     func hasPendingSources(_ model:DashboardModel,mailReview:MailReviewScope? = nil,whatsappReady:Bool = true,mailAccountID:String? = nil)->Bool {
         model.emailSummaries.withSharedAssessmentContext(model) {
-        let registration=model.inference.activeID,progress=state.accounts[registration] ?? .init(),context=contextRevision(model,mailAccounts:mailReview?.accountIDs,whatsappReady:whatsappReady)
+        // Receipts are message identity and revision only, so no context hash is needed here.
+        let registration=model.inference.activeID,progress=state.accounts[registration] ?? .init(),context=""
         if model.emailSummaries.enabled && model.emailSummaries.highlights(model,use:.heartbeatSuggestions,mailAccounts:mailReview?.accountIDs,whatsappReady:whatsappReady).contains(where:{message,summary in (mailAccountID == nil || message.accountID == mailAccountID) && canCompareEmail(message,summary,model:model,mailReview:mailReview) && model.emailSummaries.reviewPermitted(message,model:model,scope:mailReview) && summary.fingerprint == EmailSummary.fingerprint(message) && !summary.evidence.isEmpty && EmailHighlightRules.suggestionSource(summary,replied:message.replied,heartbeat:true) && EmailReviewRules.eligibleForComparison(summary,message:message,heartbeat:true,now:.now) && !ProactiveRules.assessed(progress,kind:"mail",id:message.id,revision:summary.adviceRevision(replied:message.replied),context:context)}) {return true}
         let access=model.whatsapp.access(for:registration)
         if mailAccountID == nil,whatsappReady,access.enabled,access.includeInSuggestions == true || model.heartbeat.whatsappEnabled,SourceContextRules.recent(model.whatsapp.messages,chats:model.whatsapp.chats,allowed:access.chats,now:.now).contains(where:{!ProactiveRules.assessed(progress,kind:"whatsapp",id:$0.id,revision:$0.revision,context:context)}) {return true}
@@ -271,7 +272,7 @@ struct ProactiveReviewContext {
         let day = BriefingRules.day(now),timeZoneID=TimeZone.current.identifier
         var progress = state.accounts[registration] ?? ProactiveProgress()
         if progress.day != day { progress.day = day; progress.attempts = 0; progress.delivered = 0 }
-        guard ProactiveRules.allowed(progress,now:now,manual:manual,heartbeat:heartbeat,comparisonLimit:96,cooldown:heartbeat ? Double(model.heartbeat.intervalMinutes)*60 : 1800) else { return }
+        guard ProactiveRules.allowed(progress,now:now,manual:manual,heartbeat:heartbeat,comparisonLimit:96,cooldown:heartbeat ? Double(min(model.heartbeat.intervalMinutes,PAHeartbeatRules.arrivalMinutes))*60 : 1800) else { return }
         if heartbeat {
             // The coordinator starts one fresh scheduled pass. Completed source
             // receipts, fingerprints, attempt counts and cooldown stay intact.

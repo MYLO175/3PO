@@ -192,6 +192,7 @@ import SwiftData
         restoringSettings=false
     }
     private var lastTyping: Date?
+    private var lastArrivalCheck: Date?
     var composerActive: Bool { lastTyping.map { clock().timeIntervalSince($0) < 120 } ?? false }
     // Accepted Review jobs need a short typing grace, not the automatic heartbeat's two-minute quiet window.
     var reviewComposerActive: Bool { lastTyping.map { clock().timeIntervalSince($0) < 2 } ?? false }
@@ -208,7 +209,13 @@ import SwiftData
         let environment=runtime.environment(),registration=environment.registration
         guard deviceAvailable,readable,(manual || enabled),!busy,!registration.isEmpty,environment.permitted else { return }
         let prior=state.accounts[registration] ?? PAHeartbeatAccount()
-        guard manual || PAHeartbeatRules.due(prior,now:clock(),minutes:intervalMinutes,day:BriefingRules.day(clock()),allowance:dailyCallLimit) else { return }
+        // The arrival check reads saved assessments; ask it at most every five minutes.
+        let arrivalsDue={ [self] ()->Bool in
+            if let last=self.lastArrivalCheck,self.clock().timeIntervalSince(last) < 300 {return false}
+            self.lastArrivalCheck=self.clock();return runtime.arrivals()
+        }
+        guard let trigger=PAHeartbeatRules.trigger(prior,now:clock(),minutes:intervalMinutes,day:BriefingRules.day(clock()),allowance:dailyCallLimit,manual:manual,briefDue:runtime.briefDue ?? {false},arrivals:arrivalsDue) else { return }
+        let full=trigger == .manual || trigger == .full
         // Collection has its own no-AI polling. A due review must not consume its
         // interval while foreground work or disabled inference prevents assessment.
         guard manual || (!composerActive && environment.contextEnabled && environment.inferenceVerified && !environment.usagePaused) else {return}
@@ -249,7 +256,7 @@ import SwiftData
                 // Only a fully traversed cycle with a saved brief reaches 100%.
                 // Stops, early exits and interrupted runs disappear at their last stage.
                 let finalProgress=PAHeartbeatProgress(runID:runID,steps:steps,finished:true)
-                progress=recorded && after.briefUpdated && failure == nil && !sleepInterrupted && !Task.isCancelled && finalProgress.percentage == 100 ? finalProgress : nil
+                progress=recorded && (after.briefUpdated || run.briefNotDue) && failure == nil && !sleepInterrupted && !Task.isCancelled && finalProgress.percentage == 100 ? finalProgress : nil
                 busy=false;capturedRegistration=nil;capturedDay=nil;capturedControls=nil;capturedPowerRevision=nil;capturedPrior=nil;capturedRunID=nil;capturedEligibility=nil
                 runtime.finished(registration,run)
             }
@@ -289,6 +296,7 @@ import SwiftData
                 var nativeReady=sources.nativeReady
                 let enabledMail=sources.enabledMail
                 account.checked = clock()
+                if full {account.fullChecked = clock()}
                 account=PAHeartbeatRules.collectingMail(account,enabled:enabledMail,ready:mailReview.accountIDs,issues:mailReview.issues,now:clock())
                 account.pending = !stageFailures.isEmpty || mailReview.pending || !nativeReady || (wantsWhatsApp && !whatsappReady) || account.pending == true
                 state.accounts[registration]=account;try save()
@@ -319,9 +327,10 @@ import SwiftData
                 } else {try step("feedback",feedback.skipped ? "skipped" : "done",feedback.detail)}
                 if !PAHeartbeatRules.canClaim(state.accounts[registration] ?? account,day:BriefingRules.day(clock()),limit:dailyCallLimit) {throw HeartbeatBudgetExhausted()}
                 // Consolidate chat/action guidance before classifying incoming information.
-                try step("learning","running")
+                // Learning keeps the configured interval; arrival and brief runs skip it.
+                try step("learning",full ? "running" : "skipped")
                 try requireOwned()
-                let learning=try await runtime.learning(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
+                let learning:HeartbeatChildResult = !full ? .init(skipped:true) : try await runtime.learning(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
                 try requireOwned()
                 if let error=learning.failure {
                     stageFailures.append("Memory: "+String(error.prefix(400)))
@@ -359,29 +368,33 @@ import SwiftData
                     try step("suggestions","failed",error)
                 } else {try step("suggestions",!runtime.environment().proposalsEnabled ? "skipped" : nativeReady ? "done" : "waiting",suggestions.detail ?? "Eligible changes assessed when due; existing results retained.")}
                 if !PAHeartbeatRules.canClaim(state.accounts[registration] ?? account,day:day,limit:dailyCallLimit) {throw HeartbeatBudgetExhausted()}
-                status="Updating today’s brief…"
                 mailReview=runtime.availableMail(mailReview)
                 reviewedMail=mailReview
-                try step("brief","running")
-                try requireOwned()
-                let brief=try await runtime.brief(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
-                try requireOwned()
-                guard runtime.activity(registration,runID).briefUpdated else {throw ActionFailure.message(brief.failure ?? "The brief update is waiting; completed review work is retained.")}
-                mailReview=runtime.availableMail(mailReview)
-                reviewedMail=mailReview
-                try step("brief","done")
+                // The brief refreshes at its set times (or on a manual run), not every run.
+                let briefWanted=manual || (runtime.briefDue?() ?? true)
+                if briefWanted {
+                    status="Checking today’s brief…"
+                    try step("brief","running")
+                    try requireOwned()
+                    let brief=try await runtime.brief(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
+                    try requireOwned()
+                    guard runtime.activity(registration,runID).briefUpdated else {throw ActionFailure.message(brief.failure ?? "The brief update is waiting; completed review work is retained.")}
+                    mailReview=runtime.availableMail(mailReview)
+                    reviewedMail=mailReview
+                    try step("brief","done",brief.detail)
+                } else {try step("brief","skipped","Refreshes at its next set time if something changed.")}
                 let pending=runtime.pending(mailReview,whatsappReady,nativeReady),pendingAccounts=pending.mailAccounts
                 account=PAHeartbeatRules.clearWait(state.accounts[registration] ?? account);account.phase="idle";account.assessed = clock()
                 account=PAHeartbeatRules.collectingMail(account,enabled:enabledMail,ready:mailReview.accountIDs,issues:mailReview.issues,now:clock())
                 account=PAHeartbeatRules.completedMail(account,fingerprints:mailFingerprints.filter{mailReview.accountIDs.contains($0.key)},pending:stageFailures.isEmpty ? pendingAccounts : pendingAccounts.union(mailReview.accountIDs),now:clock(),issues:mailReview.issues)
                 account.pending = !stageFailures.isEmpty || mailReview.pending || !nativeReady || (wantsWhatsApp && !whatsappReady) || !pendingAccounts.isEmpty || pending.proposals
                 account.fingerprint=runtime.sourceFingerprint(mailReview,whatsappReady,whatsappEnabled);try finishAssessment(registration,account:account)
-                status="Heartbeat completed at " + clock().formatted(date:.omitted,time:.shortened) + ". Today’s brief updated; useful items are in Review inbox. " + waitingStatus(accounts:runtime.currentSources(whatsappReady).accounts,mailReview:mailReview,nativeReady:nativeReady,whatsappWaiting:wantsWhatsApp && !whatsappReady)
+                status="Heartbeat completed at " + clock().formatted(date:.omitted,time:.shortened) + (briefWanted ? ". Today’s brief is current; useful items are in Review inbox. " : ". Useful items are in Review inbox. ") + waitingStatus(accounts:runtime.currentSources(whatsappReady).accounts,mailReview:mailReview,nativeReady:nativeReady,whatsappWaiting:wantsWhatsApp && !whatsappReady)
                 if !stageFailures.isEmpty {
                     var retained=state.accounts[registration] ?? account
                     retained=PAHeartbeatRules.failed(retained,now:clock(),minutes:intervalMinutes)
                     state.accounts[registration]=retained;try save()
-                    status="Today’s brief updated. Some analysis did not finish; completed work is saved. See the stage details in Heartbeat history. The next scheduled heartbeat checks fresh information."
+                    status="Some analysis did not finish; completed work is saved. See the stage details in Heartbeat history. The next scheduled heartbeat checks fresh information."
                 }
                 if !runtime.environment().proposalsEnabled { status += " Review proposals are disabled." }
                 else if runtime.environment().proposalAllowanceReached { status += " Daily comparison allowance reached; source checks continue." }
