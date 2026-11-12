@@ -157,6 +157,17 @@
       ]
     },
     {
+      "id": "quick-ask",
+      "tier": "source-free",
+      "script": "scripts/checks/test-quick-ask.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "dictation",
       "tier": "source-free",
       "script": "scripts/checks/test-dictation.sh",

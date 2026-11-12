@@ -504,6 +504,7 @@ struct SettingsView: View {
                         Text("Closing the dashboard keeps the menu bar app running. Choose Quit to stop it.").font(.caption).foregroundStyle(.secondary)
                         if let error { Text(error).foregroundStyle(.orange) }
                     }
+                    QuickAskSettings()
                     Section("Local sources") {
                         Text("Calendar and Reminders are read from macOS. Reminders remains the source of truth for to-do and shopping tasks. Apple Mail is read-only. Refresh collects source changes locally and makes no AI calls.").font(.callout)
                         Button("Open Privacy & Security") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security")!) }
@@ -619,6 +620,21 @@ struct PAHelpSections:View {
             if let openHelpWindow {
                 Section { Button("Open Help in its own window",action:openHelpWindow) }
             }
+        }
+    }
+}
+
+/// Settings → General: the keyboard shortcut for the quick-ask pill.
+struct QuickAskSettings: View {
+    @AppStorage(QuickAskShortcut.key) private var saved = QuickAskShortcut.standard.rawValue
+    var body: some View {
+        Section("Quick ask") {
+            Picker("Keyboard shortcut", selection: $saved) {
+                ForEach(QuickAskShortcut.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            Text("Press it in any app to open a small message box for 3PO. It is the same chat as the dashboard: paste text or images, drop files, or use the mic, then press Return. Escape or clicking elsewhere hides it.").font(.caption).foregroundStyle(.secondary)
+            if let problem = QuickAskController.shared.shortcutProblem { Text(problem).font(.caption).foregroundStyle(.orange) }
+            Button("Open quick ask") { QuickAskController.shared.show() }
         }
     }
 }
