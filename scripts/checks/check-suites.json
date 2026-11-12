@@ -646,6 +646,18 @@
       ]
     },
     {
+      "id": "chore-models",
+      "tier": "source-free",
+      "script": "scripts/checks/test-chore-models.sh",
+      "effects": [
+        "fictional providers",
+        "private UserDefaults suites"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "claude-code",
       "tier": "source-free",
       "script": "scripts/checks/test-claude-code.sh",
