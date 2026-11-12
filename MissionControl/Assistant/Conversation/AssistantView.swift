@@ -772,12 +772,13 @@ struct AssistantSourceSettings: View {
                     Picker("Check every",selection:$model.heartbeat.intervalMinutes) { Text("15 minutes").tag(15);Text("30 minutes").tag(30);Text("1 hour").tag(60);Text("2 hours").tag(120) }
                     Toggle("Include email assessment",isOn:$model.emailSummaries.enabled)
                     Toggle("Include selected WhatsApp chats",isOn:$model.heartbeat.whatsappEnabled)
+                    BriefRefreshTimesRows(times:$model.briefings.refreshTimes)
                     NotificationSettingsRows(model:model)
                     let progress=model.heartbeat.state.accounts[model.inference.activeID]
                     LabeledContent("Last source check",value:progress?.checked?.formatted(date:.abbreviated,time:.shortened) ?? "Not recorded")
                     LabeledContent("Last completed heartbeat",value:progress?.assessed?.formatted(date:.abbreviated,time:.shortened) ?? "Not recorded")
                     LabeledContent("Automatic review",value:model.heartbeat.scheduleStatus(model))
-                    Text("Each heartbeat analyses collected mail and enabled context, prepares review items and rewrites Today’s brief for the current time. Mail refreshes independently every five minutes. Missed checks catch up once on opening or waking.").font(.caption).foregroundStyle(.secondary)
+                    Text("New mail and messages are reviewed within about 20 minutes of arriving; nothing is re-read when nothing is new. The full check, including memory learning, runs at the interval above. Today’s brief is rewritten at its set times, and when you choose Update. Times missed while the Mac was asleep catch up once.").font(.caption).foregroundStyle(.secondary)
                     Button("Open Review inbox") {model.workspace.showReviewInbox();openWindow(id:"dashboard")}.disabled(model.workspace.readOnly)
                     Button("View heartbeat history…") {showingActivity=true}
                     Button("Run heartbeat now") { model.heartbeat.check(model,manual:true) }.disabled(model.heartbeat.manualCheckBlockReason(model) != nil).help(model.heartbeat.manualCheckHelp(model))
@@ -1127,5 +1128,24 @@ private struct DictationButton: View {
         .buttonStyle(.plain)
         .help(dictation.recording ? "Stop listening (Return also stops; Escape cancels)" : "Dictate on this Mac")
         .accessibilityLabel(dictation.recording ? "Stop listening" : "Dictate a message")
+    }
+}
+
+/// The automatic brief's local times (12 November): three by default, one to six allowed.
+private struct BriefRefreshTimesRows: View {
+    @Binding var times:[Int]
+    private func date(_ minutes:Int)->Date {Calendar.current.date(byAdding:.minute,value:minutes,to:Calendar.current.startOfDay(for:.now)) ?? .now}
+    private func minutes(_ date:Date)->Int {let parts=Calendar.current.dateComponents([.hour,.minute],from:date);return (parts.hour ?? 0)*60+(parts.minute ?? 0)}
+    var body: some View {
+        ForEach(Array(times.enumerated()),id:\.offset) {index,value in
+            HStack {
+                DatePicker(index == 0 ? "Rewrite Today’s brief at" : "and at",selection:Binding(get:{date(value)},set:{new in var next=times;next[index]=minutes(new);times=next}),displayedComponents:.hourAndMinute)
+                if times.count > 1 {Button {var next=times;next.remove(at:index);times=next} label:{Image(systemName:"minus.circle")}.buttonStyle(.borderless).help("Remove this time")}
+            }
+        }
+        HStack {
+            if times.count < 6 {Button("Add a time") {times=times+[min(1439,(times.max() ?? 720)+120)]}}
+            if times != BriefingRules.defaultRefreshMinutes {Button("Use 07:00, 12:00, 17:00") {times=BriefingRules.defaultRefreshMinutes}}
+        }
     }
 }

@@ -386,6 +386,45 @@ import SwiftData
         check(!corruptService.readable && corrupt.prepareCount == 0,"Corrupt saved state fails closed before any source or child work")
         check(try corruptRepository.read("paHeartbeat") == original,"Corrupt original bytes remain intact")
         check(!service.statusFor("another-fictional-owner").contains("Heartbeat completed"),"Another account never displays the previous owner's detail")
+        // Triggers (12 November): arrivals and set brief times start runs between full reviews.
+        do {
+            let quietWorld=FictionalHeartbeatWorld(),quietStore=try store()
+            let triggered=make(quietWorld,quietStore)
+            triggered.intervalMinutes=120
+            var arrivals=false,briefDue=false,learned=0
+            func ports()->HeartbeatRuntime {
+                var value=quietWorld.runtime()
+                value.arrivals={arrivals};value.briefDue={briefDue}
+                value.learning={request in try request.validate();learned += 1;return .init(detail:"Fictional learning")}
+                return value
+            }
+            func run() async {triggered.check(runtime:ports());await until{!triggered.busy}}
+            await run()
+            let first=triggered.state.accounts[owner]!
+            check(learned == 1 && !quietWorld.stages.contains("brief") && first.fullChecked == quietWorld.now && first.reviews?.last?.outcome() == "Completed" && first.reviews?.last?.summary.contains("Brief not due") == true,"A full run without a due brief completes, learns and skips the brief")
+            quietWorld.now=quietWorld.now.addingTimeInterval(25*60)
+            let before=quietWorld.prepareCount
+            await run()
+            check(quietWorld.prepareCount == before,"Nothing new and no brief time: no run between full reviews")
+            arrivals=true
+            await run()
+            check(quietWorld.prepareCount == before,"The arrival check is read at most every five minutes")
+            quietWorld.now=quietWorld.now.addingTimeInterval(6*60)
+            await run()
+            let arrival=triggered.state.accounts[owner]!
+            check(quietWorld.prepareCount == before+1 && learned == 1 && !quietWorld.stages.contains("brief") && quietWorld.stages.filter{$0 == "suggestions"}.count == 2,"New arrivals start a run that skips learning and the brief")
+            check(arrival.fullChecked == first.fullChecked && arrival.checked == quietWorld.now,"An arrival run does not postpone the full review")
+            quietWorld.now=quietWorld.now.addingTimeInterval(60)
+            await run()
+            check(quietWorld.prepareCount == before+1,"Arrivals are grouped: no second run inside the grouping window")
+            briefDue=true
+            await run()
+            check(quietWorld.stages.contains("brief") && learned == 1 && triggered.state.accounts[owner]?.reviews?.last?.briefUpdated == true,"A set brief time starts a run that writes the brief")
+            briefDue=false;arrivals=false
+            quietWorld.now=first.fullChecked!.addingTimeInterval(7200)
+            await run()
+            check(learned == 2,"The full review still runs at the configured interval")
+        }
         print("HeartbeatService: \(checks) contracts passed; fictional stages/clock/device and private disk storage, no dashboard, native sources or AI.")
     }
 }

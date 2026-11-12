@@ -104,6 +104,8 @@ struct BriefingState: Codable {
     var reviewQuestions:[BriefingQuestion]? = nil
     var writingPrompts:[String:String]? = nil
     var writingPromptRevisions:[String:UUID]? = nil
+    /// When the automatic brief was last written, per registration.
+    var refreshChecked:[String:Date]? = nil
     func writingPrompt(_ registration:String)->BriefWritingPrompt {
         .init(registration:registration,text:writingPrompts?[registration] ?? BriefingRules.defaultWritingPrompt,revision:writingPromptRevisions?[registration])
     }
@@ -189,6 +191,24 @@ enum BriefingRules {
     }
     static func greeting(_ now: Date, calendar: Calendar = .current) -> String {
         "Good \(period(now,calendar:calendar))."
+    }
+    /// The automatic brief is rewritten at set local times (12 November, the human's
+    /// choice: 07:00, 12:00 and 17:00 by default, editable), every time, and not because
+    /// something changed or the app was opened. Minutes after local midnight.
+    static let defaultRefreshMinutes = [7*60,12*60,17*60]
+    static func refreshMinutes(_ stored:[Int]?)->[Int] {
+        let valid=Array(Set((stored ?? []).filter{(0..<1440).contains($0)})).sorted()
+        return valid.isEmpty || valid.count > 6 ? defaultRefreshMinutes : valid
+    }
+    /// Due when a set time has passed since the last automatic brief. Times missed while
+    /// the Mac slept or 3PO was closed collapse into one catch-up; none is replayed.
+    static func refreshDue(last:Date?,now:Date,calendar:Calendar = .current,times:[Int] = defaultRefreshMinutes)->Bool {
+        guard let last else {return true}
+        let start=calendar.startOfDay(for:now)
+        return times.contains {minutes in
+            guard let time=calendar.date(byAdding:.minute,value:minutes,to:start) else {return false}
+            return time <= now && last < time
+        }
     }
     static func clockInput(_ now: Date, calendar: Calendar = .current) -> [String:String] {
         ["now":DateRules.localTimestamp(now,calendar:calendar),"timezone":calendar.timeZone.identifier,

@@ -47,7 +47,11 @@ import SwiftData
             try request.validate()
             let failures = [result.failure, guidance.failure, pages.failure].compactMap { $0 }
             return .init(failure:failures.isEmpty ? nil : failures.joined(separator:" · "),detail:[result.detail, guidance.detail, pages.detail].joined(separator:" "),skipped:result.skipped && guidance.skipped && pages.skipped)
-        },started:{model.heartbeatActivityStarted($0,$1,$2)},finished:{model.heartbeatActivityFinished($0,$1)})
+        },arrivals:{
+            let ready=sources(model,whatsappReady:false).wantsWhatsApp && model.whatsapp.connected && !model.whatsapp.linkedIdentity.isEmpty
+            let current=sources(model,whatsappReady:ready)
+            return pending(model,mailReview:current.mailReview,whatsappReady:current.whatsappReady,nativeReady:current.nativeReady).any
+        },briefDue:{model.briefings.refreshDue(model,now:model.heartbeat.currentTime)},started:{model.heartbeatActivityStarted($0,$1,$2)},finished:{model.heartbeatActivityFinished($0,$1)})
     }
 
     /// An explicit heartbeat finishes the context backlog captured at its start. Each call

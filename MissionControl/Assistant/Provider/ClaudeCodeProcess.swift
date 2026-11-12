@@ -38,6 +38,18 @@ enum ClaudeCodeInvocation {
     }
 
     /// Deliberate allowlist: API keys, tokens, base URLs and loader variables are never inherited.
+    /// Whether a request's prompt is worth writing to the prompt cache (12 November).
+    /// Measured on Claude Code 2.1.310 with a fictional prompt: the CLI writes the whole
+    /// request to a one-hour cache and a second process reads a matching system prompt
+    /// back. A chat turn re-sends its transcript on every tool round, so it reads what it
+    /// wrote. A background job sends one large request whose content differs every run:
+    /// it only ever writes. Those jobs send plain input instead (`DISABLE_PROMPT_CACHING`).
+    static func cachesPrompt(_ purpose: AIRequestPurpose) -> Bool { [.conversation, .setup, .connectionCheck].contains(purpose) }
+    static func environment(_ inherited: [String: String], cachesPrompt: Bool) -> [String: String] {
+        var environment = environment(inherited)
+        if !cachesPrompt { environment["DISABLE_PROMPT_CACHING"] = "1" }
+        return environment
+    }
     static func environment(_ inherited: [String: String]) -> [String: String] {
         var environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "ENABLE_TOOL_SEARCH": "false", "DISABLE_TELEMETRY": "1",
                            "DISABLE_ERROR_REPORTING": "1", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]

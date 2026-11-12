@@ -258,6 +258,18 @@ import Foundation
             ("Keep `print(calendar_4)` as code.","Keep `print(calendar_4)` as code.")
         ]
         for (raw,expected) in examples {precondition(PAProse.display(raw) == expected,"Source-reference presentation must preserve readable prose, Markdown, links and code");precondition(PAProse.display(expected) == expected,"Presentation must be idempotent")}
+        // Set times (12 November).
+        var utc=Calendar(identifier:.gregorian);utc.timeZone=TimeZone(identifier:"UTC")!
+        func at(_ hour:Int,_ minute:Int = 0)->Date {utc.date(from:DateComponents(year:2026,month:11,day:12,hour:hour,minute:minute))!}
+        precondition(BriefingRules.refreshDue(last:nil,now:at(3),calendar:utc),"No brief yet is due")
+        precondition(!BriefingRules.refreshDue(last:at(7,5),now:at(11,59),calendar:utc),"Not due by the hour")
+        precondition(BriefingRules.refreshDue(last:at(7,5),now:at(12),calendar:utc),"Due once the next set time passes")
+        precondition(!BriefingRules.refreshDue(last:at(12,1),now:at(16,30),calendar:utc))
+        precondition(BriefingRules.refreshDue(last:at(12,1),now:at(17,20),calendar:utc) && !BriefingRules.refreshDue(last:at(17,21),now:at(23,50),calendar:utc))
+        precondition(BriefingRules.refreshDue(last:at(23).addingTimeInterval(-86400),now:at(7),calendar:utc) && !BriefingRules.refreshDue(last:at(23).addingTimeInterval(-86400),now:at(6,59),calendar:utc),"Yesterday's brief waits for the morning time")
+        precondition(BriefingRules.refreshDue(last:at(6,50).addingTimeInterval(-86400),now:at(18),calendar:utc) && !BriefingRules.refreshDue(last:at(18,1),now:at(19),calendar:utc),"Three times missed while asleep are one catch-up, not three")
+        precondition(BriefingRules.refreshDue(last:at(7,5),now:at(9,30),calendar:utc,times:[9*60+30]) && !BriefingRules.refreshDue(last:at(7,5),now:at(12),calendar:utc,times:[6*60]),"Custom times replace the defaults")
+        precondition(BriefingRules.refreshMinutes(nil) == [420,720,1020] && BriefingRules.refreshMinutes([]) == [420,720,1020] && BriefingRules.refreshMinutes([1020,-5,420,420,2000]) == [420,1020] && BriefingRules.refreshMinutes(Array(0..<7)) == [420,720,1020],"Saved times are validated, sorted and de-duplicated; none or too many fall back to 07:00, 12:00, 17:00")
         for kind in ["calendar","reminder","mail","weather","whatsapp","memory","workspace","resolved"] {precondition(PAProse.display("Readable sentence. ["+kind+"_19]") == "Readable sentence.")}
         print("PASS source-reference presentation: eight source families, grouped citations, readable bare labels, punctuation, Unicode, Markdown/link/code preservation and idempotence; no stored records changed.")
     }

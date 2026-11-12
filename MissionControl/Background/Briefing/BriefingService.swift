@@ -199,6 +199,22 @@ import EventKit
         try LocalRecordRepository(container: container).save(state, key: "dailyBriefings")
     }
     func cancel() { task?.cancel() }
+    /// Local times of the automatic brief, minutes after midnight; editable in Settings.
+    var refreshTimes:[Int] = BriefingRules.refreshMinutes(UserDefaults.standard.array(forKey:"paBriefRefreshMinutes") as? [Int]) {
+        didSet {
+            let valid=BriefingRules.refreshMinutes(refreshTimes)
+            if valid != refreshTimes {refreshTimes=valid;return}
+            guard refreshTimes != oldValue else {return}
+            UserDefaults.standard.set(refreshTimes,forKey:"paBriefRefreshMinutes")
+        }
+    }
+    /// No-AI check used by the heartbeat: has a set brief time passed since the last automatic brief?
+    func refreshDue(_ model:DashboardModel,now:Date = .now)->Bool {
+        let registration=model.inference.activeID
+        let written=state.updatedBriefs?[registration].flatMap{$0.day == BriefingRules.day(now) ? $0.created : nil}
+        let last=[written,state.refreshChecked?[registration]].compactMap{$0}.max()
+        return BriefingRules.refreshDue(last:last,now:now,times:refreshTimes)
+    }
     func check(_ model: DashboardModel, manual: Bool = false, live requestedUpdate: Bool = false, heartbeatID:String? = nil, mailReview:MailReviewScope? = nil, whatsappReady:Bool = true,heartbeatRequest:HeartbeatChildRequest? = nil) {
         let heartbeat=heartbeatID != nil,heartbeatControls=model.heartbeat.controlsRevision
         if heartbeat {
@@ -418,7 +434,7 @@ import EventKit
                     try heartbeatRequest!.claim()
                 }
                 guard learnedBriefGuidance == model.learnedInstructionText("brief", registration: registration) else { throw MemoryLearningFailure.changed }
-                let text = String(data:try JSONSerialization.data(withJSONObject:input),encoding:.utf8)!
+                let text = String(decoding:try PromptLayout.orderedJSON(input,first:PromptLayout.briefFirst,last:PromptLayout.briefLast),as:UTF8.self)
                 @MainActor func infer() async throws->PAResponse {
                     #if DEBUG
                     if ["--validate-advice-context","--validate-review-inbox"].contains(where:ProcessInfo.processInfo.arguments.contains),let evaluationInference {return try await evaluationInference(input,writingPrompt.text,preferences,selectedModel)}
@@ -437,6 +453,7 @@ import EventKit
                 let record = DailyBriefing(id: registration + ":" + day + ":" + UUID().uuidString, registration: registration, day: day, created: .now, items: items, sources: sources, coverage: coverage, sourceScope:scope(model), message:try BriefingRules.message(response),morningID:live ? morning?.id : nil,heartbeatID:heartbeatID,widgetOnly:live && morning == nil,memoryDependencies:memoryCapture.dependencies,whatsappDependencies:whatsappDependencies,reviewAcknowledgementRevision:acknowledgementRevision,reviewAcknowledgementReceipts:acknowledgementContext.map(ReviewAcknowledgementReceipt.init),emailResolutionReceipts:resolutionReceipts,contextPageDependencies:memoryCapture.contextPageDependencies,reviewPolicy:.init(capturedReviewPolicy))
                 let question=heartbeat ? try BriefingRules.reviewQuestion(response,snapshot:record) : nil
                 let previous = state
+                if live {var checked=state.refreshChecked ?? [:];checked[registration] = .now;state.refreshChecked=checked}
                 if let question,BriefingRules.unreportedQuestion(question,prior:state.reviewQuestions ?? []) {
                     let questions=(state.reviewQuestions ?? [])+[question]
                     state.reviewQuestions=questions.filter{!$0.dismissed && !$0.answered}+Array(questions.filter{$0.dismissed || $0.answered}.suffix(40))

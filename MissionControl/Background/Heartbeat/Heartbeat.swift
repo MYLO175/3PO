@@ -12,6 +12,9 @@ struct PAHeartbeatAccount: Codable {
     var reviews:[PAReviewRun]? = nil
     var retryAfter:Date? = nil
     var retryReason:String? = nil
+    /// Last run at the configured interval (the full review, including learning).
+    /// Runs started by new arrivals or a brief time leave it unchanged.
+    var fullChecked:Date? = nil
 }
 struct PAReviewRun:Codable,Identifiable {
     var id:String
@@ -35,11 +38,13 @@ struct PAReviewRun:Codable,Identifiable {
     func outcome(running:Bool = false)->String {
         if finished == nil {return running ? "Running" : "Interrupted"}
         if phase == "suspended" { return "Paused for sleep" }
-        if briefUpdated == true {return ["failed","interrupted"].contains(phase) ? "Partly completed" : "Completed"}
+        if briefUpdated == true || briefNotDue {return ["failed","interrupted"].contains(phase) ? "Partly completed" : "Completed"}
         return phase == "failed" ? "Failed" : phase == "interrupted" ? "Interrupted" : phase == "waiting" ? "Waiting" : "Checked"
     }
+    /// The run finished without a brief stage because no set brief time had passed.
+    var briefNotDue:Bool {briefUpdated != true && steps?.first{$0.id == "brief"}?.status == "skipped"}
     var summary:String {
-        var parts=[briefUpdated == nil ? "Earlier review saved" : briefUpdated == true ? "Brief updated" : "Brief not updated"]
+        var parts=[briefUpdated == nil ? "Earlier review saved" : briefUpdated == true ? "Brief current" : briefNotDue ? "Brief not due" : "Brief not updated"]
         if preparedItems > 0 {parts.append("\(preparedItems) suggestion\(preparedItems == 1 ? "" : "s")")}
         if drafts > 0 {parts.append("\(drafts) draft\(drafts == 1 ? "" : "s")")}
         if let questions,questions > 0 {parts.append("\(questions) question\(questions == 1 ? "" : "s")")}
@@ -103,7 +108,22 @@ enum PAHeartbeatRules {
             if account.retryReason == "allowance",let day,let allowance,canClaim(account,day:day,limit:allowance) {return now}
             return retry
         }
-        return account.checked?.addingTimeInterval(Double(minutes)*60) ?? now
+        return (account.fullChecked ?? account.checked)?.addingTimeInterval(Double(minutes)*60) ?? now
+    }
+    /// Why a run starts (12 November). Noticing is free and frequent; thinking happens
+    /// when something is new. `full` is the configured interval, now the safety net
+    /// that also runs learning. `arrival` is new mail, WhatsApp or queued feedback
+    /// between full runs, grouped over `arrivalMinutes`. `brief` is a set brief time.
+    enum Trigger:Equatable {case manual,full,arrival,brief}
+    static let arrivalMinutes = 20
+    static func trigger(_ account:PAHeartbeatAccount,now:Date,minutes:Int = defaultMinutes,day:String? = nil,allowance:Int? = nil,manual:Bool = false,briefDue:()->Bool = {false},arrivals:()->Bool = {false})->Trigger? {
+        if manual {return .manual}
+        if due(account,now:now,minutes:minutes,day:day,allowance:allowance) {return .full}
+        // A failed, deferred or allowance-limited run keeps its own retry time.
+        guard account.retryAfter == nil,account.phase != "assessing",let checked=account.checked else {return nil}
+        if briefDue() {return .brief}
+        guard now.timeIntervalSince(checked) >= Double(arrivalMinutes)*60,arrivals() else {return nil}
+        return .arrival
     }
     static func due(_ account: PAHeartbeatAccount, now: Date, minutes:Int = defaultMinutes,day:String? = nil,allowance:Int? = nil) -> Bool {
         nextReview(account,now:now,minutes:minutes,day:day,allowance:allowance) <= now
@@ -133,7 +153,7 @@ enum PAHeartbeatRules {
         // Keep completed work/call claims, but a lid/sleep interruption does not
         // consume the due interval or postpone the fresh wake catch-up.
         var value=account;value.phase="idle";value.pending=true
-        value.checked=prior.checked;value.retryAfter=prior.retryAfter;value.retryReason=prior.retryReason
+        value.checked=prior.checked;value.fullChecked=prior.fullChecked;value.retryAfter=prior.retryAfter;value.retryReason=prior.retryReason
         return value
     }
     static func interrupted(_ account:PAHeartbeatAccount,now:Date,foreground:Bool,minutes:Int = defaultMinutes)->PAHeartbeatAccount {

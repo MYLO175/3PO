@@ -705,6 +705,17 @@
       ]
     },
     {
+      "id": "prompt-layout",
+      "tier": "source-free",
+      "script": "scripts/checks/test-prompt-layout.sh",
+      "effects": [
+        "fictional prompt input"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "claude-api",
       "tier": "source-free",
       "script": "scripts/checks/test-claude-api.sh",

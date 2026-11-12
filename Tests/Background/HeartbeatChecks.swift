@@ -204,6 +204,22 @@ import Foundation
         precondition(PAHeartbeatAlertRules.repeatedMessage(learnStreak[2],history:learnStreak).hasPrefix("Updating memory hasn’t worked in the last 3 heartbeats."),"A repeated stage uses an ordinary name")
         precondition(PAHeartbeatAlertRules.classify(sampleRun("ok",0,phase:"idle",brief:true),history:[],needsAction:false) == .quiet,"A finished run has nothing to alert")
         precondition(PAHeartbeatAlertRules.actionText("Memory: Claude Code is signed out. Sign in with Claude in Settings. · Email review: fixture",needsAction:{$0.contains("Sign in")}) == "Claude Code is signed out. Sign in with Claude in Settings.","The action part of a failure loses its internal stage label")
+        // Triggers (12 November).
+        let triggerNow=Date(timeIntervalSince1970:1_800_000_000)
+        let rested=PAHeartbeatAccount(checked:triggerNow.addingTimeInterval(-25*60),fullChecked:triggerNow.addingTimeInterval(-25*60))
+        precondition(PAHeartbeatRules.trigger(rested,now:triggerNow) == nil,"Nothing new: no run before the full interval")
+        precondition(PAHeartbeatRules.trigger(rested,now:triggerNow,arrivals:{true}) == .arrival,"New arrivals run after the grouping window")
+        precondition(PAHeartbeatRules.trigger(rested,now:triggerNow,briefDue:{true}) == .brief)
+        precondition(PAHeartbeatRules.trigger(rested,now:triggerNow,manual:true) == .manual)
+        let recent=PAHeartbeatAccount(checked:triggerNow.addingTimeInterval(-5*60),fullChecked:triggerNow.addingTimeInterval(-50*60))
+        var asked=false
+        precondition(PAHeartbeatRules.trigger(recent,now:triggerNow,arrivals:{asked=true;return true}) == nil && !asked,"Arrivals group for twenty minutes and are not even read before then")
+        precondition(PAHeartbeatRules.trigger(recent,now:triggerNow.addingTimeInterval(10*60),arrivals:{true}) == .full,"Arrival runs never postpone the full review")
+        var waiting=rested;waiting.retryAfter=triggerNow.addingTimeInterval(600);waiting.retryReason="failure"
+        precondition(PAHeartbeatRules.trigger(waiting,now:triggerNow,briefDue:{true},arrivals:{true}) == nil,"A failed run waits for its retry time; arrivals cannot cause a retry storm")
+        precondition(PAHeartbeatRules.trigger(.init(),now:triggerNow) == .full,"A first run is a full review")
+        let legacyTrigger=PAHeartbeatAccount(checked:triggerNow.addingTimeInterval(-3600))
+        precondition(PAHeartbeatRules.due(legacyTrigger,now:triggerNow),"Saved state without fullChecked keeps its due time")
         print("PASS heartbeat: configurable due boundaries, periodic assessment including unchanged context and single catch-up, persisted daily request allowance, day rollover, captured account isolation and failed/incomplete inference rescheduled with fresh context and preserved receipts")
     }
 }
