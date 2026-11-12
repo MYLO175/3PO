@@ -77,6 +77,7 @@ import SwiftData
         guard model.heartbeat.deviceAvailable,model.inference.inferenceVerified,!model.inference.usagePaused,model.assistant.memory.canSaveReviewPreference else {throw ActionFailure.message("PA interpretation is unavailable right now. Your feedback is retained; reconnect or save only your words.")}
         try heartbeatRequest?.validate()
         let selected=inferenceModel ?? model.inference.selectedModel,ownershipCurrent=feedbackOwnershipGuard(source,model:model,isCurrent:isCurrent)
+        let chore=model.inference.choice(for:.reviewFeedback,main:selected)
         busy=true
         defer {busy=false;reviewFeedbackTask=nil}
         let operation=Task {
@@ -85,7 +86,7 @@ import SwiftData
             },readBody:{try heartbeatRequest?.validate();return try await model.mail.body(accountID:source.message.accountID,messageID:source.message.messageID,expectedInternetMessageID:source.message.internetMessageID,mailboxName:source.message.mailboxName)},infer:{input in
                 try heartbeatRequest?.validate()
                 try heartbeatRequest?.claim()
-                let response=try await model.inference.typedResult(input:[["role":"user","content":input]],instructions:ReviewFeedbackRules.instructions,tools:ReviewFeedbackRules.tools,model:selected,effort:"medium",purpose:.reviewFeedback)
+                let response=try await model.inference.typedResult(input:[["role":"user","content":input]],instructions:ReviewFeedbackRules.instructions,tools:ReviewFeedbackRules.tools,model:chore.model,effort:chore.effort,purpose:.reviewFeedback)
                 return try ReviewFeedbackRules.completedJSON(response)
             })
         }
@@ -112,11 +113,7 @@ import SwiftData
         } catch { self.error = "Saved email summaries could not be loaded."; paused = true }
     }
     func guidancePreferences(_ registration: String) -> [ReviewGuidancePreference] {
-        guard let memory = reviewMemory, memory.enabled else { return [] }
-        return memory.reviewPreferences(registration).filter { $0.conversationID == nil }.reversed().map {
-            let text = $0.reviewInterpretation == nil && !($0.reviewContext ?? "").isEmpty ? "For " + $0.reviewContext! + ": " + $0.text : $0.text
-            return .init(dependency: .init(id: $0.id.uuidString, fingerprint: MemoryDependencyRules.fingerprint(MemoryRetrieval.record($0))), text: text)
-        }
+        reviewMemory?.reviewGuidancePreferences(registration) ?? []
     }
     func policy(_ registration:String)->ReviewPolicyCapture {
         if let shared=sharedPolicies?[registration] {return shared}

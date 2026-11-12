@@ -42,11 +42,14 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     private(set) var provider: PAProvider
     /// The registration Claude work runs under; ignored while ChatGPT is selected.
     private(set) var pinnedRegistration: String
+    /// Per-chore model and reasoning settings (Settings → Connections).
+    @ObservationIgnored let chores: PAChoreSettings
 
     init(chatGPT: any PAInferenceConnection, claude: (any PAInferenceConnection)? = nil, defaults: UserDefaults = .standard) {
         self.chatGPT = chatGPT
         self.claude = claude
         self.defaults = defaults
+        chores = PAChoreSettings(defaults: defaults)
         let stored = defaults.string(forKey: Keys.provider).flatMap(PAProvider.init(rawValue:)) ?? .chatGPT
         let pinned = defaults.string(forKey: Keys.registration) ?? ""
         pinnedRegistration = pinned
@@ -63,6 +66,13 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     var inferenceVerified: Bool { selected.inferenceVerified }
     var hasSession: Bool { selected.hasSession }
     private var selected: any PAInferenceConnection { provider == .claudeCode ? claude ?? chatGPT : chatGPT }
+    var modelCatalogue: [String] { selected.modelCatalogue }
+    /// The captured main model decides the provider, so one provider switch still covers all AI work.
+    func choice(for purpose: AIRequestPurpose, main: String?) -> PAInferenceChoice {
+        let main = main ?? selectedModel
+        let catalogue = PAProvider(model: main) == .claudeCode ? claude?.modelCatalogue ?? [] : chatGPT.modelCatalogue
+        return chores.choice(for: purpose, mainModel: main, catalogue: catalogue)
+    }
 
     /// Selecting Claude pins the registration whose data is currently shown; a
     /// Claude-only workspace receives a stable local registration instead.
@@ -146,6 +156,8 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     var usagePaused: Bool { router.usagePaused }
     var inferenceVerified: Bool { router.inferenceVerified }
     var hasSession: Bool { router.hasSession }
+    var modelCatalogue: [String] { router.modelCatalogue }
+    func choice(for purpose: AIRequestPurpose, main: String?) -> PAInferenceChoice { router.choice(for: purpose, main: main) }
     func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
         try await PAInferenceLane.$current.withValue(.foreground) { try await router.streamResponse(input: input, instructions: instructions, model: model, effort: effort, purpose: purpose, onDelta: onDelta) }
     }

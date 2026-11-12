@@ -18,6 +18,11 @@ struct MemoryConnection: Codable, Equatable {
 /// Recover a literal span from the current human message, allowing presentation-only differences.
 /// This never paraphrases, borrows prior messages or bypasses semantic human-fact validation.
 enum MemoryEvidence {
+    /// The human's own message, kept as a chat-saved fact's or rule's original words. Not validated.
+    static func originalWords(_ human: String) -> String? {
+        let value = String(human.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        return value.isEmpty ? nil : value
+    }
     static func match(_ quote:String?,human:String)->String? {
         guard let quote else { return nil }
         let value=quote.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -134,7 +139,19 @@ struct PAMemory: Codable, Identifiable, Equatable {
 }
 enum MemoryRules {
     static func needsReview(_ memory: PAMemory, now: Date = .now) -> Bool {
-        !memory.explicit && (memory.source != nil || !(memory.certainty == .stated && memory.durability == .stable)) && now.timeIntervalSince(memory.reviewed) >= 90 * 86400
+        !memory.explicit && (memory.source != nil || !(memory.certainty == .stated && memory.durability == .stable)) && now.timeIntervalSince(memory.reviewed) >= 90 * 86400 && !upcoming(memory, now: now)
+    }
+    /// The date a commitment is for, only where a field reliably holds it: the start of the
+    /// Calendar event or the due date of the Reminder it was learned from. Message dates
+    /// (Mail, WhatsApp, conversation) say when it was said, so they never count, and no date
+    /// is read out of prose.
+    static func scheduledDate(_ memory: PAMemory) -> Date? {
+        guard memory.kind == .commitment, let source = memory.source, source.identity.kind == .calendar || source.identity.kind == .reminder else { return nil }
+        return source.sourceDate
+    }
+    /// Still ahead, counting the whole scheduled day so a date-only due date lasts until it ends.
+    static func upcoming(_ memory: PAMemory, now: Date = .now) -> Bool {
+        scheduledDate(memory).map { now.timeIntervalSince($0) < 86400 } ?? false
     }
     static func archived(_ memory: PAMemory, now: Date = .now) -> Bool {
         guard let resolved = memory.resolved else { return false }
@@ -346,6 +363,10 @@ enum MemoryRetrieval {
         func ordered(_ lhs: PAMemory, _ rhs: PAMemory) -> Bool {
             let a = scores[lhs.id] ?? 0, b = scores[rhs.id] ?? 0
             if a != b { return a > b }
+            // Upcoming dated commitments lead ties, soonest first, ahead of preferences.
+            let left = MemoryRules.upcoming(lhs, now: now) ? MemoryRules.scheduledDate(lhs) : nil, right = MemoryRules.upcoming(rhs, now: now) ? MemoryRules.scheduledDate(rhs) : nil
+            if (left == nil) != (right == nil) { return left != nil }
+            if let left, let right, left != right { return left < right }
             if lhs.explicit != rhs.explicit { return lhs.explicit }
             if (lhs.kind == .preference) != (rhs.kind == .preference) { return lhs.kind == .preference }
             if (lhs.conversationID == conversationID) != (rhs.conversationID == conversationID) { return lhs.conversationID == conversationID }

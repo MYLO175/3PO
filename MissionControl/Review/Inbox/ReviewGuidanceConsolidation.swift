@@ -23,6 +23,7 @@ extension EmailSummaryService {
             return .init(failure: "Review guidance exceeds the supported document size. Edit it before the next assessment; no preferences were discarded.", detail: "Review guidance is retained.", skipped: false)
         }
         let selectedModel = model.inference.selectedModel
+        let chore=model.inference.choice(for:.learning,main:selectedModel)
         let permission = memory.useRevision, controls = memory.controlsRevision
         busy = true
         defer { busy = false }
@@ -33,7 +34,7 @@ extension EmailSummaryService {
             if let infer { result = try await infer(input) }
             else {
                 result = try await model.inference.typedResult(input: [["role": "user", "content": input]], instructions: ReviewGuidanceRules.instructions,
-                    tools: ReviewGuidanceRules.tools, model: selectedModel, effort: "medium", purpose: .learning)
+                    tools: ReviewGuidanceRules.tools, model:chore.model,effort:chore.effort,purpose:.learning)
             }
             try Task.checkCancellation(); try request.validate()
             guard registration == model.inference.activeID, memory.enabled, memory.learningEnabled,

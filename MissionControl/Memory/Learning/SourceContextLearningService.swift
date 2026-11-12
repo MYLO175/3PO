@@ -96,6 +96,7 @@ import SwiftData
         var claim=progress;claim.paused=true;state.scopes[scopeKey]=claim
         do { try save() } catch { state=previous;self.error=error.localizedDescription;return }
         let selectedModel=model.inference.selectedModel
+        let chore=model.inference.choice(for:.learning,main:selectedModel)
         let sourcesEnabled=assistant.contextEnabled,contextRevision=assistant.contextRevision,memoryControls=memory.controlsRevision
         let selectedMemory=Array(memory.context(registration,query:batch.map(\.text).joined(separator:" "),now:model.now()).prefix(12))
         let existing=selectedMemory.map{["text":String(($0["text"] ?? "").prefix(500)),"certainty":$0["certainty"] ?? "unknown"]}
@@ -126,7 +127,7 @@ import SwiftData
                 guard scope == model.whatsapp.scope(for:model.inference.activeID),access == model.whatsappLearningAccess,learningAccess == accessSnapshot(model),registration == model.inference.activeID,memoryCurrent(),
                       memoryControls == memory.controlsRevision,memory.enabled,memory.learningEnabled,assistant.contextEnabled,contextRevision == assistant.contextRevision,!assistant.busy else { throw MemoryLearningFailure.changed }
                 try model.claimInference()
-                let output=try await model.inference.streamResponse(input:[["role":"user","content":assessment.input]],instructions:SourceContextRules.instructions+" "+LearningRuntime.inlineSourceOrganisationInstructions,model:selectedModel,purpose:.learning) { _ in }
+                let output=try await model.inference.streamResponse(input:[["role":"user","content":assessment.input]],instructions:SourceContextRules.instructions+" "+LearningRuntime.inlineSourceOrganisationInstructions,model:chore.model,effort:chore.effort,purpose:.learning) { _ in }
                 try model.validateOwnership()
                 guard scope == model.whatsapp.scope(for:model.inference.activeID),access == model.whatsappLearningAccess,learningAccess == accessSnapshot(model),registration == model.inference.activeID,
                       memoryControls == memory.controlsRevision,memoryCurrent(),memory.enabled,memory.learningEnabled,

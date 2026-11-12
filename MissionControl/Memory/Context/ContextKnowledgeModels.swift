@@ -8,6 +8,9 @@ enum ContextKnowledgePurpose: String, CaseIterable {
     var humanOnly: Bool { self == .email || self == .setup }
     var includesWorkingChanges: Bool { !humanOnly }
     var usesReviewGuide: Bool { [.email, .reviewConversation, .brief, .suggestions, .manualSuggestions, .heartbeatSuggestions].contains(self) }
+    /// Chat reads may show a maintained page written before some cited records changed,
+    /// labelled with those changes. Background, advice and maintenance inputs stay exact.
+    var readsOutdatedPages: Bool { self == .conversation || self == .reviewConversation }
 }
 
 enum ContextFeature: String, CaseIterable, Identifiable {
@@ -104,6 +107,23 @@ struct ContextKnowledgeRecord {
 extension ContextPageReference {
     var contextKey: String { kind + ":" + key }
 }
+/// What chat may read for a maintained page: the current versions it depends on and, when
+/// some cited records were corrected or edited after it was written, those newer records.
+struct ContextPageReadingSupport {
+    var references: [ContextPageReference]
+    var changes: [ContextKnowledgeRecord] = []
+    var outdated = false
+}
+/// One row of chat's per-request list of what 3PO knows: an exact readable ID, a human or
+/// fixed title and a generic line. Never page bodies, synopses or source wording.
+struct ContextDirectoryEntry {
+    var id: String
+    var title: String
+    var about: String
+    var updated: Date
+    /// Lower keeps its place first when the list is capped.
+    var priority: Int = 1
+}
 enum ContextKnowledgeRules {
     static func bytePrefix(_ text: String, maximumBytes: Int) -> String {
         var result = "", count = 0
@@ -135,6 +155,78 @@ enum ContextKnowledgeRules {
     static func current(_ references: [ContextPageReference], records: [ContextKnowledgeRecord]) -> Bool {
         let current = Dictionary(records.map { ($0.reference.contextKey, $0.reference.revision) }, uniquingKeysWith: { first, _ in first })
         return references.allSatisfy { current[$0.contextKey] == $0.revision }
+    }
+    /// Kinds whose newer version may stand beside an older page. Human dialogue, actions,
+    /// project identity/scope and other pages need an exact match.
+    static func updatable(_ kind: String) -> Bool { kind == "memory" || kind == "project" || kind == "whatsapp" || kind.hasPrefix("native-") }
+    /// Exact current support, or the newer records a page predates. Nil whenever any cited
+    /// record is missing for another reason: forgotten, retired, resolved, withdrawn or out of scope.
+    static func readingSupport(_ references: [ContextPageReference], records: [ContextKnowledgeRecord],
+                               correction: (ContextPageReference) -> [ContextKnowledgeRecord]?) -> ContextPageReadingSupport? {
+        let current = Dictionary(records.map { ($0.reference.contextKey, $0) }, uniquingKeysWith: { first, _ in first })
+        var support = ContextPageReadingSupport(references: []), kept = Set<String>(), changed = Set<String>()
+        func keep(_ reference: ContextPageReference) { if kept.insert(reference.contextKey).inserted { support.references.append(reference) } }
+        for reference in references {
+            if let record = current[reference.contextKey], record.reference.revision == reference.revision { keep(reference); continue }
+            let newer: [ContextKnowledgeRecord]
+            if let record = current[reference.contextKey] {
+                guard updatable(reference.kind) else { return nil }
+                newer = [record]
+            } else {
+                // Only a correction explains a missing citation; the caller decides which.
+                guard let successors = correction(reference), !successors.isEmpty,
+                      successors.allSatisfy({ current[$0.reference.contextKey]?.reference == $0.reference }) else { return nil }
+                newer = successors
+            }
+            support.outdated = true
+            for record in newer {
+                keep(record.reference)
+                if changed.insert(record.reference.contextKey).inserted { support.changes.append(record) }
+            }
+        }
+        support.changes.sort { $0.date == $1.date ? $0.reference.contextKey < $1.reference.contextKey : $0.date > $1.date }
+        return support
+    }
+    /// The current version a fact was corrected into, following its correction lineage.
+    /// `memories` holds only permitted records, so forgotten facts and withdrawn sources end
+    /// the walk; any invalidated, retired or disallowed link also returns nil.
+    static func correctedSuccessor(of id: UUID, memories: [UUID: PAMemory], allowed: (PAMemory) -> Bool) -> UUID? {
+        guard var cursor = memories[id], cursor.supersededBy != nil else { return nil }
+        var seen: Set<UUID> = [id]
+        while true {
+            guard cursor.sourceInvalidation == nil, cursor.retiredAt == nil, allowed(cursor) else { return nil }
+            guard let next = cursor.supersededBy else { return cursor.id }
+            guard seen.count < 32, seen.insert(next).inserted, let value = memories[next] else { return nil }
+            cursor = value
+        }
+    }
+    /// A cited human message drops out of context once a fact learned from it is corrected.
+    /// It counts as corrected only when it was not forgotten and every fact learned from it is
+    /// either still current or corrected into a current version; returns those corrections.
+    static func turnCorrections(turnID: String, memories: [UUID: PAMemory], current: Set<UUID>, suppressed: Set<String>, allowed: (PAMemory) -> Bool) -> [UUID]? {
+        guard !suppressed.contains(turnID) else { return nil }
+        var successors: [UUID] = []
+        for memory in memories.values.filter({ $0.sourceTurnID == turnID }).sorted(by: { $0.id.uuidString < $1.id.uuidString }) where !current.contains(memory.id) {
+            guard memory.supersededBy != nil, let successor = correctedSuccessor(of: memory.id, memories: memories, allowed: allowed) else { return nil }
+            successors.append(successor)
+        }
+        return successors.isEmpty ? nil : successors
+    }
+    /// Chat's starting list of known pages and projects. When capped, priority and recency
+    /// choose what stays; rows are then shown by title so the same state gives the same text.
+    static let directoryLimit = 40, directoryMaximumBytes = 5000
+    static func knownPages(_ entries: [ContextDirectoryEntry], limit: Int = directoryLimit, maximumBytes: Int = directoryMaximumBytes) -> (rows: [[String: String]], omitted: Int) {
+        var seen = Set<String>(), kept: [ContextDirectoryEntry] = [], rows: [[String: String]] = []
+        let chosen = entries.sorted { ($0.priority, -$0.updated.timeIntervalSince1970, $0.id) < ($1.priority, -$1.updated.timeIntervalSince1970, $1.id) }
+        for entry in chosen where kept.count < limit && seen.insert(entry.id).inserted {
+            let title = bytePrefix(entry.title.trimmingCharacters(in: .whitespacesAndNewlines), maximumBytes: 160)
+            guard !title.isEmpty else { continue }
+            let row = ["id": entry.id, "title": title, "about": bytePrefix(entry.about, maximumBytes: 160)]
+            guard json(rows + [row]).utf8.count <= maximumBytes else { continue }
+            rows.append(row); kept.append(entry)
+        }
+        rows.sort { ($0["title", default: ""].lowercased(), $0["id", default: ""]) < ($1["title", default: ""].lowercased(), $1["id", default: ""]) }
+        return (rows, Set(entries.map(\.id)).count - rows.count)
     }
     static func matches(_ query: String?, title: String, synopsis: String, key: String, selfLabel: String = "") -> Bool {
         guard let query else { return true }

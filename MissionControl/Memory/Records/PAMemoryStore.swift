@@ -48,6 +48,14 @@ import SwiftData
         let projected=sourcePermissionProjection?()
         return records.filter{record in record.source == nil || (!record.sourceSuppressionKeys.contains{state.suppressed[record.registration,default:[]].contains($0)} && (projected.map{$0.contains(record.id)} ?? sourceIsPermitted(record)))}
     }
+    /// The human's permission behind a source fact (its source kind, account or chat is still
+    /// allowed to back memory), without the snapshot checks in `sourceIsPermitted`. Nil allows.
+    @ObservationIgnored var sourceAccessGranted:((PAMemory)->Bool)?
+    /// Whether a running request must stop for the facts it was given (12 November):
+    /// only when the human forgot one or withdrew the permission behind it.
+    func suppliedStop(_ ids:Set<UUID>,registration:String)->SuppliedMemoryRules.Stop? {
+        SuppliedMemoryRules.stop(ids,registration:registration,records:records,suppressed:suppressed(registration),accessGranted:sourceAccessGranted ?? {_ in true})
+    }
     #if DEBUG
     func loadReviewFixture(_ records:[PAMemory]) {
         guard ProcessInfo.processInfo.arguments.contains("--preview-memory-review") else { return }
@@ -91,6 +99,15 @@ import SwiftData
     var canSaveReviewPreference:Bool {writable && container != nil}
     func reviewPreferences(_ registration:String,includeRetired:Bool=false)->[PAMemory] {
         records.filter{$0.registration == registration && $0.source == nil && $0.reviewPreference == true && $0.supersededBy == nil && (includeRetired || MemoryRules.usable($0,registration:registration))}.sorted{$0.created == $1.created ? $0.id.uuidString < $1.id.uuidString : $0.created > $1.created}
+    }
+    /// What the Review guide adds on top of its saved text: every usable shared Review preference
+    /// (Feedback, conversation learning or a chat rule), oldest first. Read by every Review decision.
+    func reviewGuidancePreferences(_ registration: String) -> [ReviewGuidancePreference] {
+        guard enabled else { return [] }
+        return reviewPreferences(registration).filter { $0.conversationID == nil }.reversed().map {
+            let text = $0.reviewInterpretation == nil && !($0.reviewContext ?? "").isEmpty ? "For " + $0.reviewContext! + ": " + $0.text : $0.text
+            return .init(dependency: .init(id: $0.id.uuidString, fingerprint: MemoryDependencyRules.fingerprint(MemoryRetrieval.record($0))), text: text)
+        }
     }
     func instructionPreferences(_ scope: String, registration: String) -> [PAMemory] {
         guard enabled else { return [] }
@@ -322,6 +339,10 @@ import SwiftData
                     old.registration == registration && old.conversationID == sourceTopics[entry.turnID] && old.sourceTurnID == entry.turnID && (old.supersededBy != nil || old.retiredAt != nil) &&
                     (MemoryLearningRules.normalised(old.text) == MemoryLearningRules.normalised(entry.text) || old.evidence.map{MemoryLearningRules.normalised($0) == MemoryLearningRules.normalised(entry.evidence)} == true)
                 }) else { continue }
+                // Guidance already saved from this exact human turn (a chat rule, or an earlier pass) means
+                // that turn's guidance is handled: never add a second rule from it, whatever its wording.
+                guard entry.instruction == nil || !state.records.contains(where: { $0.registration == registration && $0.source == nil &&
+                    $0.sourceTurnID == entry.turnID && $0.effectiveInstructionScope != nil }) else { continue }
                 guard entry.replaces != nil || !state.records.contains(where:{  $0.source == nil && $0.registration == registration && $0.conversationID == sourceTopics[entry.turnID] && $0.supersededBy == nil && $0.resolved == nil && $0.effectiveInstructionScope == entry.instruction && MemoryLearningRules.normalised($0.text) == MemoryLearningRules.normalised(entry.text) }) else { continue }
                 var value = PAMemory(registration:registration,text:entry.text,kind:entry.kind,explicit:false,provenance:"Consolidated from your saved conversation and activity",created:now,reviewed:now,sourceTurnID:entry.turnID,evidence:entry.evidence,sourceDate:sourceDates[entry.turnID],conversationID:sourceTopics[entry.turnID],certainty:entry.certainty,durability:entry.durability,connections:entry.connections,organisation:entry.organisation)
                 value.instructionScope = entry.instruction
@@ -471,5 +492,35 @@ enum ReviewPreferenceConversion {
         let data = try LocalRecordCoding.preservingUnknown(envelope, original: memoryBytes)
         try repository.write(["paMemory": data, receiptKey: JSONEncoder().encode(proof)], removing: [legacyKey], now: now, expected: [legacyKey: .bytes(legacyBytes), "paMemory": LocalRecordVersion(memoryBytes), receiptKey: .missing])
         return proof
+    }
+}
+
+/// Facts supplied to a running request are captured input (2 and 12 November). The request stops
+/// only for an explicit human Forget of one of them or an explicit withdrawal of the permission behind
+/// it. Ordinary churn never stops it: a source re-collection after a save, a newer source version, a
+/// Mail account issue, a body check ageing past a day, new mail pushing an old message out of the
+/// window, a correction or a background learning pass. Per-write exact checks still protect saves.
+enum SuppliedMemoryRules {
+    enum Stop: Equatable {
+        case forgotten, withdrawn
+        var reason: String {
+            switch self {
+            case .forgotten: "you asked 3PO to forget something it was using"
+            case .withdrawn: "you turned off access to a source it was using"
+            }
+        }
+    }
+    static func stop(_ ids:Set<UUID>,registration:String,records:[PAMemory],suppressed:Set<String>,accessGranted:(PAMemory)->Bool)->Stop? {
+        guard !ids.isEmpty else { return nil }
+        let byID=Dictionary(records.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        var withdrawn=false
+        for id in ids {
+            // Forget is the only path that removes a saved fact.
+            guard let record=byID[id],record.registration == registration else { return .forgotten }
+            guard record.source != nil else { continue }
+            if record.sourceInvalidation == .forgotten || record.sourceSuppressionKeys.contains(where:suppressed.contains) { return .forgotten }
+            if !accessGranted(record) { withdrawn=true }
+        }
+        return withdrawn ? .withdrawn : nil
     }
 }

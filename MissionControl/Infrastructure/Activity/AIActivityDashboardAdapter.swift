@@ -171,6 +171,9 @@ struct AIActivityNavigation:Identifiable {var id=UUID();var registration:String;
             result.message=AIActivitySummary.text(record.message,hint:hint)
             return result
         }
+        // 12 Nov: only outcomes the human must act on stay alerts; the rest are quiet history.
+        if record.kind == .heartbeat,[.failed,.partial].contains(record.state) {return heartbeatPresentation(record)}
+        if AIActivityAlertRules.quiet(record) {return AIActivityAlertRules.quietPresentation(record)}
         guard record.state.needsAttention,let destination=record.destination else {return record}
         let response:UUID?,conversation:UUID?
         switch destination {
@@ -200,6 +203,27 @@ struct AIActivityNavigation:Identifiable {var id=UUID();var registration:String;
         }
         guard record.state == .needsAnswer,let conversation,let response,assistant.activityContext(conversation)?.repliesAfter[response] != nil else {return record}
         return repliedActivity(record)
+    }
+    /// A heartbeat alert stays only for a problem the human must fix or one repeated across
+    /// heartbeats; a later heartbeat that gets past the same stages clears it (12 Nov).
+    /// Cleared and quiet outcomes are presented as resolved, so they leave the pill and list
+    /// while the run stays in Heartbeat history.
+    private func heartbeatPresentation(_ record:AIActivityRecord)->AIActivityRecord {
+        var result=record
+        let history=heartbeat.state.accounts[record.registration]?.reviews ?? []
+        let runID=record.id.hasPrefix("heartbeat:") ? String(record.id.dropFirst(10)) : ""
+        guard let run=history.first(where:{$0.id == runID}) else {
+            // Older than the kept run history: a later completed heartbeat settles it; a partial run is quiet.
+            let settled=aiActivity.state.records.contains{$0.registration == record.registration && $0.kind == .heartbeat && $0.state == .succeeded && $0.created > record.created}
+            if settled || (record.state == .partial && !AIActivityAlertRules.needsAction(record.message)) {result.state = .resolved}
+            return result
+        }
+        let action=PAHeartbeatAlertRules.actionText(run.failure,needsAction:AIActivityAlertRules.needsAction)
+        switch PAHeartbeatAlertRules.classify(run,history:history,needsAction:action != nil) {
+        case .alert:result.message=action ?? PAHeartbeatAlertRules.repeatedMessage(run,history:history)
+        case .quiet,.cleared:result.state = .resolved
+        }
+        return result
     }
     private func repliedActivity(_ record:AIActivityRecord)->AIActivityRecord {
         var result=record;result.state = .replied

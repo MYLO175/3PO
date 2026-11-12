@@ -3,5 +3,5 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/lib/test-env.sh
 missioncontrol_test_init inference-router
-xcrun swiftc -module-cache-path "$MISSIONCONTROL_TEST_MODULE_CACHE" MissionControl/Infrastructure/Usage/AIUsage.swift MissionControl/Assistant/Provider/ChatGPTStream.swift MissionControl/Assistant/Provider/PAInferenceConnection.swift MissionControl/Assistant/Provider/PAInferenceRouter.swift Tests/Assistant/PAInferenceRouterChecks.swift -o "$MISSIONCONTROL_TEST_BIN"
+xcrun swiftc -module-cache-path "$MISSIONCONTROL_TEST_MODULE_CACHE" MissionControl/Infrastructure/Usage/AIUsage.swift MissionControl/Assistant/Provider/ChatGPTStream.swift MissionControl/Assistant/Provider/PAInferenceConnection.swift MissionControl/Assistant/Provider/PAChoreSettings.swift MissionControl/Assistant/Provider/PAInferenceRouter.swift Tests/Assistant/PAInferenceRouterChecks.swift -o "$MISSIONCONTROL_TEST_BIN"
 "$MISSIONCONTROL_TEST_BIN"

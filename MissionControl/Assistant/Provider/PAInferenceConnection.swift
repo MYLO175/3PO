@@ -48,7 +48,15 @@ struct PAInferenceLaneState: Equatable {
     /// One required typed result from a single-tool namespace. A provider without
     /// forced tool choice may return it from a schema-constrained mode instead.
     func typedResult(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose) async throws -> PAResponse
+    /// The provider's model IDs, empty while unknown.
+    var modelCatalogue: [String] { get }
+    /// The model and reasoning level a job captures before it yields. `main` is the job's
+    /// captured main model (nil: the current selection). The router applies the per-chore settings.
+    func choice(for purpose: AIRequestPurpose, main: String?) -> PAInferenceChoice
 }
+
+/// A captured model and reasoning level for one job.
+struct PAInferenceChoice: Equatable, Sendable { var model: String; var effort: String }
 
 /// Conformers must implement `streamResponse` and the effort-free `toolResponse`
 /// themselves. The same-signature methods below only add default arguments and
@@ -56,6 +64,10 @@ struct PAInferenceLaneState: Equatable {
 extension PAInferenceConnection {
     var foregroundBusy: Bool { busy }
     var backgroundBusy: Bool { busy }
+    var modelCatalogue: [String] { [] }
+    /// Connections without per-chore settings keep their main model at medium.
+    func choice(for purpose: AIRequestPurpose, main: String?) -> PAInferenceChoice { .init(model: main ?? selectedModel, effort: "medium") }
+    func choice(for purpose: AIRequestPurpose) -> PAInferenceChoice { choice(for: purpose, main: nil) }
     // No default arguments: an omitted argument would statically select this
     // implementation and bypass a provider's own typedResult.
     func typedResult(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose) async throws -> PAResponse {

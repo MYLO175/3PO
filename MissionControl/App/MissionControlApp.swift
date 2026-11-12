@@ -104,6 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { if ProcessInfo.processInfo.arguments.contains("--lab-replies") { await ChatRepliesLab.render(dashboard) } else { await ChatSendPreview.render(dashboard) } } }
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-settings") && ProcessInfo.processInfo.arguments.contains("--lab-models") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
+            DispatchQueue.main.async { Task { await ChoreModelsPreview.render(dashboard) } }
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await SettingsContextPreview.render(dashboard) } }
         }
@@ -118,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Window("3PO", id: ProcessInfo.processInfo.arguments.contains("--preview-chat-approval") ? "chatApprovalPreview" : ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") ? "reviewInboxPreview" : ProcessInfo.processInfo.arguments.contains("--validate-review-inbox") ? "reviewInboxValidation" : ProcessInfo.processInfo.arguments.contains("--preview-life-and-plans") ? "lifePlansPreview" : ProcessInfo.processInfo.arguments.contains("--validate-commitment-reports") ? "commitmentValidation" : ProcessInfo.processInfo.arguments.contains("--validate-advice-context") ? "adviceValidation" : ProcessInfo.processInfo.arguments.contains("--preview-memory-review") ? "memoryReviewPreview" : "dashboard") {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--preview-chat-approval") {
-                if ProcessInfo.processInfo.arguments.contains("--dashboard") { DashboardPreview(model:model) } else if ProcessInfo.processInfo.arguments.contains("--lab-alongside") { ChatAlongsidePreview(model:model) } else { ChatApprovalPreview(model:model) }
+                if ProcessInfo.processInfo.arguments.contains("--dashboard") { DashboardPreview(model:model) } else if ProcessInfo.processInfo.arguments.contains("--lab-alongside") { ChatAlongsidePreview(model:model) } else if ProcessInfo.processInfo.arguments.contains("--lab-chat-instructions") { ChatInstructionsPreview(model:model) } else { ChatApprovalPreview(model:model) }
             } else if ProcessInfo.processInfo.arguments.contains("--preview-calendar-drag") {
                 CalendarDragPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-calendar-scroll") {
@@ -139,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 LifeAndPlanPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
                 if ProcessInfo.processInfo.arguments.contains("--heartbeat-history") {BackgroundActivityView(model:model).preferredColorScheme(selectedColorScheme)}
+                else if ProcessInfo.processInfo.arguments.contains("--lab-models") {ChoreModelsPreview(model:model).preferredColorScheme(selectedColorScheme)}
                 else if ProcessInfo.processInfo.arguments.contains("--lab-notifications") {NotificationsLabPreview(model:model).preferredColorScheme(selectedColorScheme)}
                 else {SettingsView(model:model).preferredColorScheme(selectedColorScheme)}
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") {

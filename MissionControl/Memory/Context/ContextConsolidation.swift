@@ -135,6 +135,7 @@ import Observation
         let tools = ContextConsolidationRules.tools(selected)
         guard !tools.isEmpty else { return .init(failure: "The bounded context result could not be prepared. Saved pages and changes are retained.", detail: "Context input remains pending.", skipped: false) }
         let selectedModel = model.inference.selectedModel
+        let chore=model.inference.choice(for:.learning,main:selectedModel)
         let memoryPermission = model.assistant.memory.useRevision
         let learningPermission = model.assistant.memory.controlsRevision
         let expected = Dictionary(selected.compactMap { target in model.contextPages.page(id: target.id, registration: registration).map { (target.id, $0.revision) } }, uniquingKeysWith: { first, _ in first })
@@ -144,7 +145,7 @@ import Observation
         do {
             try request.validate(); try request.claim()
             let response = try await model.inference.typedResult(input: [["role": "user", "content": input]], instructions: ContextConsolidationRules.instructions,
-                tools: tools, model: selectedModel, effort: "medium", purpose: .learning)
+                tools: tools, model:chore.model,effort:chore.effort,purpose:.learning)
             guard response.calls.count == 1, let call = response.calls.first,
                   (call.namespace == "pa" && call.name == ContextConsolidationRules.resultTool) || (call.namespace == nil && call.name == "pa." + ContextConsolidationRules.resultTool) else {
                 throw ContextPageFailure.invalid("consolidation result")

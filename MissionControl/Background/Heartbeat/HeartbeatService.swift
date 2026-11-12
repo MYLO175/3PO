@@ -82,7 +82,7 @@ import SwiftData
     private(set) var progress:PAHeartbeatProgress?
     #if DEBUG
     /// The caller's dedicated preview has in-memory storage and returns before startup.
-    func previewProgress() async {
+    func previewProgress(finished:((String)->Void)? = nil) async {
         let arguments=ProcessInfo.processInfo.arguments
         // Also the fictional dashboard's heartbeat lab (`--preview-chat-approval --dashboard --lab-heartbeat`).
         guard (arguments.contains("--preview-review-inbox") && arguments.contains("--heartbeat-progress-preview")) || (arguments.contains("--preview-chat-approval") && arguments.contains("--dashboard") && arguments.contains("--lab-heartbeat")) else {return}
@@ -97,8 +97,16 @@ import SwiftData
                 steps[index].status="done"
             }
             progress=PAHeartbeatProgress(runID:runID,steps:steps,finished:true);busy=false
+            finished?(runID)
             do {try await Task.sleep(for:.seconds(4))} catch {return}
         }
+    }
+    /// Fictional run history for the calm-alerts lab (`--lab-calm-alerts`); in memory, never saved.
+    func previewRecord(_ registration:String,run:PAReviewRun) {
+        guard ProcessInfo.processInfo.arguments.contains("--lab-calm-alerts") else {return}
+        var account=state.accounts[registration] ?? .init(),runs=account.reviews ?? []
+        runs.removeAll{$0.id == run.id};runs.append(run);runs.sort{$0.started < $1.started}
+        account.reviews=Array(runs.suffix(20));state.accounts[registration]=account
     }
     #endif
     private(set) var status = "Sources collect without AI. Background reviews run when due while 3PO is running and the Mac is awake."

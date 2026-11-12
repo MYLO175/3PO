@@ -56,6 +56,7 @@ import Observation
         let prior=state;state.accounts[registration,default:.init()].paused=true;state.accounts[registration]?.lastAttempt=now
         do { try save() } catch { state=prior;self.error=error.localizedDescription;return }
         let memoryControls=memory.controlsRevision,selectedModel=model.inference.selectedModel
+        let chore=model.inference.choice(for:.organisation,main:selectedModel)
         let issued=Dictionary(uniqueKeysWithValues:records.map{($0.id,$0)})
         ownedHeartbeatRunID=model.ownedHeartbeatRunID;automaticRegistration=manual ? nil : registration;busy=true;error=nil;status="Reviewing \(records.count) human facts; no edits will be made…"
         task=Task {
@@ -64,7 +65,7 @@ import Observation
                 try model.validateOwnership()
                 guard registration == model.inference.activeID,(manual || automatic(registration)),memoryControls == memory.controlsRevision,memory.enabled,memory.learningEnabled,!model.assistant.busy,issued.allSatisfy({id,record in memory.records.contains{$0.id == id && $0 == record && MemoryReviewRules.eligible($0,registration:registration)}}) else { throw MemoryLearningFailure.changed }
                 try model.claimInference()
-                let output=try await model.inference.streamResponse(input:[["role":"user","content":input]],instructions:MemoryReviewRules.instructions,model:selectedModel,purpose:.organisation) { _ in }
+                let output=try await model.inference.streamResponse(input:[["role":"user","content":input]],instructions:MemoryReviewRules.instructions,model:chore.model,effort:chore.effort,purpose:.organisation) { _ in }
                 try model.validateOwnership()
                 guard registration == model.inference.activeID,(manual || automatic(registration)),memoryControls == memory.controlsRevision,memory.enabled,memory.learningEnabled,!model.assistant.busy,issued.allSatisfy({id,record in memory.records.contains{$0.id == id && $0 == record && MemoryReviewRules.eligible($0,registration:registration)}}) else { throw MemoryLearningFailure.changed }
                 guard let proposals=MemoryReviewRules.decode(output,records:records,registration:registration,now:now) else { throw MemoryLearningFailure.invalid }
