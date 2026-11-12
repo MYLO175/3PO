@@ -293,7 +293,11 @@ struct DashboardPreview: View {
             .environment(\.calendarPreviewSnapshot, DesignFixtures.events)
             // `--lab-heartbeat`: simulated heartbeat stages loop (2 s each), so the pill, toolbar and tiles
             // update as in a real heartbeat while the dashboard is used. No sources or AI.
-            .task { if ProcessInfo.processInfo.arguments.contains("--lab-heartbeat") { await model.heartbeat.previewProgress() } }
+            // `--lab-calm-alerts` adds fictional Activity outcomes; each finished lab heartbeat clears repeated failures.
+            .task {
+                CalmAlertsLab.seed(model)
+                if ProcessInfo.processInfo.arguments.contains("--lab-heartbeat") { await model.heartbeat.previewProgress { CalmAlertsLab.finished(model, runID: $0) } }
+            }
             .task {
                 guard !seeded else { return }; seeded = true
                 do { model.assistant.seedChatApprovalPreview(try await ReviewInboxEvaluation.chatApprovalFixture(model)) }

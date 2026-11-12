@@ -319,6 +319,24 @@ import Foundation
         } + [AIActivityRecord(id: "still-running", registration: "fictional", kind: .chat, state: .running, title: "Working", message: "", created: base)]
         let kept = AIActivityStore.retained(history)
         check(kept.count == AIActivityStore.finishedHistory + 1 && kept.contains { $0.id == "still-running" } && !kept.contains { $0.id == "finished-0" } && kept.contains { $0.id == "finished-\(AIActivityStore.finishedHistory + 4)" }, "Only the oldest finished activity is trimmed; running work stays")
+        // 12 Nov: only outcomes the human must act on are alerts.
+        func outcome(_ state:AIActivityStatus,_ message:String,kind:AIActivityKind = .review)->AIActivityRecord {
+            .init(id:"calm-\(state.rawValue)-\(message.count)",registration:"fictional",kind:kind,state:state,title:"Fictional interview",message:message,created:base,finished:base)
+        }
+        let legacy="The request stopped because a supplied memory was forgotten or its source access was withdrawn. Check any saved receipt before repeating."
+        check(AIActivityAlertRules.quiet(outcome(.partial,legacy)),"The old supplied-memory stop (fixed 12 Nov) no longer raises an alert")
+        check(AIActivityAlertRules.quiet(outcome(.failed,"The request stopped because the connected account changed. Remaining work was stopped.")),"A stop the human caused by switching account is quiet")
+        check(AIActivityAlertRules.quiet(outcome(.failed,"The request stopped because you turned off access to a source it was using. No new tool executed.",kind:.action)),"Turning off a source is the human's own action")
+        check(!AIActivityAlertRules.quiet(outcome(.uncertain,legacy)),"An unconfirmed save is never quiet")
+        check(!AIActivityAlertRules.quiet(outcome(.needsAnswer,"Which time should I use?")),"A question is never quiet")
+        check(!AIActivityAlertRules.quiet(outcome(.failed,"The requested Calendar update failed. No event was saved.")),"A real failed action stays an alert")
+        check(!AIActivityAlertRules.quiet(outcome(.failed,"Claude couldn't complete this request. Nothing further was run.")),"A failed foreground or Review request is not retried automatically, so it stays an alert")
+        check(!AIActivityAlertRules.quiet(outcome(.failed,"The request stopped because the connected account changed. Claude Code is signed out. Sign in with Claude in Settings.")),"Anything asking the human to act stays an alert")
+        check(!AIActivityAlertRules.quiet(outcome(.partial,legacy,kind:.heartbeat)),"Heartbeat outcomes use their own rules")
+        let calmed=AIActivityAlertRules.quietPresentation(outcome(.partial,legacy))
+        check(calmed.state == .stopped && !calmed.needsAttention && !calmed.state.isFailure && calmed.message == "Stopped part way. Anything already saved is kept in the conversation.","A quiet outcome shows as a plain stop without the misleading reason")
+        check(AIActivityPillRules.displayed([calmed],current:nil,registration:"fictional",now:base.addingTimeInterval(60)) == nil && AIActivitySummary.recent([calmed],current:nil,registration:"fictional",now:base.addingTimeInterval(60)).map(\.id) == [calmed.id],"Quiet outcomes stay in the list but leave the pill")
+        check(AIActivityAlertRules.needsAction("Your Claude plan's usage limit was reached, so new AI requests are paused. Run Check access in Settings once it resets.") && AIActivityAlertRules.needsAction("Please sign in again to renew this session.") && !AIActivityAlertRules.needsAction("Claude is temporarily overloaded. Nothing was changed; try again shortly."),"Sign-in and usage need the human; a passing overload does not")
         print("AI activity: \(checks)/\(checks) checks passed")
     }
 }

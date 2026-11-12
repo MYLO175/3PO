@@ -169,6 +169,41 @@ import Foundation
         failedHistory.briefUpdated=false;precondition(failedHistory.outcome() == "Failed")
         var crashed=completed;crashed.finished=nil
         precondition(crashed.outcome() == "Interrupted" && crashed.outcome(running:true) == "Running")
+
+        // 12 Nov: calm heartbeat alerts. One failure followed by a success clears; partial runs are quiet;
+        // only a repeated problem or one the human must fix stays an alert.
+        func sampleRun(_ id:String,_ minutes:Double,phase:String,brief:Bool?,failed:[String]=[],done:[String]=["sources","feedback","email","learning","suggestions","brief"],failure:String?=nil)->PAReviewRun {
+            var steps=PAHeartbeatRules.stages()
+            for index in steps.indices {steps[index].status=failed.contains(steps[index].id) ? "failed" : done.contains(steps[index].id) ? "done" : "pending"}
+            return PAReviewRun(id:id,started:now.addingTimeInterval(minutes*60),finished:now.addingTimeInterval(minutes*60+30),manual:false,phase:phase,detail:"Fictional heartbeat",briefUpdated:brief,steps:steps,failure:failure)
+        }
+        let provider=sampleRun("provider",0,phase:"failed",brief:false,failed:["email"],done:["sources","feedback","learning"],failure:"Claude couldn't complete this request. Nothing further was run.")
+        precondition(PAHeartbeatAlertRules.problems(provider) == ["email","brief"],"A run that stopped early names the stage that failed and the brief it didn't update")
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider],needsAction:false) == .quiet,"One transient provider failure is quiet; the next heartbeat retries it")
+        let nextRun=sampleRun("next",60,phase:"idle",brief:true)
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider,nextRun],needsAction:false) == .cleared,"A later heartbeat that finishes clears the earlier failure")
+        let partialRun=sampleRun("partial",60,phase:"failed",brief:true,failed:["learning"])
+        precondition(PAHeartbeatAlertRules.classify(partialRun,history:[provider,partialRun],needsAction:false) == .quiet,"A partly completed heartbeat (brief updated, one stage to rerun) is quiet")
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider,partialRun],needsAction:false) == .cleared,"A later run that reached the failed stage and updated the brief clears the earlier failure")
+        let emailAgain=sampleRun("email-again",60,phase:"failed",brief:true,failed:["email"])
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider,emailAgain],needsAction:false) == .cleared,"A newer run reporting the same stage again carries it; the older alert leaves the list")
+        let briefOnly=sampleRun("brief-only",60,phase:"failed",brief:false,failed:["brief"])
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider,briefOnly],needsAction:false) == .cleared,"Per stage: the email stage and the brief were both reached again")
+        let notReached=sampleRun("waiting",60,phase:"waiting",brief:nil,done:["sources"])
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider,notReached],needsAction:false) == .quiet,"A run that never reached the failed stage does not clear it")
+        let pausedRun=sampleRun("sleep",60,phase:"suspended",brief:nil)
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider,pausedRun],needsAction:false) == .quiet,"A sleep pause clears nothing")
+        precondition(PAHeartbeatAlertRules.classify(provider,history:[provider],needsAction:true) == .alert,"A failure the human must fix (sign in, usage) stays an alert")
+        let second=sampleRun("second",60,phase:"failed",brief:false,failed:["email"],done:["sources","feedback","learning"])
+        let third=sampleRun("third",120,phase:"failed",brief:false,failed:["email"],done:["sources","feedback","learning"])
+        let streakRuns=[provider,pausedRun,second,third]
+        precondition(PAHeartbeatAlertRules.streak(third,history:streakRuns).count == 3 && PAHeartbeatAlertRules.classify(third,history:streakRuns,needsAction:false) == .alert,"The same problem three heartbeats in a row becomes an alert; a sleep pause does not break the run")
+        precondition(PAHeartbeatAlertRules.classify(second,history:streakRuns,needsAction:false) == .cleared,"Only the newest of a repeated run alerts")
+        precondition(PAHeartbeatAlertRules.repeatedMessage(third,history:streakRuns).hasPrefix("Today’s brief hasn’t updated in the last 3 heartbeats."),"Repeated wording is plain and names what the human loses")
+        let learnStreak=[sampleRun("l1",0,phase:"failed",brief:true,failed:["learning"]),sampleRun("l2",60,phase:"failed",brief:true,failed:["learning"]),sampleRun("l3",120,phase:"failed",brief:true,failed:["learning"])]
+        precondition(PAHeartbeatAlertRules.repeatedMessage(learnStreak[2],history:learnStreak).hasPrefix("Updating memory hasn’t worked in the last 3 heartbeats."),"A repeated stage uses an ordinary name")
+        precondition(PAHeartbeatAlertRules.classify(sampleRun("ok",0,phase:"idle",brief:true),history:[],needsAction:false) == .quiet,"A finished run has nothing to alert")
+        precondition(PAHeartbeatAlertRules.actionText("Memory: Claude Code is signed out. Sign in with Claude in Settings. · Email review: fixture",needsAction:{$0.contains("Sign in")}) == "Claude Code is signed out. Sign in with Claude in Settings.","The action part of a failure loses its internal stage label")
         print("PASS heartbeat: configurable due boundaries, periodic assessment including unchanged context and single catch-up, persisted daily request allowance, day rollover, captured account isolation and failed/incomplete inference rescheduled with fresh context and preserved receipts")
     }
 }

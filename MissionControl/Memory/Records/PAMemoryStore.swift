@@ -48,6 +48,14 @@ import SwiftData
         let projected=sourcePermissionProjection?()
         return records.filter{record in record.source == nil || (!record.sourceSuppressionKeys.contains{state.suppressed[record.registration,default:[]].contains($0)} && (projected.map{$0.contains(record.id)} ?? sourceIsPermitted(record)))}
     }
+    /// The human's permission behind a source fact (its source kind, account or chat is still
+    /// allowed to back memory), without the snapshot checks in `sourceIsPermitted`. Nil allows.
+    @ObservationIgnored var sourceAccessGranted:((PAMemory)->Bool)?
+    /// Whether a running request must stop for the facts it was given (12 November):
+    /// only when the human forgot one or withdrew the permission behind it.
+    func suppliedStop(_ ids:Set<UUID>,registration:String)->SuppliedMemoryRules.Stop? {
+        SuppliedMemoryRules.stop(ids,registration:registration,records:records,suppressed:suppressed(registration),accessGranted:sourceAccessGranted ?? {_ in true})
+    }
     #if DEBUG
     func loadReviewFixture(_ records:[PAMemory]) {
         guard ProcessInfo.processInfo.arguments.contains("--preview-memory-review") else { return }
@@ -471,5 +479,35 @@ enum ReviewPreferenceConversion {
         let data = try LocalRecordCoding.preservingUnknown(envelope, original: memoryBytes)
         try repository.write(["paMemory": data, receiptKey: JSONEncoder().encode(proof)], removing: [legacyKey], now: now, expected: [legacyKey: .bytes(legacyBytes), "paMemory": LocalRecordVersion(memoryBytes), receiptKey: .missing])
         return proof
+    }
+}
+
+/// Facts supplied to a running request are captured input (2 and 12 November). The request stops
+/// only for an explicit human Forget of one of them or an explicit withdrawal of the permission behind
+/// it. Ordinary churn never stops it: a source re-collection after a save, a newer source version, a
+/// Mail account issue, a body check ageing past a day, new mail pushing an old message out of the
+/// window, a correction or a background learning pass. Per-write exact checks still protect saves.
+enum SuppliedMemoryRules {
+    enum Stop: Equatable {
+        case forgotten, withdrawn
+        var reason: String {
+            switch self {
+            case .forgotten: "you asked 3PO to forget something it was using"
+            case .withdrawn: "you turned off access to a source it was using"
+            }
+        }
+    }
+    static func stop(_ ids:Set<UUID>,registration:String,records:[PAMemory],suppressed:Set<String>,accessGranted:(PAMemory)->Bool)->Stop? {
+        guard !ids.isEmpty else { return nil }
+        let byID=Dictionary(records.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        var withdrawn=false
+        for id in ids {
+            // Forget is the only path that removes a saved fact.
+            guard let record=byID[id],record.registration == registration else { return .forgotten }
+            guard record.source != nil else { continue }
+            if record.sourceInvalidation == .forgotten || record.sourceSuppressionKeys.contains(where:suppressed.contains) { return .forgotten }
+            if !accessGranted(record) { withdrawn=true }
+        }
+        return withdrawn ? .withdrawn : nil
     }
 }

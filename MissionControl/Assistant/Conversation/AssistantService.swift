@@ -760,9 +760,10 @@ import Observation
                 guard memoryControls == memory.useRevision else {return reject("the memory-use permission changed")}
                 let sourceAccess=suppliedSourceAccess.merging(session.suppliedSourceAccessFingerprints) { _,newer in newer }
                 guard sourceAccess.allSatisfy({runtime.lookupAccess($0.key) == $0.value}) else {return reject("access to a source supplied to this request changed")}
-                // Only permission stops on supplied facts: the human forgot one, or its source was withdrawn.
-                let supplied = expectedSourceMemoryIDs.union(expectedBeliefs.keys)
-                guard supplied.isEmpty || supplied.isSubset(of:Set(memory.permittedRecords.lazy.filter{$0.registration == registration}.map(\.id))) else {return reject("a supplied memory was forgotten or its source access was withdrawn")}
+                // Only the human stops on supplied facts (12 Nov): an explicit Forget, or the permission
+                // behind a source fact turned off. Snapshot churn (re-collection after a save, a newer
+                // source version, a Mail account issue, clock windows) is not a reason to stop.
+                if let stop = memory.suppliedStop(expectedSourceMemoryIDs.union(expectedBeliefs.keys), registration: registration) {return reject(stop.reason)}
                 guard expectedWeather.map({$0 == current.weatherScope}) ?? true else {return reject("access to the supplied weather changed")}
                 guard expectedWhatsApp.map({$0 == current.whatsappScope}) ?? true else {return reject("access to the supplied WhatsApp context changed")}
                 guard (!sourceEnabled || contextEnabled) && calendars.isSuperset(of:excludedCalendars) && lists.isSuperset(of:excludedLists) && accounts.isSuperset(of:excludedAccounts) else {return reject("source access was withdrawn")}

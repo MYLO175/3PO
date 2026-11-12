@@ -594,10 +594,63 @@ private final class ObservationCounter:@unchecked Sendable {
             value.memory.enabled=false
             check(!value.sourceSafeHistory(runtime:c.runtime(),feed:value.feed!,topic:nil).contains{$0.id == first.id},"Disabling saved memory also withdraws its dependent AI history")
             value.memory.enabled=true
-            p.holdNext=true;p.replies=[final("Must not accept selected-source loss")]
-            check(value.send(runtime:c.runtime(),topicID:nil,prompt:"Help with Orion coursework once more"),"Selected-source ownership fixture starts")
+            p.holdNext=true;p.replies=[final("Snapshot loss keeps the captured request")]
+            check(value.send(runtime:c.runtime(),topicID:nil,prompt:"Help with Orion coursework once more"),"Selected-source snapshot fixture starts")
             await until{p.waiting};permitted.remove(selected.id);p.release();await until{!value.busy}
-            check(value.error != nil && value.feed!.turns.last?.completed != true,"Selected-source loss during inference still rejects late output")
+            check(value.error == nil && value.feed!.turns.last?.completed == true,"A supplied source dropping out of the current snapshot is not a human withdrawal (12 Nov)")
+            permitted=[selected.id,unrelated.id]
+            p.holdNext=true;p.replies=[final("Must not accept an explicit withdrawal")]
+            check(value.send(runtime:c.runtime(),topicID:nil,prompt:"Help with Orion coursework one last time"),"Selected-source withdrawal fixture starts")
+            await until{p.waiting};value.memory.sourceAccessGranted={$0.id != selected.id};p.release();await until{!value.busy}
+            check(value.error?.contains("turned off access") == true && value.feed!.turns.last?.completed != true,"Explicitly withdrawn permission behind a supplied source still rejects late output")
+            value.memory.sourceAccessGranted=nil
+        }
+
+        // 12 Nov: the 10:10 "a supplied memory was forgotten" stop. Each ordinary cause below once
+        // removed a supplied fact from `permittedRecords` mid-request; only the human's Forget or an
+        // explicit permission withdrawal may stop the request now.
+        for mode in ["write-recollection","snapshot-loss","newer-source-version","background-learning","human-correction","human-retire","access-withdrawn","forgotten","sibling-forgotten"] {
+            let p=FictionalInference(),c=FictionalContext(),value=service(p,try open("supplied-churn-"+mode))
+            func sourceFact(_ text:String,revision:String="v1")->PAMemory {
+                let source=MemorySourceEvidence(identity:.init(kind:.calendar,accountID:"fictional-calendar",containerID:"fictional-home",itemID:"interview"),revision:revision,label:"Fictional Calendar",quote:text,observed:c.now,sourceDate:c.now)
+                return PAMemory(registration:p.activeID,text:text,kind:.context,explicit:false,provenance:"Fictional Calendar",evidence:text,sourceDate:c.now,certainty:.inferred,durability:.situational,source:source)
+            }
+            let selected=sourceFact("Fictional interview is on Thursday morning"),sibling=sourceFact("Fictional interview is with the design team")
+            let human=PAMemory(registration:p.activeID,text:"I prefer morning interviews",kind:.preference,explicit:true,provenance:"Fictional human")
+            var permitted:Set<UUID>=[selected.id,sibling.id]
+            value.memory.sourceIsPermitted={permitted.contains($0.id)}
+            check(value.memory.putSources([selected,sibling],evidenceTexts:[selected.source!.identity:selected.text+" "+sibling.text],expectedRevision:value.memory.revision) && value.memory.put(human),"\(mode) fixture saves supplied facts")
+            c.directoryCapture={_ in .init(text:"{\"pages\":[{\"id\":\"fictional-interview\",\"markdown\":\"Interview page\"}]}",pageIDs:["fictional-interview"],memoryIDs:[selected.id,human.id])}
+            if mode == "write-recollection" {
+                // A verified native save marks the Calendar collection stale; source facts drop out until it is read again.
+                c.configure={session,_ in session.executeBody={call,session in
+                    permitted=[];session.receipts.append("Created event: Fictional interview prep");return "{\"verified\":true}"
+                }}
+                p.replies=[tools(["change_calendar"]),final("Interview prep added")]
+            } else {p.holdNext=true;p.replies=[final("Interview answer")]}
+            check(value.send(runtime:c.runtime(),topicID:nil,prompt:"Help me prepare for the fictional interview"),"\(mode) request starts")
+            if mode != "write-recollection" {
+                await until{p.waiting}
+                switch mode {
+                case "snapshot-loss":permitted=[] // a Mail account issue, a day-old body check or a newer message window
+                case "newer-source-version":
+                    var newer=sourceFact("Fictional interview moved to Thursday afternoon",revision:"v2");newer.supersedes=selected.id
+                    _=value.memory.correct(selected.id,with:newer);permitted=[newer.id]
+                case "background-learning":_=value.memory.put(PAMemory(registration:p.activeID,text:"Fictional unrelated learning",kind:.context,explicit:false,provenance:"Fictional heartbeat"));permitted.remove(selected.id)
+                case "human-correction":var changed=human;changed.id=UUID();_=value.memory.correct(human.id,with:changed)
+                case "human-retire":_=value.memory.retire(human.id,retired:true,expectedRevision:value.memory.revision)
+                case "access-withdrawn":value.memory.sourceAccessGranted={_ in false}
+                case "forgotten":_=value.memory.forget(selected.id)
+                default:_=value.memory.forget(sibling.id) // shares the exact source evidence, so it suppresses the supplied fact too
+                }
+                p.release()
+            }
+            await until{!value.busy}
+            let stops=["access-withdrawn","forgotten","sibling-forgotten"].contains(mode)
+            check((value.error != nil) == stops,"\(mode) stops only for the human's Forget or a turned-off permission: \(value.error ?? "carried on")")
+            if stops {check(value.error?.contains(mode == "access-withdrawn" ? "turned off access" : "forget") == true,"\(mode) says plainly which human action stopped it")}
+            else {check(value.feed!.turns.last?.completed == true,"\(mode) keeps the completed reply")}
+            if mode == "write-recollection" {check(value.feed!.turns.last?.actionResult?.phase == "completed","A save followed by source re-collection completes rather than ending partly completed")}
         }
 
         let imageProvider = FictionalInference(), imageContext = FictionalContext()
@@ -812,7 +865,7 @@ private final class ObservationCounter:@unchecked Sendable {
             let rejected=["forgotten-memory","page-whatsapp"].contains(mode)
             check((value.error != nil) == rejected,"\(mode) stops only for a forgotten fact or withdrawn access, never for changed knowledge")
             check(rejected ? c.sessions[0].calls.isEmpty : c.sessions[0].calls == ["read_memory"],"\(mode) validates before executing any late tool")
-            if rejected {check(value.error?.contains(mode == "forgotten-memory" ? "forgotten" : "WhatsApp") == true,"Real invalidation names the withdrawn permission rather than a generic configuration failure")}
+            if rejected {check(value.error?.contains(mode == "forgotten-memory" ? "forget" : "WhatsApp") == true,"Real invalidation names the withdrawn permission rather than a generic configuration failure")}
             else {check(value.feed!.turns.last?.completed == true,"Unrelated churn keeps the completed reply")}
         }
         for kind in ["memory","project"] {
@@ -1290,10 +1343,11 @@ private final class ObservationCounter:@unchecked Sendable {
             let projectedCapture=projectionService.feed?.turns.last?.contextCapture
             check(projectedCapture?.directMemoryIDs == [] && projectedCapture?.pageSupportingMemoryIDs == [sourceFact.id],"Source-backed streaming depends on page evidence without supplying an automatic raw fact list")
             check(validationDecisions == 2,"Two full boundary decisions protect 200 partial callbacks without rebuilding evidence between words")
-            check(nativeQueries == validationDecisions*2 && nativeBuilds == validationDecisions,"Runtime and source-memory consumers share one current snapshot per boundary")
+            // 12 Nov: the ownership guard asks about permission, not the source snapshot, so only the runtime reads it.
+            check(nativeQueries == validationDecisions && nativeBuilds == validationDecisions,"Each boundary builds the current snapshot once; the supplied-fact guard does not rebuild source evidence")
             if revokeSource {
-                check(withdrawnBuilds > 0 && projectionService.error != nil,"The completion boundary freshly checks unavailable supporting evidence")
-                check(!partialAtWithdrawal.isEmpty && projectionService.feed?.turns.last?.content != "Completed fictional current-source response" && projectionService.feed?.turns.last?.completed == false,"Changed supporting evidence cannot become a completed reply; provisional streamed text stays labelled partial")
+                check(withdrawnBuilds > 0 && !partialAtWithdrawal.isEmpty,"The completion boundary still reads the current snapshot after it became unavailable")
+                check(projectionService.error == nil && projectionService.feed?.turns.last?.content == "Completed fictional current-source response" && projectionService.feed?.turns.last?.completed == true,"A supporting source dropping out of the snapshot mid-reply is not a withdrawal; the captured reply completes")
             } else {
                 check(projectionService.feed?.turns.last?.content == "Completed fictional current-source response" && projectionService.feed?.turns.last?.completed == true && projectionService.error == nil,"Batching retains authoritative completed text and ordinary chat behaviour")
             }
