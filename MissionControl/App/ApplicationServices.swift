@@ -9,7 +9,8 @@ import SwiftData
     private let injectedNativeSources: (any NativeSourceReading)?
     let chatGPT = ChatGPTConnection()
     let claude = ClaudeCodeConnection()
-    lazy var inference = PAInferenceRouter(chatGPT: chatGPT, claude: claude)
+    let claudeAPI = ClaudeAPIConnection()
+    lazy var inference = PAInferenceRouter(chatGPT: chatGPT, claude: claude, claudeAPI: claudeAPI)
     let eventKit = EventKitService()
     let mail = MailService()
     let mailLookup = MailLookup()
