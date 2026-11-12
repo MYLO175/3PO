@@ -104,6 +104,45 @@ import Foundation
         for key in ["certainty","durability","connections"] { legacy.removeValue(forKey:key) }
         let legacyMemory = try JSONDecoder().decode(PAMemory.self,from:JSONSerialization.data(withJSONObject:legacy))
         precondition(legacyMemory.certainty == nil && legacyMemory.durability == nil && legacyMemory.connections == nil)
-        print("PASS: explicit retention, provisional review, account scope, resolved archive, anchored human memory request and round-trip")
+        try datedCommitmentChecks(now: now)
+        print("PASS: explicit retention, provisional review, account scope, resolved archive, anchored human memory request, dated commitments, frozen projection and round-trip")
+    }
+    /// A dated commitment survives until its date; ties rank it first; projection text is frozen.
+    static func datedCommitmentChecks(now: Date) throws {
+        func sourced(_ kind: MemorySourceKind, due: Date?, memoryKind: MemoryKind = .commitment, reviewedDaysAgo: Double = 120) -> PAMemory {
+            let source = MemorySourceEvidence(identity: .init(kind: kind, accountID: "fictional-account", containerID: "fictional-list", itemID: UUID().uuidString, linkedIdentity: kind == .whatsapp ? "fictional-link" : nil),
+                revision: "rev-1", label: "Fictional source", quote: "Hand in the fictional dissertation", observed: now, sourceDate: due)
+            return PAMemory(registration: "one", text: "The fictional dissertation hand-in is due.", kind: memoryKind, explicit: false, provenance: "Opted-in context · provisional",
+                created: now.addingTimeInterval(-reviewedDaysAgo * 86400), reviewed: now.addingTimeInterval(-reviewedDaysAgo * 86400), certainty: .inferred, durability: .situational, source: source)
+        }
+        let future = now.addingTimeInterval(20 * 86400)
+        for kind in [MemorySourceKind.calendar, .reminder] {
+            let dated = sourced(kind, due: future)
+            precondition(!MemoryRules.needsReview(dated, now: now) && MemoryRules.usable(dated, registration: "one", now: now), "A \(kind) commitment due in the future stays in recall past 90 days")
+            precondition(!MemoryRules.needsReview(dated, now: future.addingTimeInterval(23 * 3600)), "A commitment stays through the whole of its scheduled day")
+            precondition(MemoryRules.needsReview(dated, now: future.addingTimeInterval(25 * 3600)), "Once the date has passed the ordinary 90-day review applies again")
+        }
+        precondition(MemoryRules.needsReview(sourced(.mail, due: future), now: now) && MemoryRules.needsReview(sourced(.whatsapp, due: future), now: now), "Mail and WhatsApp dates are message dates, never a deadline")
+        precondition(MemoryRules.needsReview(sourced(.calendar, due: future, memoryKind: .context), now: now), "Only commitments carry a scheduled date")
+        precondition(MemoryRules.needsReview(sourced(.calendar, due: nil), now: now), "An undated commitment keeps the ordinary review")
+        var human = PAMemory(registration: "one", text: "Submit the fictional form by Friday.", kind: .commitment, explicit: false, provenance: "Fictional conversation", created: now.addingTimeInterval(-120 * 86400), reviewed: now.addingTimeInterval(-120 * 86400), sourceDate: future, certainty: .stated, durability: .situational)
+        precondition(MemoryRules.scheduledDate(human) == nil && MemoryRules.needsReview(human, now: now), "A conversation's message date is never read as a deadline, and prose is not parsed")
+        human.reviewed = now
+        // Ranking ties: an upcoming dated commitment leads, soonest first, ahead of preferences.
+        var preference = PAMemory(registration: "one", text: "Fictional dissertation preference: write in the library.", kind: .preference, explicit: false, provenance: "Fictional conversation", created: now, reviewed: now, certainty: .stated, durability: .stable)
+        preference.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        var later = sourced(.calendar, due: now.addingTimeInterval(40 * 86400), reviewedDaysAgo: 0); later.text = "Fictional dissertation viva."
+        var sooner = sourced(.reminder, due: now.addingTimeInterval(5 * 86400), reviewedDaysAgo: 0); sooner.text = "Fictional dissertation draft."
+        var passed = sourced(.calendar, due: now.addingTimeInterval(-3 * 86400), reviewedDaysAgo: 0); passed.text = "Fictional dissertation briefing."
+        let ranked = MemoryRetrieval.select([preference, passed, later, sooner], registration: "one", query: "dissertation", now: now).records.compactMap { $0["id"] }
+        precondition(ranked.prefix(2) == [sooner.id.uuidString, later.id.uuidString][...], "Upcoming dated commitments rank first on ties, soonest first")
+        precondition(Set(ranked.suffix(2)) == [preference.id.uuidString, passed.id.uuidString], "Preferences and past-dated commitments follow")
+        // Projection text is a dependency fingerprint: these digests were produced by main (b2869cc).
+        let date = Date(timeIntervalSince1970: 2_000_000_000)
+        let source = MemorySourceEvidence(identity: .init(kind: .calendar, accountID: "fictional-account", containerID: "fictional-calendar", itemID: "fictional-event"), revision: "rev-1", label: "Fictional calendar", quote: "Dissertation hand-in at the library", observed: date, sourceDate: date.addingTimeInterval(30 * 86400))
+        let fixture = PAMemory(id: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, registration: "owner", text: "The dissertation hand-in is at the library.", kind: .commitment, explicit: false, provenance: "Opted-in calendar context · provisional", created: date, reviewed: date, evidence: "Dissertation hand-in at the library", sourceDate: date, certainty: .inferred, durability: .situational, source: source, sourceState: .accepted)
+        let stated = PAMemory(id: UUID(uuidString: "66666666-7777-8888-9999-000000000000")!, registration: "owner", text: "I prefer morning study sessions.", kind: .preference, provenance: "PA tool from human conversation", created: date, reviewed: date, sourceTurnID: "turn-1", evidence: "I prefer morning study sessions", sourceDate: date, certainty: .stated, durability: .stable)
+        precondition(MemoryDependencyRules.fingerprint(MemoryRetrieval.record(fixture)) == "0ae358673dfc132daf960c2b0de78dede123a42224a295a770606589c8a47457", "Dated-commitment projection text is byte-identical to main")
+        precondition(MemoryDependencyRules.fingerprint(MemoryRetrieval.record(stated)) == "0aef940a6af45f6f1fccd664f0c927b7251473454f4471dc7b00717e962464e1", "Human-fact projection text is byte-identical to main")
     }
 }

@@ -193,14 +193,21 @@ import SwiftData
         let fullPolicy=String(repeating:"Give practical fictional explanations. ",count:200)+"FINAL_ASSISTANT_POLICY_MARKER"
         var policy=try model.contextPages.save(.init(registration:owner,kind:.instruction,key:"assistant",owner:.human,title:"Assistant",markdown:fullPolicy),expectedRevision:nil)
         let builds=model.contextKnowledgeBuildCount,capture=model.conversationContextDirectory(registration:owner)
-        checks["Conversation directory contains complete Assistant policy without personal knowledge"] = capture.current() && capture.text.contains(fullPolicy) && !["PRIVATE_FACT_MARKER","PRIVATE_PROJECT_MARKER","PRIVATE_PROJECT_BODY","PRIVATE_TOPIC_BODY","PRIVATE_REVIEW_POLICY"].contains(where:(capture.text+capture.guideText).contains) && capture.pageIDs.isEmpty && capture.memoryIDs.isEmpty && capture.workspaceIDs.isEmpty
-        checks["Conversation directory never builds a knowledge projection"] = model.contextKnowledgeBuildCount == builds
+        let afterCapture=model.contextKnowledgeBuildCount
+        checks["Conversation directory contains complete Assistant policy without personal knowledge"] = capture.current() && capture.text.contains(fullPolicy) && !["PRIVATE_FACT_MARKER","PRIVATE_PROJECT_BODY","PRIVATE_TOPIC_BODY","PRIVATE_REVIEW_POLICY"].contains(where:(capture.text+capture.guideText).contains) && capture.pageIDs.isEmpty && capture.memoryIDs.isEmpty && capture.workspaceIDs.isEmpty
+        let known=(try? JSONSerialization.jsonObject(with:Data(capture.text.utf8)) as? [String:Any])?["knownPages"] as? [[String:String]] ?? []
+        checks["Conversation directory lists known page and project titles with exact IDs, outside the cached guide"] = known.contains{$0["title"] == "PRIVATE_PROJECT_MARKER" && $0["id"] == ContextPage.stableID(registration:owner,kind:.project,key:space.id.uuidString)} && known.contains{$0["title"] == "PRIVATE_TOPIC_MARKER" && $0["id"] == topic.id} && !capture.guideText.contains("PRIVATE_PROJECT_MARKER") && !capture.guideText.contains("PRIVATE_TOPIC_MARKER")
+        checks["Conversation directory builds at most one knowledge projection"] = afterCapture - builds <= 1
         let receipts=Array(repeating:capture.referenceVersions,count:40)
         let availability=model.withContextPageAvailability(registration:owner,captures:receipts) { available in receipts.map { available($0) } }
-        checks["Conversation directory validates forty history receipts without projecting personal knowledge"] = availability.allSatisfy{$0} && model.contextKnowledgeBuildCount == builds
+        checks["Conversation directory validates forty history receipts without projecting personal knowledge"] = availability.allSatisfy{$0} && model.contextKnowledgeBuildCount == afterCapture
         var changed=fact;changed.text="Unrelated fact changed";guard model.assistant.memory.put(changed) else {throw IntegrationError.verification}
         topic.markdown="Unrelated topic changed";topic=try model.contextPages.save(topic,expectedRevision:topic.revision)
         checks["Conversation directory ignores unrelated facts and page changes"] = capture.current() && model.contextKnowledgeAvailable(registration:owner,versions:capture.referenceVersions)
+        let retitled=LifeItem(registration:owner,kind:.space,title:"Fictional later project")
+        _=try model.assistant.projects.create([retitled],receipt:.init(id:UUID().uuidString,registration:owner,result:"Fixture",itemID:retitled.id))
+        let later=model.conversationContextDirectory(registration:owner)
+        checks["Conversation directory keeps its cached guide identical while the known-page list changes"] = later.guideText == capture.guideText && later.guideFingerprint == capture.guideFingerprint && later.text.contains("Fictional later project") && !capture.text.contains("Fictional later project") && capture.current()
         policy.markdown="Revised Assistant policy";policy=try model.contextPages.save(policy,expectedRevision:policy.revision)
         checks["Conversation directory invalidates live and historical supplied policy on edit"] = !capture.current() && !model.contextKnowledgeAvailable(registration:owner,versions:capture.referenceVersions)
         let beforeLearning=model.conversationContextDirectory(registration:owner)
@@ -672,7 +679,14 @@ import SwiftData
             let current = model.contextKnowledge(registration: registration)
             let fresh = model.captureContextPages(registration: registration, query: "cobalt workshop", pageID: page.id)
             checks["Context pages \(operation) suppresses the old human turn as well as its old fact"] = !current.contains { $0.reference.key == turnID.uuidString || $0.memoryID == fact.id }
-            checks["Context pages \(operation) invalidates previously supplied generated prose"] = !captured.current() && !fresh.pageIDs.contains(page.id) && !model.contextKnowledgeAvailable(registration: registration, versions: captured.referenceVersions)
+            checks["Context pages \(operation) invalidates previously supplied generated prose"] = !captured.current() && !model.contextKnowledgeAvailable(registration: registration, versions: captured.referenceVersions)
+            if operation == "forget" {
+                checks["Context pages forget keeps the generated page hidden from chat reads"] = !fresh.pageIDs.contains(page.id)
+            } else {
+                // 12 November: a corrected page stays readable in chat, labelled, beside the correction.
+                checks["Context pages correction keeps the generated page readable in chat, labelled with the newer fact"] = fresh.pageIDs.contains(page.id) && fresh.current() && fresh.text.contains("writtenBeforeChanges") && fresh.text.contains("amber laboratory")
+                checks["Context pages correction keeps the generated page hidden from briefs"] = !model.captureContextPages(registration: registration, query: "cobalt workshop", pageID: page.id, purpose: .brief).pageIDs.contains(page.id)
+            }
             checks["Context pages \(operation) invalidates transitive human-page receipts without copied source bodies"] = !model.contextKnowledgeAvailable(registration: registration, versions: minimalVersions) && !model.contextPageEligible(indirectPage, records: current)
             checks["Context pages \(operation) preserves saved page and immutable history"] = model.contextPages.page(id: page.id, registration: registration) == page && model.contextPages.history(id: page.id, registration: registration).count == 1
             if let replacementID {
@@ -739,6 +753,23 @@ import SwiftData
         _ = try model.contextPages.save(edited, expectedRevision: page.revision)
         checks["Context pages read tool keeps the version it read after a later human-page edit"] = tools.consultedContextVersions["page:" + page.id] == page.revision.uuidString
         checks["Context pages read and directory operations make zero inference calls"] = fixture.provider.calls == 0 && fixture.sources.reads == 0 && model.aiUsage.state.records.isEmpty
+        // 12 November: reading a page issues its supporting facts, so change_memory can correct one.
+        let fact = PAMemory(registration: registration, text: "The fictional cobalt workshop meets in the north lab.", kind: .context, provenance: "Fictional human fixture")
+        guard model.assistant.memory.put(fact) else { throw IntegrationError.verification }
+        let factRecord = model.contextKnowledge(registration: registration).first { $0.memoryID == fact.id }!
+        let factPage = try model.contextPages.save(.init(registration: registration, kind: .topic, key: "fictional-workshop-room", owner: .generated,
+            title: "Cobalt workshop room", synopsis: "Fictional room", markdown: "The workshop meets in the north lab.", references: [factRecord.reference]), expectedRevision: nil)
+        let words = "Actually the cobalt workshop now meets in the south lab"
+        let correct = PAFunctionCall(id: "fictional-correct", name: "change_memory", namespace: "pa", arguments: ContextKnowledgeRules.json(["id": fact.id.uuidString, "operation": "correct", "text": "The fictional cobalt workshop meets in the south lab.", "authorization": words]))
+        let unread = PAToolSession(model: model, human: words, humanContext: words, topicID: nil, turnID: UUID(), evaluationMemory: model.assistant.memory, evaluationProjects: model.assistant.projects, inferenceModel: fixture.provider.selectedModel)
+        let refused = (try? await unread.execute(correct, valid: { true })) == nil
+        let reader = PAToolSession(model: model, human: words, humanContext: words, topicID: nil, turnID: UUID(), evaluationMemory: model.assistant.memory, evaluationProjects: model.assistant.projects, inferenceModel: fixture.provider.selectedModel)
+        let read = try object(try await reader.execute(.init(id: "fictional-read-room", name: "read_context_page", namespace: "pa", arguments: ContextKnowledgeRules.json(["id": factPage.id, "query": NSNull(), "offset": NSNull()])), valid: { true }))
+        let listed = (read["supportingFacts"] as? [[String: String]] ?? []).contains { $0["id"] == fact.id.uuidString }
+        let saved = try object(try await reader.execute(correct, valid: { true }))
+        checks["Context pages change_memory still refuses a fact nobody read this turn"] = refused
+        checks["Context pages exact page read lists its supporting fact IDs"] = listed
+        checks["Context pages a fact issued by a page read can be corrected in the same turn"] = saved["saved"] as? Bool == true && model.assistant.memory.records.first(where: { $0.id == fact.id })?.supersededBy != nil
         return checks
     }
 

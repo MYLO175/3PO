@@ -469,6 +469,7 @@ import Foundation
             contextPageCaptures.append(capture)
             if suppliedWhatsAppScope == nil { suppliedWhatsAppScope = capture.whatsappScope }
             consultedMemory.formUnion(capture.memoryIDs)
+            issuedMemory.formUnion(capture.memoryIDs) // A page read issues its exact supporting facts for change_memory.
             notebookWorkspace.formUnion(capture.workspaceIDs)
             return capture.text
         case "search_chat_history", "read_chat_history":
