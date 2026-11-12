@@ -2,25 +2,29 @@
 import SwiftUI
 import AppKit
 
-/// `--preview-settings --lab-models`: the real "Model and reasoning for each kind of work"
+/// `--preview-settings --lab-models` (add `--lab-claude-api` to open on the Claude API route): the real "Model and reasoning for each kind of work"
 /// section with a fictional ChatGPT model list, a preview-only provider switch and what a job
 /// starting now would capture. Choices are saved in the preview copy's own preferences;
 /// sources, helpers and AI never start, and the human's provider is never changed.
 struct ChoreModelsPreview: View {
     @Bindable var model: DashboardModel
-    @State private var provider: PAProvider = .chatGPT
+    /// `--lab-claude-api` opens on the Claude API route (12 November).
+    @State private var provider: PAProvider = ProcessInfo.processInfo.arguments.contains("--lab-claude-api") ? .claudeAPI : .chatGPT
+    /// A preview-only connection: its key lives in memory and is gone when this copy quits.
+    @State private var api = ClaudeAPIConnection(store: .memory())
 
     static let fictionalChatGPT = [PAModelOption(id: "gpt-fictional-large", name: "Fictional Large"),
                                    PAModelOption(id: "gpt-fictional-quick", name: "Fictional Quick")]
     private var catalogue: [PAModelOption] {
-        provider == .chatGPT ? Self.fictionalChatGPT : ClaudeCodeConnection.models.map { .init(id: $0.id, name: $0.name) }
+        provider == .chatGPT ? Self.fictionalChatGPT : (provider == .claudeAPI ? ClaudeAPIConnection.models : ClaudeCodeConnection.models).map { .init(id: $0.id, name: $0.name) }
     }
     private var mainModel: String { catalogue[0].id }
     private let checks = [
         "Chat starts at Low and Background at High. Email checking shows the same values as Settings → Background → Incoming email assessment.",
         "Pick a model and a level for Chat. The table below changes for chat, Review conversations and setup only; safety checks stay Medium on the main model.",
         "Switch the provider to Claude. Chat and Background go back to “Same as main model”; switch back and your ChatGPT picks return.",
-        "The caption under the section says higher reasoning is slower and uses more of the plan's allowance."
+        "The caption under the section says higher reasoning is slower and uses more of the plan's allowance.",
+        "Switch the provider to Claude API. The section below it is the real one from Settings: paste a key, then Check access sends one source-free request to Anthropic with that key. In this preview the key is kept in memory only and is forgotten when you quit; nothing reaches your Keychain or the installed 3PO."
     ]
 
     var body: some View {
@@ -34,6 +38,7 @@ struct ChoreModelsPreview: View {
                 Picker("Use", selection: $provider) { ForEach(PAProvider.allCases, id: \.self) { Text($0.displayName).tag($0) } }.pickerStyle(.segmented)
                 Text("Main model: \(catalogue[0].name) (fictional choice)").font(.caption).foregroundStyle(.secondary)
             }
+            if provider == .claudeAPI { ClaudeAPIConnectionView(connection: api) }
             ChoreModelSettings(chores: model.inference.chores, provider: provider, catalogue: catalogue, mainModel: mainModel, email: model.emailSummaries)
             Section("A job starting now would use") {
                 ForEach(AIRequestPurpose.allCases) { purpose in

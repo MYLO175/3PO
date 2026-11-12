@@ -36,7 +36,7 @@ Older assessments are re-checked once under the new rules. Older "worth reading"
 
 ## 25 October: ChatGPT or Claude
 
-Settings → Connections has one **AI provider** switch. Requests go to ChatGPT or Claude, one at a time, each on its own subscription plan. Saved data, memory and source permissions stay the same when you switch. Choosing Claude the first time asks you to confirm that permitted context will be sent to Anthropic. Each job keeps the provider of the model it started with.
+Settings → Connections has one **AI provider** switch. Requests go to ChatGPT, Claude or the Claude API, one at a time: the first two on that account's subscription plan, the third on your own API key (below). Saved data, memory and source permissions stay the same when you switch. Choosing Claude the first time asks you to confirm that permitted context will be sent to Anthropic. Each job keeps the provider of the model it started with.
 
 Below the provider, **Model and reasoning for each kind of work** sets a model and a reasoning level (Low, Medium or High) for three groups. **Chat** (chat, Review conversations and setup) starts at Low for quicker replies. **Email checking** (assessing new mail and reply drafts) shows the same saved setting as Settings → Background. **Background** (suggestions, the brief, memory learning and organisation, project placement, context-page and Review-guidance consolidation, and feedback interpretation) starts at High. Each model choice defaults to "Same as main model" and lists only the selected provider's models; picks are kept per provider, so a pick that isn't in the newly selected provider's list falls back to the main model and returns when you switch back. Safety checks before changes, mail search planning and connection checks are not adjustable: they run at Medium on the main model. Every request purpose belongs to exactly one group (`AIRequestPurpose.choreGroup`). A job captures its model and level when it starts, so a later change applies to later work. The Usage log records the level each new request asked for. Higher reasoning is slower and uses more of the plan's allowance.
 
@@ -45,6 +45,20 @@ Anthropic doesn't let other apps offer a Claude sign-in or handle Claude credent
 Each inference round is one short headless Claude Code run: built-in tools off; your personal Claude settings, plugins, commands and auto-memory excluded; no saved session; and an environment that carries no API keys. 3PO keeps its own tool loop. A hold-only schema server lists 3PO's tools to Claude, the round ends at the completed tool request, and 3PO executes it through the same guarded tool session, checks and receipts used with ChatGPT. Single-result jobs such as the brief use Claude Code's JSON-schema mode. A rejected usage window pauses new requests until Check access succeeds, as with ChatGPT quota.
 
 Measured on Claude Code 2.1.310 with fictional content: about 1–2 seconds per round including startup, with prompt caching reused across runs. That is a small sample, not a latency guarantee.
+
+### 12 November: Claude API, with your own key
+
+The provider switch has a third choice, **Claude API**. It runs the same Claude models, but 3PO sends each request straight to Anthropic's API (`api.anthropic.com`) with an API key you create in the Claude Console and paste into Settings. Usage is paid per token from that Console organisation's credits, not from your Claude plan's limits. This is the only route that can use the monthly API credits included with Claude Max, Ultra and Team plans: Anthropic does not let those credits pay for Claude Code, so the Claude route above cannot spend them.
+
+The key is checked for shape, saved in the macOS Keychain, sent only in the `x-api-key` header to that one host and never shown again, logged or written to preferences. **Remove key…** deletes it from the Mac; it stays valid in the Console until you delete it there. Organisation admin keys are refused. One source-free **Check access** request proves the key and the chosen model work before any other request is allowed.
+
+Each round is one streamed Messages request. 3PO keeps its own tool loop: tools are offered to the model, the round ends at the completed tool request, and 3PO runs it through the same guarded tool session, checks and receipts as the other providers. Reasoning level is sent as the API's effort setting. Single-result jobs offer their one tool and require it in the instructions, because current Claude models refuse a forced tool choice; a reply without that call is not accepted. Requests are never retried automatically, and a different model is never substituted when Claude declines.
+
+To keep costs down, the tool list and system prompt are marked for prompt caching on every request, and the conversation so far is marked only during a tool round, where the next round reuses it. One-off jobs such as an email check do not pay to cache text that is never read again.
+
+When the credits run out, Anthropic rejects the request, 3PO pauses new AI requests and says so; nothing is charged unless you have bought credits or turned on auto-reload in the Console. Check access resumes work once credits refill, or you can switch provider. Settings → Usage shows an estimated cost for recorded calls from their reported tokens at Anthropic's prices published on 3 November 2026; the Console has the exact figure and the remaining balance.
+
+Built and checked with fictional data only (suite `claude-api`: request shape, stream parsing, error categories, pricing and routing). The connection itself has not yet been run against Anthropic's API.
 
 ## 23 October: one Review guide
 
@@ -398,7 +412,7 @@ Bounded separately opted-in WhatsApp/Calendar/Reminders/Mail source learning is 
 
 Code and this project notebook are in this Git repository. App records are outside Git in local application storage; preferences use the app's settings domain. Credentials use Keychain. The WhatsApp helper's session and message cache are encrypted with a Keychain-held key. This does not mean every ordinary app record is encrypted in the same way.
 
-Selected source context is sent to subscription inference when the corresponding AI feature runs. There is no API-key billing fallback. The app needs an awake Mac for local jobs; a sleeping Mac cannot be assumed to run them on schedule. Permissions belong to Mission Control itself.
+Selected source context is sent to the selected provider when the corresponding AI feature runs. API billing happens only if you choose the Claude API provider and save your own key; 3PO never falls back to it by itself. The app needs an awake Mac for local jobs; a sleeping Mac cannot be assumed to run them on schedule. Permissions belong to Mission Control itself.
 
 ## How we know a change works
 

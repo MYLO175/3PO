@@ -671,6 +671,18 @@
       ]
     },
     {
+      "id": "claude-api",
+      "tier": "source-free",
+      "script": "scripts/checks/test-claude-api.sh",
+      "effects": [
+        "fictional values",
+        "private fixture preferences"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "claude-code",
       "tier": "source-free",
       "script": "scripts/checks/test-claude-code.sh",
