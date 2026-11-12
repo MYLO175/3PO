@@ -7,7 +7,10 @@ import AppKit
 @MainActor final class ChatSendPreviewInference: PAInferenceConnection {
     var activeID = "fictional-chat-send", selectedModel = "fictional-model"
     var busy = false, usagePaused = false, inferenceVerified = true, hasSession = true
-    static let reply = Array(repeating: "Here is a fictional reply. Tomorrow starts with the design studio at 10:00 in Room 2.14, then lunch with Alex at 13:00. The parcel still needs collecting before 17:30.", count: 5).joined(separator: "\n\n")
+    /// The quick-ask lab answers briefly, like a quick request would be; the rest gets a long reply.
+    static var reply: String { ProcessInfo.processInfo.arguments.contains("--lab-quick-ask") ? quickReply : longReply }
+    static let quickReply = "Done. I moved the fictional design studio to Friday at 10:00 and kept lunch with Alex at 13:00.\n\nThis is a preview, so nothing in your calendar changed."
+    static let longReply = Array(repeating: "Here is a fictional reply. Tomorrow starts with the design studio at 10:00 in Room 2.14, then lunch with Alex at 13:00. The parcel still needs collecting before 17:30.", count: 5).joined(separator: "\n\n")
     private var rounds = 0
     func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
         throw ActionFailure.message("The chat-send preview only answers chat requests.")
@@ -44,9 +47,11 @@ struct ChatSendPreview: View {
     var body: some View {
         WorkspaceView(model: model).environment(\.calendarPreviewSnapshot, DesignFixtures.events)
             .onChange(of: model.assistant.busy) { _, busy in
-                if !busy && !ProcessInfo.processInfo.arguments.contains("--recent") { model.assistant.ageChatSendPreview() }
+                if !busy && !Self.keepsOneChat { model.assistant.ageChatSendPreview() }
             }
     }
+    /// `--recent`, and the quick-ask lab (whose pill shows messages by time), keep everything in one chat.
+    static var keepsOneChat: Bool { ProcessInfo.processInfo.arguments.contains("--recent") || ProcessInfo.processInfo.arguments.contains("--lab-quick-ask") }
     @MainActor private static var prepared = false
     @MainActor static func prepare(_ model: DashboardModel) {
         guard !prepared else { return }; prepared = true
@@ -59,7 +64,7 @@ struct ChatSendPreview: View {
         let settings = UserDefaults(suiteName: suite) ?? .standard
         let images = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         model.assistant = AssistantService(connection: inference, container: model.container, settings: settings, imageDirectory: images)
-        model.assistant.seedChatSendPreview(recent: ProcessInfo.processInfo.arguments.contains("--recent"))
+        model.assistant.seedChatSendPreview(recent: keepsOneChat)
         DesignFixtures.seedReminders(model)
         let store = model.workspace, original = store.state.pages.map(\.id)
         store.addPage("Today", symbol: "sun.max")
@@ -115,7 +120,8 @@ struct ChatSendPreview: View {
                 composer.insertText(word + " ", replacementRange: composer.selectedRange())
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(400))
+            if send == 1 { capture("1-typed") } // The wrapped message box before sending.
             composer.insertNewline(nil)
             try? await Task.sleep(for: .milliseconds(350))
             capture("\(send)a-replying")

@@ -157,6 +157,28 @@
       ]
     },
     {
+      "id": "quick-ask",
+      "tier": "source-free",
+      "script": "scripts/checks/test-quick-ask.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
+      "id": "dictation",
+      "tier": "source-free",
+      "script": "scripts/checks/test-dictation.sh",
+      "effects": [
+        "fictional values"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "chat-images",
       "tier": "source-free",
       "script": "scripts/checks/test-chat-images.sh",

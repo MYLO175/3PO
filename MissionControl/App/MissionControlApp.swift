@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         _model=State(initialValue:dashboard)
         NotificationCoordinator.shared.attach(dashboard)
         AppShortcutBridge.model=dashboard
+        // The quick-ask pill's system-wide shortcut (never in previews or checks except its own lab).
+        if QuickAskController.enabled(arguments:ProcessInfo.processInfo.arguments) { DispatchQueue.main.async { QuickAskController.shared.attach(dashboard) } }
         #if DEBUG
         // This local diagnostic must not depend on a visible window mounting while the Mac is locked.
         if ProcessInfo.processInfo.arguments.contains("--render-projects") || EvaluationLaunchGuard.modes.contains(where: { mode in mode.first.map(ProcessInfo.processInfo.arguments.contains) ?? false }) {
@@ -102,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.async { Task { await WidgetSizesPreview.render(dashboard); NSApp.terminate(nil) } }
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
-            DispatchQueue.main.async { Task { if ProcessInfo.processInfo.arguments.contains("--lab-replies") { await ChatRepliesLab.render(dashboard) } else { await ChatSendPreview.render(dashboard) } } }
+            DispatchQueue.main.async { Task { if ProcessInfo.processInfo.arguments.contains("--lab-replies") { await ChatRepliesLab.render(dashboard) } else if ProcessInfo.processInfo.arguments.contains("--lab-quick-ask") { await QuickAskLab.render(dashboard) } else { await ChatSendPreview.render(dashboard) } } }
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-settings") && ProcessInfo.processInfo.arguments.contains("--lab-models") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await ChoreModelsPreview.render(dashboard) } }
@@ -208,11 +210,20 @@ struct HelpCommands:Commands {
         }
     }
 }
+/// Opens the quick-ask pill; the menu shows the shortcut chosen in Settings → General.
+struct QuickAskMenuButton: View {
+    @AppStorage(QuickAskShortcut.key) private var saved = QuickAskShortcut.standard.rawValue
+    var body: some View {
+        let shortcut = QuickAskShortcut(rawValue: saved) ?? .standard
+        Button(shortcut == .off ? "Quick ask" : "Quick ask (\(shortcut.label))") { QuickAskController.shared.show() }
+    }
+}
 struct MenuContent: View {
     var model: DashboardModel
     @Environment(\.openWindow) var openWindow
     var body: some View {
         Button("Open dashboard") { NSApp.activate(ignoringOtherApps: true); openWindow(id: "dashboard") }
+        QuickAskMenuButton()
         Button("Run heartbeat") { model.heartbeat.check(model,manual:true) }.disabled(model.heartbeat.manualCheckBlockReason(model) != nil).help(model.heartbeat.manualCheckHelp(model))
         Button("Refresh sources only") { model.refresh() }.help("Update cached sources without AI")
         SettingsLink { Text("Settings…") }
