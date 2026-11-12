@@ -35,7 +35,7 @@ enum PAInstructionRules {
     }
     /// The human's message, kept as the rule's original words for history screens. Not validated.
     static func words(_ human: String) -> String {
-        String(human.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        MemoryEvidence.originalWords(human) ?? ""
     }
     static func rule(_ text: String?) throws -> String {
         let value = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

@@ -18,6 +18,11 @@ struct MemoryConnection: Codable, Equatable {
 /// Recover a literal span from the current human message, allowing presentation-only differences.
 /// This never paraphrases, borrows prior messages or bypasses semantic human-fact validation.
 enum MemoryEvidence {
+    /// The human's own message, kept as a chat-saved fact's or rule's original words. Not validated.
+    static func originalWords(_ human: String) -> String? {
+        let value = String(human.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        return value.isEmpty ? nil : value
+    }
     static func match(_ quote:String?,human:String)->String? {
         guard let quote else { return nil }
         let value=quote.trimmingCharacters(in:.whitespacesAndNewlines)

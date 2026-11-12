@@ -155,8 +155,25 @@ import SwiftData
         let definition = (PAToolProtocol.tools.first?["tools"] as? [[String: Any]])?.first { $0["name"] as? String == PAInstructionRules.tool }
         let fields = Set(((definition?["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.map { $0 } ?? [])
         check(fields == ["operation", "targets", "ruleID", "text"], "The learn_instruction schema has no evidence or certainty field")
-        check(!PAToolProtocol.needsIntentCheck(PAInstructionRules.tool) && !PAToolProtocol.needsIntentCheck(PAInstructionRules.readTool) && PAToolProtocol.needsIntentCheck("save_memory") && PAToolProtocol.needsIntentCheck("change_reminder"),
+        check(!PAToolProtocol.needsIntentCheck(PAInstructionRules.tool) && !PAToolProtocol.needsIntentCheck(PAInstructionRules.readTool) && PAToolProtocol.needsIntentCheck("change_memory", operation: "forget") && PAToolProtocol.needsIntentCheck("change_reminder"),
               "Saving a rule skips the AI intent check (PAToolAuthorization returns before any request); other writes keep it")
+
+        // Chat fact saves and corrections (12 November): no quote, no intent check, the message kept as original words.
+        let factHuman = "  I study fictional Materials Engineering at a fictional university.  "
+        let fact = PAMemorySaves.fact("Studies fictional Materials Engineering.", kind: .context, explicit: false, certainty: .stated, durability: .stable, connections: nil,
+                                      scope: nil, registration: account, turnID: "fact-turn", human: factHuman)
+        check(memory.put(fact) && memory.permittedRecords.contains { $0.id == fact.id && $0.evidence == factHuman.trimmingCharacters(in: .whitespacesAndNewlines) && $0.sourceTurnID == "fact-turn" },
+              "A fact saves with no quote argument, keeping the human's message as its original words")
+        check(!PAToolProtocol.needsIntentCheck("remember_context") && !PAToolProtocol.needsIntentCheck("save_memory") && !PAToolProtocol.needsIntentCheck("change_memory", operation: "correct"),
+              "Saving or correcting a fact makes no intent-check request")
+        let correctionHuman = "Actually I switched to fictional Physics this term."
+        let corrected = PAMemorySaves.correction(of: fact, text: "Studies fictional Physics.", turnID: "correct-turn", human: correctionHuman)
+        check(memory.correct(fact.id, with: corrected) && memory.permittedRecords.contains { $0.id == corrected.id && $0.text == "Studies fictional Physics." && $0.evidence == correctionHuman && $0.explicit && $0.supersedes == fact.id }
+              && memory.records.first { $0.id == fact.id }?.evidence == factHuman.trimmingCharacters(in: .whitespacesAndNewlines),
+              "A correction applies with no quote and keeps the earlier wording and words as history")
+        check(PAToolProtocol.needsIntentCheck("change_memory", operation: "forget") && PAToolProtocol.needsIntentCheck("change_memory", operation: "resolve"),
+              "Forget and resolve still need the quote and intent check")
+        check(MemoryEvidence.originalWords("   ") == nil && MemoryEvidence.originalWords(String(repeating: "z", count: 3000))?.count == 2000, "Original words are trimmed and bounded")
 
         // No double learning: a later heartbeat pass over the same chat turn adds nothing.
         try await learningChecks(check: check)
