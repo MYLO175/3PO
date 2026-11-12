@@ -75,7 +75,7 @@ The explicit build root makes the output predictable; by default each build gets
 
 ## Privacy and control
 
-Choose **ChatGPT or Claude** in Settings. With Claude, 3PO runs your own installed Claude Code and never handles your Claude login or an API key; see [AI providers](docs/architecture/HOW_IT_WORKS.md#25-october-chatgpt-or-claude).
+Choose **ChatGPT, Claude or Claude API** in Settings. With Claude, 3PO runs your own installed Claude Code and never handles your Claude login. With Claude API, you paste your own Anthropic API key, which stays in your Keychain and is paid from your Console credits; see [AI providers](docs/architecture/HOW_IT_WORKS.md#25-october-chatgpt-or-claude).
 
 Mail and WhatsApp are **read-only**. Reply drafts stay local for review, editing, saving and copying. Calendar, Reminders, Mail Automation and optional location/dictation use macOS permissions. Separate AI/source controls determine which personal context can be sent to the connected provider. Memory use, source learning and background work have their own controls. Review permission may also enable bounded source learning under the global controls; newly permitted sources baseline existing content.
 

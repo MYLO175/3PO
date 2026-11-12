@@ -135,6 +135,11 @@ struct AssistantPanel: View {
     var supportsReadingMode = true
     var widgetID: UUID? = nil
     var configuration: Binding<WidgetConfiguration>? = nil
+    /// Set when this is the floating quick-ask pill: only that opening's messages, no tile extras,
+    /// and Escape closes the pill.
+    var quickAsk: QuickAskSession? = nil
+    /// The pill's messages area fits what it shows, up to a limit, then scrolls.
+    @State private var quickTranscriptHeight: CGFloat = 0
     @State private var showRename = false
     @State private var composerFocused = false
     @State private var historySelection: AssistantHistorySelection?
@@ -186,6 +191,11 @@ struct AssistantPanel: View {
     private var composerEmpty:Bool { draft.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && attachedImages.isEmpty && attachedDocuments.isEmpty }
     @State private var imageError:String?
     @State private var composerHeight:CGFloat=22
+    /// The message box has wrapped onto more than one line, so mic and send sit underneath the text.
+    @State private var composerExpanded=false
+    @Namespace private var composerSpace
+    /// A single line measures about 22 points; anything taller has wrapped.
+    private static let singleLineLimit: CGFloat = 28
     private func pasteImage(_ board:NSPasteboard) { attachImages { try assistant.images.paste(board,registration:$0) } }
     /// Pasted and dropped images go through the same limits, errors and draft save.
     private func attachImages(_ load:(String) throws->[ChatImageAttachment]) {
@@ -268,8 +278,10 @@ struct AssistantPanel: View {
         composerFocused = true
     }
     @State private var dictation = DictationService()
-    /// The draft as it was when dictation began; live words are shown after it.
-    @State private var dictationBase: String?
+    /// Where dictated words go in the message box while listening.
+    @State private var dictationDraft: DictationDraft?
+    /// The draft dictation started in; words never land in another conversation's draft.
+    @State private var dictationScope: String?
     @AppStorage(WorkspaceStyleKey.motion) private var motionSetting = WorkspaceMotion.full.rawValue
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var motionReduced: Bool { systemReduceMotion || motionSetting == WorkspaceMotion.reduced.rawValue }
@@ -347,6 +359,22 @@ struct AssistantPanel: View {
     }
     /// A single line of the message field plus its padding.
     private let composerRow: CGFloat = 34
+    private var composerMic: some View {
+        DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow)
+            .disabled(widgetID != nil && !assistant.drafts.writable)
+            .matchedGeometryEffect(id:"composer-mic",in:composerSpace)
+    }
+    private var composerSend: some View {
+        let stopping = sendingHere && composerEmpty
+        return Button { if stopping { assistant.cancel() } else { sendFromButton() } } label: {
+            Image(systemName:stopping ? "stop.fill" : "arrow.up").font(.system(size:13,weight:.bold))
+                .frame(width:30,height:30).foregroundStyle(palette[.widget]).background(palette[.accent],in:Circle())
+        }.buttonStyle(.plain).frame(height:composerRow)
+            .help(stopping ? "Stop" : assistant.busy ? "Queue this message" : "Send")
+            .accessibilityLabel(stopping ? "Stop" : assistant.busy ? "Queue" : "Send")
+            .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
+            .matchedGeometryEffect(id:"composer-send",in:composerSpace)
+    }
     @Environment(\.widgetLayout) private var layout
     /// Two-row sizes keep the message box and show the latest reply above it, as much as fits.
     private func latestReply(_ turn: AssistantTurn?) -> some View {
@@ -365,32 +393,54 @@ struct AssistantPanel: View {
             }.frame(maxWidth:.infinity,alignment:.topLeading)
         }
     }
-    /// One click starts on-device dictation straight into the message box; the next click stops.
+    private var composerScope: String { ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey) }
+    /// One click starts on-device dictation straight into the message box and it keeps listening
+    /// through pauses; the next click (or Return) stops it and keeps the words. Nothing is sent.
     private func toggleDictation() {
-        if dictation.recording { dictation.stop(); return }
-        dictationBase = draft.wrappedValue
+        if dictation.preparing { cancelDictation(); return }
+        if dictation.recording { Task { await dictation.stop() }; return }
+        guard !dictation.finishing else { return }
+        dictationDraft = DictationDraft(draft:draft.wrappedValue)
+        dictationScope = composerScope
+        dictation.onText = { text, final in dictated(text, final:final) }
         composerFocused = true
         Task { await dictation.start() }
+    }
+    private func dictated(_ text: String, final: Bool) {
+        guard var state = dictationDraft, dictationScope == composerScope, assistant.drafts.writable else { return }
+        state.adopt(draft.wrappedValue)
+        let value = state.receive(text, final:final)
+        dictationDraft = state
+        draft.wrappedValue = value
     }
     /// Escape puts the draft back as it was before dictation.
     private func cancelDictation() {
         dictation.cancel()
-        if let base = dictationBase { draft.wrappedValue = base }
-        dictationBase = nil
+        if let state = dictationDraft, dictationScope == composerScope { draft.wrappedValue = state.original }
+        dictationDraft = nil
     }
-    private func showDictated(_ words: String) {
-        guard let base = dictationBase, !words.isEmpty else { return }
-        draft.wrappedValue = base.isEmpty || base.hasSuffix(" ") ? base + words : base + " " + words
-        if !dictation.recording && !dictation.finishing && !dictation.preparing { dictationBase = nil }
+    /// Return while listening stops listening and keeps the words; the next Return sends.
+    private func submitFromKeyboard() {
+        if dictation.recording || dictation.preparing { toggleDictation(); return }
+        guard !dictation.finishing else { return }
+        send()
+    }
+    /// The send button while listening stops, waits briefly for the last words, then sends.
+    private func sendFromButton() {
+        guard dictation.active else { send(); return }
+        Task {
+            if dictation.preparing { dictation.cancel() } else { await dictation.stop() }
+            send()
+        }
     }
     var body: some View {
         let conversation=assistant.feed
         let page=transcriptCache.value(owner:assistant,revision:assistant.transcriptRevision,registration:model.inference.activeID,feed:conversation,topic:topic,activeTurnID:assistant.requestTurnID,limit:visibleTurnLimit,sessionID:displayedSessionID,filterSession:true,visible:turnVisible)
-        let displayedTurns=page.rows
+        let displayedTurns=quickAsk.map { quick in page.rows.filter { QuickAskRules.shows(created:$0.turn.created,since:quick.since) } } ?? page.rows
         let discoveryEntries=lastDiscoveryEntries(displayedTurns)
         VStack(spacing: 8) {
             // Focus narrows what the PA looks at, so it stays in sight while it is on.
-            if !layout.compact,!focusBinding.wrappedValue.isEmpty {
+            if quickAsk == nil,!layout.compact,!focusBinding.wrappedValue.isEmpty {
                 Label("Focus: " + LifeFocusRules.label(focusBinding.wrappedValue),systemImage:"scope").font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                     .frame(maxWidth:.infinity,alignment:.leading)
                     .help("Change the focus in the right-click menu.").accessibilityLabel("Chat focus: " + LifeFocusRules.label(focusBinding.wrappedValue))
@@ -406,11 +456,11 @@ struct AssistantPanel: View {
                         .accessibilityIdentifier("pa-return-current-chat")
                 }
             }
-            if layout.short { latestReply(displayedTurns.last(where:{ $0.turn.role == "assistant" })?.turn) } else {
+            if quickAsk != nil && displayedTurns.isEmpty { EmptyView() } else if layout.short { latestReply(displayedTurns.last(where:{ $0.turn.role == "assistant" })?.turn) } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        if page.threadCount == 0 && !viewingHistory {
+                        if page.threadCount == 0 && !viewingHistory && quickAsk == nil {
                             VStack(alignment:.leading,spacing:12) {
                                 Text("A little clarity for your day").font(.headline)
                                 Text("Ask about what's coming up, find an email, or tell me what needs doing.").font(.callout).foregroundStyle(.secondary)
@@ -421,11 +471,11 @@ struct AssistantPanel: View {
                                 }
                             }.padding(.vertical,12)
                         }
-                        if page.totalCount > visibleTurnLimit { Button("Earlier conversation (\(page.totalCount-visibleTurnLimit) messages)") { transcriptScroll.pause();visibleTurnLimit+=40 }.font(.caption).frame(maxWidth:.infinity) }
-                        if visibleTurnLimit > 40 { Button("Collapse older conversation") { visibleTurnLimit=40;transcriptScroll.reset();if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }.font(.caption).frame(maxWidth:.infinity) }
+                        if quickAsk == nil, page.totalCount > visibleTurnLimit { Button("Earlier conversation (\(page.totalCount-visibleTurnLimit) messages)") { transcriptScroll.pause();visibleTurnLimit+=40 }.font(.caption).frame(maxWidth:.infinity) }
+                        if quickAsk == nil, visibleTurnLimit > 40 { Button("Collapse older conversation") { visibleTurnLimit=40;transcriptScroll.reset();if let id=page.lastVisibleTurn?.id {proxy.scrollTo(id,anchor:.bottom)} }.font(.caption).frame(maxWidth:.infinity) }
                         ForEach(displayedTurns) { row in
                             let turn=row.turn
-                            if let separator=row.separator { Text(separator).font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,6) }
+                            if quickAsk == nil, let separator=row.separator { Text(separator).font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,6) }
                             let replyingHere = turn.role == "assistant" && assistant.busy && assistant.requestConversationID == selectedID && assistant.requestTurnID == turn.id
                             AssistantTranscriptRowContent(key:.init(turn:turn,registration:model.inference.activeID,conversationID:selectedID,topicID:selectedTopicID,lastTurnID:page.lastThreadTurnID,replying:replyingHere,toolStatus:replyingHere ? assistant.toolStatus : "",discoveryEntries:discoveryEntries),colors:palette.colors) {
                             HStack(alignment:.top) {
@@ -511,6 +561,7 @@ struct AssistantPanel: View {
                             .transition(.asymmetric(insertion:.opacity.combined(with:.offset(y:8)),removal:.opacity))
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in if quickAsk != nil { quickTranscriptHeight = height } }
                     .animation(motionReduced ? nil : .smooth(duration:0.3),value:page.lastVisibleTurn?.id)
                 }.onScrollGeometryChange(for:Double.self) { geometry in
                     Double(geometry.contentSize.height-geometry.visibleRect.maxY)
@@ -527,6 +578,7 @@ struct AssistantPanel: View {
             // row, so it gets a fresh scroll view, as reopening the dashboard gives. Reusing the old one
             // left the transcript blank after a quiet-spell send until the dashboard was reopened (2 November).
             .id(displayedSessionID)
+            .frame(height:quickAsk == nil ? nil : QuickAskRules.transcriptHeight(content:quickTranscriptHeight))
             }
             if viewingHistory { historicalDraft }
             if model.memoryLearning.canUndoQuestion(model.inference.activeID) { HStack { Text("Question dismissed").font(.caption).foregroundStyle(.secondary); Button("Undo") { model.memoryLearning.undoQuestion(model.inference.activeID) }.controlSize(.small); Spacer() } }
@@ -539,7 +591,7 @@ struct AssistantPanel: View {
                 }
                 DisclosureGroup("Access details") { Text(model.providerAccessMessage).font(.caption).foregroundStyle(.orange) }.font(.caption)
             }
-            if !viewingHistory { AssistantBackgroundStatus(model:model,assistant:assistant) }
+            if !viewingHistory, quickAsk == nil { AssistantBackgroundStatus(model:model,assistant:assistant) }
             let queued=assistant.queue.items.filter { $0.registration == model.inference.activeID && $0.topicID == selectedTopicID && $0.chatSessionID == displayedSessionID && $0.state != .completed }
             if !queued.isEmpty {
                 DisclosureGroup("Queued requests (\(queued.count))") {
@@ -574,27 +626,32 @@ struct AssistantPanel: View {
                     }
                 }.frame(height:88)
             }
+            // One line: mic, text and send share a pill. Once the text wraps, the text takes the full
+            // width and mic and send move to a row underneath, until the box is empty again.
+            // The editor keeps its place in the tree either way, so focus and Undo survive the change.
+            VStack(alignment:.leading,spacing:0) {
             HStack(alignment:.bottom,spacing:6) {
                 // Mic and send share the single-line field's height, so they sit centred on the text.
-                DictationButton(dictation:dictation,toggle:toggleDictation).frame(height:composerRow).disabled(widgetID != nil && !assistant.drafts.writable)
+                if !composerExpanded { composerMic }
                 ZStack(alignment:.topLeading) {
-                    if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
-                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:ChatDraftRules.key(registration:model.inference.activeID,widget:imageDraftWidget,conversation:draftKey),enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:send,cancel:{ guard dictation.recording || dictation.preparing else { return false }; cancelDictation(); return true })
+                    if draft.wrappedValue.isEmpty { Text(dictation.recording ? "Listening…" : dictation.preparing ? "Starting dictation…" : PAIdentity.placeholder(assistant.displayName)).foregroundStyle(.secondary).lineLimit(1).padding(.top,2).allowsHitTesting(false) }
+                    PAChatComposer(text:draft,focused:Binding(get:{composerFocused},set:{composerFocused=$0}),height:$composerHeight,scope:composerScope,enabled:assistant.drafts.writable,textColor:NSColor(palette[.text]),pasteImage:pasteImage,dropFiles:dropFiles,submit:submitFromKeyboard,cancel:{ if dictation.active { cancelDictation(); return true }; if let quickAsk { quickAsk.dismiss(); return true }; return false })
                         .frame(height:composerHeight)
-                }.padding(.vertical,6)
-                let stopping = sendingHere && composerEmpty
-                Button { if stopping { assistant.cancel() } else { send() } } label: {
-                    Image(systemName:stopping ? "stop.fill" : "arrow.up").font(.system(size:13,weight:.bold))
-                        .frame(width:30,height:30).foregroundStyle(palette[.widget]).background(palette[.accent],in:Circle())
-                }.buttonStyle(.plain).frame(height:composerRow)
-                    .help(stopping ? "Stop" : assistant.busy ? "Queue this message" : "Send")
-                    .accessibilityLabel(stopping ? "Stop" : assistant.busy ? "Queue" : "Send")
-                    .disabled(!sendingHere && ((widgetID != nil && !assistant.drafts.writable) || composerEmpty || (!model.inference.inferenceVerified || (!assistant.busy && model.inference.foregroundBusy) || model.inference.usagePaused)))
+                }.padding(.top,composerExpanded ? 10 : 6).padding(.bottom,composerExpanded ? 0 : 6).padding(.horizontal,composerExpanded ? 8 : 0)
+                if !composerExpanded { composerSend }
+            }
+            if composerExpanded {
+                HStack(spacing:6) { composerMic; Spacer(minLength:0); composerSend }
+            }
             }
             .padding(.horizontal,6).padding(.vertical,4)
+            .animation(motionReduced ? nil : .smooth(duration:0.22), value:composerExpanded)
             // The shadow belongs to the box's background, so typing and the caret don't redraw it.
-            .background { RoundedRectangle(cornerRadius:21,style:.continuous).fill(palette[.input]).shadow(color:.black.opacity(0.06),radius:8,y:3) }
-            .overlay(RoundedRectangle(cornerRadius:21,style:.continuous).strokeBorder(palette[.text].opacity(composerFocused ? 0.18 : 0.1)))
+            .background { RoundedRectangle(cornerRadius:composerExpanded ? 18 : 21,style:.continuous).fill(palette[.input]).shadow(color:.black.opacity(0.06),radius:8,y:3) }
+            .overlay(RoundedRectangle(cornerRadius:composerExpanded ? 18 : 21,style:.continuous).strokeBorder(palette[.text].opacity(composerFocused ? 0.18 : 0.1)))
+            .onChange(of:composerHeight) { _,height in if height > Self.singleLineLimit && !composerExpanded { composerExpanded = true } }
+            .onChange(of:draft.wrappedValue.isEmpty) { _,empty in if empty { composerExpanded = false } }
+            .onChange(of:composerScope) { composerExpanded = composerHeight > Self.singleLineLimit && !draft.wrappedValue.isEmpty }
             if let note = dictation.note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
             if errorHere && assistant.error?.contains("Choose the specific target") == true {
                 Picker("Specific action target", selection: $model.assistantActions.selectedTarget) {
@@ -606,6 +663,8 @@ struct AssistantPanel: View {
         }.onAppear {
             if selectedID == nil { assistant.openPA() }
             showDraft()
+            // The pill opens to type into straight away.
+            if quickAsk != nil { composerFocused = true }
         }.task(id:model.assistantFocusRequest?.id) {
             guard let request = model.assistantFocusRequest, request.widgetID == widgetID else { return }
             // Navigation first mounts the selected widget and its saved draft.
@@ -614,7 +673,7 @@ struct AssistantPanel: View {
             guard !Task.isCancelled, model.assistantFocusRequest == request else { return }
             composerFocused = true
             model.assistantFocusRequest = nil
-        }.onDisappear { assistant.drafts.hide(widget:imageDraftWidget); assistant.drafts.flush() }
+        }.onDisappear { if dictation.active { dictation.cancel() }; assistant.drafts.hide(widget:imageDraftWidget); assistant.drafts.flush() }
         .onChange(of:selectedID) { historySelection=nil;showHistory=false;historyEntries=[];showDraft() }
         .onChange(of:selectedTopicID) { showProfileSetup=false; showDraft() }
         .onChange(of:currentSessionID) { showDraft() }
@@ -625,11 +684,10 @@ struct AssistantPanel: View {
             if !paused, let error = assistant.error, PAProvider.isUsageLimitError(error) { assistant.error = nil }
         }.sheet(isPresented:$showRename) { PANameEditor(assistant:assistant) }.sheet(isPresented:$showBriefing) { ScrollView { BriefingView(model:model,briefings:model.briefings) }.padding(20).frame(width:650,height:600) }.sheet(isPresented:$showMemory) { ContextPagesView(model:model,registration:model.inference.activeID) }.sheet(isPresented:$showSupportingFacts) { PAMemoryView(memory:assistant.memory,registration:model.inference.activeID,conversationID:selectedTopicID,topicTitle:topic?.title,learning:model.memoryLearning,assistant:assistant,checkContext:{ model.memoryLearning.check(model,manual:true) },organisation:model.lifeOrganisation,organiseContext:{ model.lifeOrganisation.check(model,manual:true,topic:selectedTopicID) },model:model,focusAreas:focusAreas) }.sheet(item:$inspectingContext) { capture in PAContextCaptureView(capture:capture,model:model,registration:model.inference.activeID) }.sheet(item:$sourceDiscovery) { record in DiscoveryEvidenceView(record:record,model:model) }.sheet(isPresented:$showProfileSetup) {
             PAProfileSetupPanel(model:model,assistant:assistant,topicID:selectedTopicID,registration:model.inference.activeID)
-        }.onChange(of:dictation.transcript) { _,words in showDictated(words) }
-        .onChange(of:dictation.recording) { _,recording in if !recording && !dictation.finishing { dictationBase = nil } }
+        }.onChange(of:composerScope) { if dictation.active { dictation.cancel() } }
         .sheet(isPresented:$showHistory) {
             AssistantChatHistoryView(entries:historyEntries,select:{ entry in historySelection = .init(sessionID:entry.sessionID);showHistory=false },close:{showHistory=false})
-        }.padding(16)
+        }.padding(quickAsk == nil ? 16 : 6)
         // The whole chat tile takes dropped files; a quiet outline shows only while a drag is over it.
         .contentShape(Rectangle())
         .onDrop(of:ChatDropIntake.acceptedTypes,isTargeted:$dropTargeted) { providers in
@@ -1068,8 +1126,8 @@ private struct DictationButton: View {
             }.frame(width: 30, height: 30).contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(dictation.recording ? "Stop dictation (Escape cancels)" : "Dictate on this Mac")
-        .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate a message")
+        .help(dictation.recording ? "Stop listening (Return also stops; Escape cancels)" : "Dictate on this Mac")
+        .accessibilityLabel(dictation.recording ? "Stop listening" : "Dictate a message")
     }
 }
 

@@ -41,7 +41,11 @@ struct AIUsageView: View {
                     }
                 } else { Text("The provider has not reported token counts for these calls. Call counts are still available.").foregroundStyle(.secondary) }
             }
-            Section(model.inference.provider == .claudeCode ? "Your Claude allowance" : "Your ChatGPT allowance") {
+            Section(model.inference.provider.allowanceTitle) {
+                if model.inference.provider == .claudeAPI {
+                    LabeledContent("Estimated cost of these calls", value: ClaudeAPIPricing.estimate(records).formatted(.currency(code: "USD")))
+                    Text("An estimate from reported tokens at Anthropic's published prices on 3 November 2026; calls without token counts are left out. The Console shows the exact figure and your remaining credits.").font(.caption).foregroundStyle(.secondary)
+                }
                 Text("This connection does not provide a verified remaining-allowance percentage. Open your provider's usage page for account-wide limits and available controls. Local call limits control 3PO's work; they are separate from your plan allowance.").font(.callout)
                 Button(model.inference.provider.usageLinkTitle) { NSWorkspace.shared.open(model.inference.provider.usageURL) }
                 if model.inference.usagePaused { Text("New AI requests are paused after an allowance failure. Source collection and completed results are retained.").font(.caption).foregroundStyle(.orange) }

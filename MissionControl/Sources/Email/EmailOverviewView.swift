@@ -108,6 +108,7 @@ struct EmailSummarySettings: View {
             Picker("Email summary model", selection: $summaries.modelID) {
                 Text("Use assistant model").tag("")
                 if model.inference.provider == .claudeCode { ForEach(ClaudeCodeConnection.models) { Text($0.name).tag($0.id) } }
+                else if model.inference.provider == .claudeAPI { ForEach(ClaudeAPIConnection.models) { Text($0.name).tag($0.id) } }
                 else { ForEach(model.chatGPT.models) { Text($0.name).tag($0.id) } }
             }.disabled(summaries.busy)
             Picker("Email reasoning", selection: $summaries.effort) {

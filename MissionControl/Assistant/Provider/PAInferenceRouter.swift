@@ -1,14 +1,19 @@
 import Foundation
 import Observation
 
-/// The subscription transport serving a request. Captured model strings carry it,
+/// The transport serving a request. Captured model strings carry it,
 /// so a job keeps the provider it started with after the human switches.
 enum PAProvider: String, CaseIterable, Sendable {
     case chatGPT = "chatgpt"
     case claudeCode = "claude-code"
+    /// Anthropic's API with the person's own key, paid from their Console credits (12 November).
+    case claudeAPI = "claude-api"
     static let claudeModelTag = "claude-code:"
-    init(model: String) { self = model.hasPrefix(Self.claudeModelTag) ? .claudeCode : .chatGPT }
-    var displayName: String { self == .chatGPT ? "ChatGPT" : "Claude" }
+    static let claudeAPIModelTag = "claude-api:"
+    init(model: String) { self = model.hasPrefix(Self.claudeModelTag) ? .claudeCode : model.hasPrefix(Self.claudeAPIModelTag) ? .claudeAPI : .chatGPT }
+    var displayName: String { switch self { case .chatGPT: "ChatGPT"; case .claudeCode: "Claude"; case .claudeAPI: "Claude API" } }
+    /// Both Claude routes send context to Anthropic and run under the pinned workspace registration.
+    var usesAnthropic: Bool { self != .chatGPT }
 }
 
 enum PAInferenceRouteError: LocalizedError, Equatable {
@@ -32,6 +37,7 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     }
     private(set) var chatGPT: any PAInferenceConnection
     let claude: (any PAInferenceConnection)?
+    let claudeAPI: (any PAInferenceConnection)?
     @ObservationIgnored private let defaults: UserDefaults
     /// The same router as human-driven work uses it: foreground lane, foreground `busy`.
     @ObservationIgnored private(set) lazy var foreground = PAForegroundInference(router: self)
@@ -45,32 +51,38 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     /// Per-chore model and reasoning settings (Settings → Connections).
     @ObservationIgnored let chores: PAChoreSettings
 
-    init(chatGPT: any PAInferenceConnection, claude: (any PAInferenceConnection)? = nil, defaults: UserDefaults = .standard) {
+    init(chatGPT: any PAInferenceConnection, claude: (any PAInferenceConnection)? = nil, claudeAPI: (any PAInferenceConnection)? = nil, defaults: UserDefaults = .standard) {
         self.chatGPT = chatGPT
         self.claude = claude
+        self.claudeAPI = claudeAPI
         self.defaults = defaults
         chores = PAChoreSettings(defaults: defaults)
         let stored = defaults.string(forKey: Keys.provider).flatMap(PAProvider.init(rawValue:)) ?? .chatGPT
         let pinned = defaults.string(forKey: Keys.registration) ?? ""
         pinnedRegistration = pinned
-        provider = stored == .claudeCode && claude != nil && !pinned.isEmpty ? .claudeCode : .chatGPT
+        let available = stored == .claudeCode ? claude != nil : stored == .claudeAPI ? claudeAPI != nil : true
+        provider = stored.usesAnthropic && available && !pinned.isEmpty ? stored : .chatGPT
+    }
+    private func anthropic(_ provider: PAProvider) -> (any PAInferenceConnection)? {
+        switch provider { case .claudeCode: claude; case .claudeAPI: claudeAPI; case .chatGPT: nil }
     }
 
     var activeID: String { provider == .chatGPT ? chatGPT.activeID : pinnedRegistration }
     var selectedModel: String { selected.selectedModel }
     /// "May background work start now": false while any request, of either lane, is in flight.
-    var busy: Bool { chatGPT.busy || claude?.busy == true || handingBack > 0 }
-    var foregroundBusy: Bool { chatGPT.foregroundBusy || claude?.foregroundBusy == true }
-    var backgroundBusy: Bool { chatGPT.backgroundBusy || claude?.backgroundBusy == true || handingBack > 0 }
+    var busy: Bool { chatGPT.busy || claude?.busy == true || claudeAPI?.busy == true || handingBack > 0 }
+    var foregroundBusy: Bool { chatGPT.foregroundBusy || claude?.foregroundBusy == true || claudeAPI?.foregroundBusy == true }
+    var backgroundBusy: Bool { chatGPT.backgroundBusy || claude?.backgroundBusy == true || claudeAPI?.backgroundBusy == true || handingBack > 0 }
     var usagePaused: Bool { selected.usagePaused }
     var inferenceVerified: Bool { selected.inferenceVerified }
     var hasSession: Bool { selected.hasSession }
-    private var selected: any PAInferenceConnection { provider == .claudeCode ? claude ?? chatGPT : chatGPT }
+    private var selected: any PAInferenceConnection { anthropic(provider) ?? chatGPT }
     var modelCatalogue: [String] { selected.modelCatalogue }
     /// The captured main model decides the provider, so one provider switch still covers all AI work.
     func choice(for purpose: AIRequestPurpose, main: String?) -> PAInferenceChoice {
         let main = main ?? selectedModel
-        let catalogue = PAProvider(model: main) == .claudeCode ? claude?.modelCatalogue ?? [] : chatGPT.modelCatalogue
+        let owner = PAProvider(model: main)
+        let catalogue = owner.usesAnthropic ? anthropic(owner)?.modelCatalogue ?? [] : chatGPT.modelCatalogue
         return chores.choice(for: purpose, mainModel: main, catalogue: catalogue)
     }
 
@@ -78,8 +90,8 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     /// Claude-only workspace receives a stable local registration instead.
     func select(_ next: PAProvider) throws {
         guard next != provider else { return }
-        if next == .claudeCode {
-            guard claude != nil else { throw PAInferenceRouteError.providerUnavailable(.claudeCode) }
+        if next.usesAnthropic {
+            guard anthropic(next) != nil else { throw PAInferenceRouteError.providerUnavailable(next) }
             let registration = !chatGPT.activeID.isEmpty ? chatGPT.activeID
                 : !pinnedRegistration.isEmpty ? pinnedRegistration : "local-" + UUID().uuidString.lowercased()
             pinnedRegistration = registration
@@ -99,10 +111,11 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
 
     /// A nil model means the current selection; captured models keep their provider.
     func backend(for model: String?) throws -> any PAInferenceConnection {
-        switch model.map(PAProvider.init(model:)) ?? provider {
-        case .claudeCode:
-            guard let claude else { throw PAInferenceRouteError.providerUnavailable(.claudeCode) }
-            return claude
+        let owner = model.map(PAProvider.init(model:)) ?? provider
+        switch owner {
+        case .claudeCode, .claudeAPI:
+            guard let backend = anthropic(owner) else { throw PAInferenceRouteError.providerUnavailable(owner) }
+            return backend
         case .chatGPT:
             // While Claude owns the workspace, ChatGPT may only finish that same account's captured work.
             guard provider == .chatGPT || chatGPT.activeID == pinnedRegistration else { throw PAInferenceRouteError.accountMismatch }
