@@ -16,6 +16,8 @@ struct ReviewInboxProjection {
     var emails:[(MailMessage,EmailSummary)]
     var highlights:[(MailMessage,EmailSummary)]
     var emailCards:[ReviewInboxEmailCard]
+    /// Review items: the email cards grouped by matter (one item may hold several emails).
+    var items:[ReviewInboxItemCard] = []
     var standaloneDiscoveries:[PADiscovery]
     var handled:[(MailMessage,EmailSummary,EmailHandling)]
     var resolved:[(MailMessage,EmailSummary,EmailResolution)]
@@ -56,6 +58,14 @@ struct PATasksView: View {
     @State private var answeringLearning:PALearningQuestion?
     @State private var backgroundID:String?
     @State private var highlightedCard:String?
+    /// Review items whose email list is open.
+    @State private var expandedItems=Set<String>()
+    #if DEBUG
+    /// `--expand-review-items` (previews): every item's emails start open, so snapshots show them.
+    private let expandAllItems=ProcessInfo.processInfo.arguments.contains("--expand-review-items")
+    #else
+    private let expandAllItems=false
+    #endif
     private var motion=MotionPreference()
     /// Changes exactly when a card is dismissed or its dismissal undone (from any Undo route), so only
     /// those changes animate; heartbeat updates still arrive without motion.
@@ -184,7 +194,7 @@ struct PATasksView: View {
             let details=model.preparedSourceDetails(item)
             return ReviewGlanceItem(id:"d:"+item.id,label:details.map{ReviewSourceLine.text($0)} ?? PAProse.display(item.message),title:discoveryCardTitle(item,details:details)) {sourceDiscovery=item}
         }
-        + inbox.emailCards.map {card in ReviewGlanceItem(id:"e:"+card.id,label:ReviewSourceLine.text(.email(card.message)),title:card.message.subject.isEmpty ? "(No subject)" : card.message.subject) {model.select(card.message)}}
+        + inbox.items.map {item in ReviewGlanceItem(id:"e:"+item.id,label:ReviewSourceLine.text(.email(item.primary.message))+(item.group.emailCount > 1 ? " · \(item.group.emailCount) emails" : ""),title:item.title.isEmpty ? "(No subject)" : item.title) {model.reviewMatters.markSeen(item.group.matterID);model.select(item.primary.message)}}
         + inbox.pending.map {item in ReviewGlanceItem(id:"p:\(item.id)",label:item.state == .needsAnswer ? "Your answer needed" : item.state == .completed ? "PA work ready" : "Delegated work",title:item.prompt,open:nil)}
     }
     private func glance(_ inbox:ReviewInboxProjection)->some View {
@@ -248,10 +258,12 @@ struct PATasksView: View {
         .sheet(item:$sourceDiscovery) { record in DiscoveryEvidenceView(record:record,model:model) }
         .sheet(isPresented:$showingActivity) {BackgroundActivityView(model:model)}
         .onChange(of:model.inference.activeID) { sourceDiscovery=nil;answering=nil;answeringLearning=nil;answer="";backgroundID=nil }
+        // Once per account: group the emails already open in Review into items (local records only, no AI).
+        .task(id:model.inference.activeID) {model.convertReviewMattersIfNeeded()}
         .onChange(of:inbox.discoveries.map(\.id)) { if let sourceDiscovery,!inbox.discoveries.contains(where:{$0.id == sourceDiscovery.id}) { self.sourceDiscovery=nil } }
     }
     private func full(_ inbox:ReviewInboxProjection)->some View {
-        let questions=inbox.questions,learningQuestions=inbox.learningQuestions,emailCards=inbox.emailCards,standaloneDiscoveries=inbox.standaloneDiscoveries,pending=inbox.pending
+        let questions=inbox.questions,learningQuestions=inbox.learningQuestions,emailCards=inbox.items,standaloneDiscoveries=inbox.standaloneDiscoveries,pending=inbox.pending
         let standaloneEntryIDs=lastSuggestionEntryIDs(standaloneDiscoveries)
         let limited=model.heartbeat.dailyCallLimit > 0 && model.heartbeat.state.accounts[model.inference.activeID]?.retryReason == "allowance"
         let nothingWaiting=emailCards.isEmpty && standaloneDiscoveries.isEmpty && pending.isEmpty && questions.isEmpty && learningQuestions.isEmpty && inbox.contextQuestions.isEmpty
@@ -292,38 +304,46 @@ struct PATasksView: View {
                     ForEach(standaloneDiscoveries) { item in
                         discoveryCard(item,showsActionEntry:standaloneEntryIDs.contains(item.id)).reviewCardHighlight(highlightedCard == item.id)
                     }
-                    if !emailCards.isEmpty { Text("Emails to review").font(.headline) }
-                    ForEach(emailCards) { card in
-                        let message=card.message,summary=card.summary
-                        let completedSource=ReviewWorkSource(key:"mail:"+message.id,title:message.subject,kind:"mail",accountID:message.accountID,messageID:message.id)
+                    if !emailCards.isEmpty { Text("Review items").font(.headline) }
+                    ForEach(emailCards) { item in
+                        let card=item.primary,message=card.message,summary=card.summary,explore=item.exploreCard
+                        let completedSource=ReviewWorkSource(key:"mail:"+explore.message.id,title:explore.message.subject,kind:"mail",accountID:explore.message.accountID,messageID:explore.message.id)
                         let completedActions=model.reviewCompletedActions(completedSource)
-                        let proposals=card.discoveries.filter{$0.kind != "update"},updates=card.discoveries.filter{$0.kind == "update"}
-                        let pendingProposals=proposals.filter{ProactiveReviewRules.hasSuggestedAction($0) && !completedProposal($0,source:completedSource)}
-                        let hasSummaryDraft=summary.replyDraft.map{!$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty} == true && !proposals.contains{$0.replyDraft != nil} && !model.reviewSummaryDraftCompleted(message)
+                        let proposals=item.discoveries.filter{$0.kind != "update"},updates=item.discoveries.filter{$0.kind == "update"}
+                        let pendingProposals=explore.discoveries.filter{$0.kind != "update" && ProactiveReviewRules.hasSuggestedAction($0) && !completedProposal($0,source:completedSource)}
+                        let hasSummaryDraft=explore.summary.replyDraft.map{!$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty} == true && !explore.discoveries.contains{$0.replyDraft != nil} && !model.reviewSummaryDraftCompleted(explore.message)
                         let hasBackground = !updates.isEmpty || summary.personalRelevance != nil || card.handling != nil || summary.keepInReview == true
-                        let dismiss={model.emailSummaries.dismiss(message.id,model:model,expectedRegistration:summary.registration,expectedVersion:ReviewAcknowledgementRules.emailVersion(message,summary))}
+                        let dismiss={model.dismissReviewItem(item)}
+                        let openExplore={model.reviewMatters.markSeen(item.group.matterID);model.openReviewSource(explore.message)}
+                        let viewEmail={model.reviewMatters.markSeen(item.group.matterID);model.select(message)}
                         VStack(alignment:.leading,spacing:6) {
-                            Text(message.subject).font(.callout.weight(.semibold)).lineLimit(2)
-                            ReviewSourceLine(details:.email(message))
-                            Text(PAProse.display(summary.reason.isEmpty ? summary.summary : summary.reason)).font(.callout)
+                            Text(item.title).font(.callout.weight(.semibold)).lineLimit(2).help(item.group.emailCount > 1 ? message.subject : "")
+                            HStack(spacing:6) {
+                                ReviewSourceLine(details:.email(message))
+                                if item.group.emailCount > 1 {Text("· \(item.group.emailCount) emails").font(.caption).foregroundStyle(.secondary).fixedSize()}
+                                if item.group.updated {Text("Updated").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor).fixedSize()}
+                            }
+                            Text(PAProse.display(item.explanation)).font(.callout)
                             if summary.replyDraftEdited == true,summary.replyDraftCheckedBody != summary.bodyFingerprint {Text("Your saved reply draft is kept, but the email changed. Check it in Explore actions.").font(.caption).foregroundStyle(.orange)}
                             if proposals.contains(where:{$0.reviewState == "pending" || model.reviewCreationClaim($0).map({$0.receipt == nil}) == true}) {
                                 Label("A save needs checking",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)
                             }
+                            if item.group.emailCount > 1 {ReviewItemEmails(model:model,item:item,expanded:Binding(get:{expandAllItems || expandedItems.contains(item.id)},set:{if $0 {expandedItems.insert(item.id);model.reviewMatters.markSeen(item.group.matterID)} else {expandedItems.remove(item.id)}}))}
                             HStack(spacing:8) {
-                                exploreButton(suggested:!pendingProposals.isEmpty || hasSummaryDraft,completed:completedActions) {model.openReviewSource(message)}
-                                Button("View email") {model.select(message)}
+                                exploreButton(suggested:!pendingProposals.isEmpty || hasSummaryDraft,completed:completedActions,open:openExplore)
+                                Button("View email",action:viewEmail)
                                 ReviewFeedbackButton(model:model,topic:message.subject,email:.init(message:message,summary:summary),isCurrent:{model.emailSummaries.feedbackSourceCurrent(message,summary:summary,model:model)})
                                 Spacer()
-                                Button("Dismiss",action:dismiss)
+                                Button("Dismiss",action:dismiss).help(item.group.emailCount > 1 ? "Dismiss this item and its \(item.group.emailCount) emails" : "")
                             }.controlSize(.small).padding(.top,4)
-                        }.taskCard().reviewCardHighlight(highlightedCard == card.id).keepsOwnRightClickMenu()
+                        }.taskCard().reviewCardHighlight(highlightedCard == item.id || item.group.cardMailIDs.contains(highlightedCard ?? "")).keepsOwnRightClickMenu()
                         .contextMenu {
-                            Button("Explore actions") {model.openReviewSource(message)}
-                            Button("View email") {model.select(message)}
+                            Button("Explore actions",action:openExplore)
+                            Button("View email",action:viewEmail)
                             if hasBackground {Button("Background context") {backgroundID="mail:"+message.id}}
                             if card.handling != nil {Button("Keep in review") {model.emailSummaries.keepForReview(summary.id,model:model)}}
                             if summary.keepInReview == true {Button("Use inferred status") {model.emailSummaries.keepForReview(summary.id,model:model,keep:false)}}
+                            if item.group.splitFrom != nil,item.group.emailCount == 1,let origin=item.group.splitFrom.flatMap({model.reviewMatters.matter($0)}) {Button("Put back with “\(origin.title)”") {model.putBackReviewItem(item)}}
                             Divider()
                             Button("Dismiss",action:dismiss)
                         }
@@ -335,7 +355,7 @@ struct PATasksView: View {
                                     Button("Keep in review") {backgroundID=nil;model.emailSummaries.keepForReview(summary.id,model:model)}.controlSize(.small)
                                 }
                                 if summary.keepInReview == true {HStack {Text("Kept in review by you").font(.callout);Button("Use inferred status") {backgroundID=nil;model.emailSummaries.keepForReview(summary.id,model:model,keep:false)}.controlSize(.small)}}
-                                ForEach(updates) {item in backgroundUpdate(item,emailTitle:message.subject)}
+                                ForEach(updates) {update in backgroundUpdate(update,emailTitle:item.title)}
                             }
                         }
                         .transition(Self.cardTransition)

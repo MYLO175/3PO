@@ -111,13 +111,15 @@ struct PreparedReviewAccess {
             return .init(message:message,summary:summary,discoveries:attached,handling:handled(summary),needsReview:true)
         }
         let standalone=discoveries.filter{!attachedIDs.contains($0.id)}
+        // One Review item per matter: grouping is display only and never changes the saved cards.
+        let items=reviewItems(cards,saved:saved)
         let cardIDs=Set(cards.map(\.id))
         let history=saved.compactMap {message,summary in !cardIDs.contains(message.id) ? handled(summary).map{(message,summary,$0)} : nil}
         let resolutions=saved.compactMap {message,summary in !cardIDs.contains(message.id) ? resolved(summary).map{(message,summary,$0)} : nil}
         let pending=PAQueueRules.handoffs(assistant.queue.items,registration:owner)
-        let count=questions.count+learning.count+projectQuestions.count+standalone.count+cards.count+pending.filter{$0.state == .needsAnswer || $0.state == .interrupted}.count
+        let count=questions.count+learning.count+projectQuestions.count+standalone.count+items.count+pending.filter{$0.state == .needsAnswer || $0.state == .interrupted}.count
         let expiresAt=highlights.filter{EmailHighlightRules.readingAdmitted($0.1,now:now)}.map{EmailHighlightRules.readingExpiry($0.1)}.min()
-        return .init(questions:questions,learningQuestions:learning,discoveries:discoveries,emails:emails,highlights:highlights,emailCards:cards,standaloneDiscoveries:standalone,handled:history,resolved:resolutions,pending:pending,pendingCount:count,contextQuestions:projectQuestions,expiresAt:expiresAt)
+        return .init(questions:questions,learningQuestions:learning,discoveries:discoveries,emails:emails,highlights:highlights,emailCards:cards,items:items,standaloneDiscoveries:standalone,handled:history,resolved:resolutions,pending:pending,pendingCount:count,contextQuestions:projectQuestions,expiresAt:expiresAt)
     }
 }
 

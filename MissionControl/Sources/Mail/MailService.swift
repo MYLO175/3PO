@@ -207,11 +207,24 @@ actor MailService {
     }
 
     func body(accountID: String, messageID: Int, expectedInternetMessageID: String? = nil, mailboxName: String? = nil) async throws -> String {
+        try await read(accountID: accountID, messageID: messageID, expectedInternetMessageID: expectedInternetMessageID, mailboxName: mailboxName, threadHeaders: false).body
+    }
+
+    /// The body plus raw threading evidence for Review items: Mail's header text and, for an invite, its
+    /// text/calendar part (parse with `MailThreadHeaders.parse`). Same identity and read-state checks as
+    /// `body`; missing headers come back empty, never as an error.
+    func bodyAndThreadHeaders(accountID: String, messageID: Int, expectedInternetMessageID: String? = nil, mailboxName: String? = nil) async throws -> (body: String, headers: String, calendarPart: String) {
+        let response = try await read(accountID: accountID, messageID: messageID, expectedInternetMessageID: expectedInternetMessageID, mailboxName: mailboxName, threadHeaders: true)
+        return (response.body, response.headers ?? "", response.calendarPart ?? "")
+    }
+
+    private func read(accountID: String, messageID: Int, expectedInternetMessageID: String?, mailboxName: String?, threadHeaders: Bool) async throws -> BodyResponse {
         var arguments: [String:Any] = [
             "operation": "body",
             "accountID": accountID,
             "messageID": messageID
         ]
+        if threadHeaders { arguments["threadHeaders"] = true }
         if let mailboxName { arguments["mailboxName"] = mailboxName }
         if let expectedInternetMessageID, !expectedInternetMessageID.isEmpty { arguments["expectedInternetMessageID"] = expectedInternetMessageID }
         let data = try run(arguments:arguments)
@@ -228,7 +241,7 @@ actor MailService {
         if before != after {
             throw MailServiceError.mail("Mail changed the read state during preview retrieval. Refresh Mail before continuing.")
         }
-        return response.body
+        return response
     }
 
     private func run(arguments: [String: Any]) throws -> Data {
@@ -345,6 +358,8 @@ private struct BodyResponse: Decodable {
     let unreadBefore: Bool?
     let unreadAfter: Bool?
     let errors: [String]
+    var headers: String? = nil
+    var calendarPart: String? = nil
 }
 
 private final class LockedData: @unchecked Sendable {

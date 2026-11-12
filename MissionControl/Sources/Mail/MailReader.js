@@ -162,20 +162,64 @@ function runBody(mail, input) {
         }
         const unreadBefore = previewUnread(message);
         const body = stringValue(message.content());
+        // Threading evidence for Review items, only when asked. Best effort: a failure gives no evidence, never an error.
+        const thread = input.threadHeaders === true ? threadEvidence(message) : null;
         const unreadAfter = previewUnread(message);
         const identityAfter = stringValue(message.messageId());
         if (identityBefore !== identityAfter) throw new Error('Message identity changed during preview retrieval');
         if (unreadBefore !== unreadAfter) throw new Error('Mail changed the read state during preview retrieval');
-        return {
+        const result = {
             body: body,
             unreadBefore: unreadBefore,
             unreadAfter: unreadAfter,
             internetMessageID: identityAfter,
             errors: []
         };
+        if (thread) { result.headers = thread.headers; result.calendarPart = thread.calendarPart; }
+        return result;
     } catch (error) {
         return { body: '', internetMessageID: '', errors: [accountError(accountID, error)] };
     }
+}
+
+const THREAD_HEADER_LIMIT = 32768;
+const CALENDAR_PART_LIMIT = 32768;
+const CALENDAR_SOURCE_LIMIT = 2000000;
+
+// Raw header text (In-Reply-To, References, Thread-Index) and, for an invite, its
+// text/calendar MIME part as it appears in the message source. Read-only properties.
+function threadEvidence(message) {
+    let headers = '';
+    try { headers = stringValue(message.allHeaders()).slice(0, THREAD_HEADER_LIMIT); } catch (error) { headers = ''; }
+    let calendarPart = '';
+    try { if (mayCarryInvite(message, headers)) calendarPart = calendarPartFrom(stringValue(message.source())); } catch (error) { calendarPart = ''; }
+    return { headers: headers, calendarPart: calendarPart };
+}
+
+function mayCarryInvite(message, headers) {
+    if (/text\/calendar|calendarmessage|application\/ics/i.test(headers)) return true;
+    let size = 0;
+    try { size = Number(message.messageSize()); } catch (error) { size = 0; }
+    if (size > CALENDAR_SOURCE_LIMIT) return false;
+    try {
+        const attachments = message.mailAttachments;
+        const names = listValue(attachments.name()).map(stringValue);
+        let types = [];
+        try { types = listValue(attachments.mimeType()).map(stringValue); } catch (error) { types = []; }
+        return names.some(name => /\.ics$/i.test(name)) || types.some(type => /calendar|ics/i.test(type));
+    } catch (error) { return false; }
+}
+
+// From the part's own Content-Type header to the next MIME boundary line, bounded.
+function calendarPartFrom(source) {
+    const text = String(source || '').slice(0, CALENDAR_SOURCE_LIMIT);
+    const match = /content-type:\s*(text\/calendar|application\/ics)/i.exec(text);
+    if (!match) return '';
+    const rest = text.slice(match.index, match.index + CALENDAR_PART_LIMIT);
+    const blank = rest.search(/\r?\n\r?\n/);
+    if (blank < 0) return rest;
+    const boundary = rest.slice(blank).search(/\r?\n--/);
+    return boundary < 0 ? rest : rest.slice(0, blank + boundary);
 }
 
 function previewUnread(message) {

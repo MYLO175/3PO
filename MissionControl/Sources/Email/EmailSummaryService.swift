@@ -19,7 +19,8 @@ import SwiftData
     let feedback:ReviewFeedbackJobs
     let reviewPolicies:ReviewPolicyStore
     @ObservationIgnored private let reviewMemory: PAMemoryStore?
-    private var dismissedUndo: (String,String)?
+    /// The emails of the latest Dismiss (one card, or every email in a Review item) and their registration.
+    private var dismissedUndo: ([String],String)?
     private var dismissalDate: Date?
     func undoDate(_ registration: String) -> Date? { dismissedUndo?.1 == registration ? dismissalDate : nil }
     var canUndoDismiss: Bool { dismissedUndo != nil }
@@ -472,21 +473,29 @@ import SwiftData
         do {try save()} catch {records=previous;self.error="Review preference could not be saved."}
     }
     func undoDismiss(_ model: DashboardModel) {
-        guard let (id,registration) = dismissedUndo, registration == model.inference.activeID else { return }
-        let previous = records
-        for i in records.indices where records[i].id == id && records[i].registration == registration { records[i].dismissed = false;records[i].dismissedAt=nil;records[i].dismissedSourceVersion=nil }
+        guard let (ids,registration) = dismissedUndo, registration == model.inference.activeID else { return }
+        let previous = records,undone=Set(ids)
+        for i in records.indices where undone.contains(records[i].id) && records[i].registration == registration { records[i].dismissed = false;records[i].dismissedAt=nil;records[i].dismissedSourceVersion=nil }
         do { try save(); dismissedUndo = nil; dismissalDate = nil } catch { records = previous; self.error = "Dismissal could not be undone." }
     }
     func dismiss(_ id: String, model: DashboardModel,expectedRegistration:String,expectedVersion:String) {
+        dismiss([(id,expectedVersion)],model:model,expectedRegistration:expectedRegistration)
+    }
+    /// Acknowledges several exact emails together (a Review item with several emails); one Undo restores them all.
+    /// Each email keeps its own version check, and a changed email stops the whole dismissal.
+    func dismiss(_ targets:[(String,String)], model: DashboardModel,expectedRegistration:String) {
         guard expectedRegistration == model.inference.activeID else {self.error="The account changed before dismissal. The item has not been acknowledged.";return}
+        guard !targets.isEmpty else {return}
         let previous = records
-        for index in records.indices where records[index].id == id && records[index].registration == model.inference.activeID {
-            let message=records[index].message ?? model.mailData.messages.first{$0.id == id}
-            guard let message,records[index].fingerprint == EmailSummary.fingerprint(message),expectedVersion == ReviewAcknowledgementRules.emailVersion(message,records[index]) else {self.error="This email changed before dismissal. Review its current details; the newer item has not been acknowledged.";return}
-            records[index].dismissedSourceVersion=expectedVersion
-            records[index].dismissed = true;records[index].dismissedAt = .now
+        for (id,expectedVersion) in targets {
+            for index in records.indices where records[index].id == id && records[index].registration == model.inference.activeID {
+                let message=records[index].message ?? model.mailData.messages.first{$0.id == id}
+                guard let message,records[index].fingerprint == EmailSummary.fingerprint(message),expectedVersion == ReviewAcknowledgementRules.emailVersion(message,records[index]) else {records=previous;self.error="This email changed before dismissal. Review its current details; the newer item has not been acknowledged.";return}
+                records[index].dismissedSourceVersion=expectedVersion
+                records[index].dismissed = true;records[index].dismissedAt = .now
+            }
         }
-        do { try save(); dismissedUndo = (id,model.inference.activeID); dismissalDate = .now } catch { records = previous; self.error = "Email suggestion could not be dismissed." }
+        do { try save(); dismissedUndo = (targets.map(\.0),model.inference.activeID); dismissalDate = .now } catch { records = previous; self.error = "Email suggestion could not be dismissed." }
     }
     func coverage(_ model: DashboardModel) -> String {
         let pending = monitored(model).filter { message in
@@ -598,8 +607,12 @@ import SwiftData
                     try validateWork()
                     guard enabled, !paused, registration == model.inference.activeID, !model.assistant.excludedAccounts.contains(message.accountID), !model.inference.busy,!model.projectPlacement.busy, !model.assistant.busy, !model.briefings.busy, !model.sourceLearning.busy,!model.nativeSourceLearning.busy,!model.memoryMaintenance.busy, !model.memoryLearning.busy, !model.proactive.busy else { return }
                     phase = "Reading Mail body"
-                    let body: String
-                    do { body = try await model.mail.body(accountID:message.accountID,messageID:message.messageID,expectedInternetMessageID:message.internetMessageID,mailboxName:message.mailboxName) }
+                    let body: String, threadHeaders: MailThreadHeaders
+                    // Thread headers are evidence for Review items (same thread or invite); they never change the assessment.
+                    do {
+                        let read = try await model.mail.bodyAndThreadHeaders(accountID:message.accountID,messageID:message.messageID,expectedInternetMessageID:message.internetMessageID,mailboxName:message.mailboxName)
+                        body = read.body; threadHeaders = MailThreadHeaders.parse(rawHeaders:read.headers,calendarPart:read.calendarPart)
+                    }
                     catch is DecodingError { throw ChatGPTError.message("Mail body retrieval returned an invalid structured response. No body was sent for this message; processing is paused.") }
                     catch let failure as MailServiceError {
                         if heartbeat,mailReview != nil {
@@ -643,10 +656,12 @@ import SwiftData
                     let discoveryHumanPages=model.contextPages.pages(registration:registration).filter{$0.owner == .human && $0.kind != .instruction}
                     // Classification keeps selected facts human-only; pages retain their exact current support separately.
                     let source = ["lifeContext":relevanceContext.input,"reviewPolicy":capturedPolicy.input,"now":Date.now.ISO8601Format(),"timezone":TimeZone.current.identifier,"sender":message.sender,"subject":message.subject,"received":message.received.ISO8601Format(),"body":excerpt,"bodyTruncated":body.count > 16000,"replied":message.replied] as [String:Any]
-                    let input = String(data: try JSONSerialization.data(withJSONObject: source), encoding: .utf8)!
+                    // Review items: an exact link, or the open items the model may name by exact ID (no extra request).
+                    let itemPlan = model.reviewMatterPlan(message,headers:threadHeaders)
+                    let input = String(data: try JSONSerialization.data(withJSONObject: source.merging(itemPlan.input){current,_ in current}), encoding: .utf8)!
                     phase = "Receiving subscription inference"
                     if heartbeat { try heartbeatRequest!.claim() }
-                    let text = try await model.inference.streamResponse(input: [["role":"user","content":input]], instructions: EmailSummary.assessmentInstructions+" "+EmailRelevanceRules.instructions+" "+ReviewPolicyRules.instructions, model: selectedModel, effort: selectedEffort,purpose: .emailReview) { _ in }
+                    let text = try await model.inference.streamResponse(input: [["role":"user","content":input]], instructions: EmailSummary.assessmentInstructions+" "+EmailRelevanceRules.instructions+" "+ReviewPolicyRules.instructions+" "+ReviewMatterLinking.instructions, model: selectedModel, effort: selectedEffort,purpose: .emailReview) { _ in }
                     try Task.checkCancellation()
                     try validateWork()
                     guard permitted(message) else {return}
@@ -684,6 +699,7 @@ import SwiftData
                     let previous = records
                     records.removeAll { $0.id == message.id && $0.registration == registration }; records.append(summary)
                     do { try save() } catch { records = previous; throw error } // Each successful message is its own resumable checkpoint.
+                    model.placeReviewMatter(message,headers:threadHeaders,summary:summary,plan:itemPlan,response:text) // Never throws; grouping cannot fail an assessment.
                 }
                 phase = "Pruning summary cache"
                 let previous = records, previousRejected = rejected

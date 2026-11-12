@@ -158,7 +158,7 @@ struct ReviewFocusRequest: Identifiable, Equatable {
         case .question:
             return inbox.questions.contains { $0.id == target.recordID } ? target.recordID : nil
         case .suggestion:
-            if let card = inbox.emailCards.first(where: { $0.discoveries.contains { $0.id == target.recordID } }) { return card.id }
+            if let item = inbox.items.first(where: { $0.discoveries.contains { $0.id == target.recordID } }) { return item.id }
             return inbox.standaloneDiscoveries.contains { $0.id == target.recordID } ? target.recordID : nil
         case .brief:
             return nil
@@ -169,8 +169,8 @@ struct ReviewFocusRequest: Identifiable, Equatable {
 @MainActor extension DashboardModel {
     /// The card's own title as Review shows it, then "sender · the suggestion's explanation".
     func reviewNotificationContent(_ record: PADiscovery) -> ReviewNotificationContent {
-        if let card = reviewInbox.emailCards.first(where: { $0.discoveries.contains { $0.id == record.id } }) {
-            return ReviewNotificationRules.suggestion(recordID: record.id, registration: record.registration, title: card.message.subject.isEmpty ? "(No subject)" : card.message.subject,
+        if let item = reviewInbox.items.first(where: { $0.discoveries.contains { $0.id == record.id } }), let card = item.cards.first(where: { $0.discoveries.contains { $0.id == record.id } }) {
+            return ReviewNotificationRules.suggestion(recordID: record.id, registration: record.registration, title: item.title.isEmpty ? "(No subject)" : item.title,
                                                       sender: ReviewNotificationRules.senderName(card.message.sender), explanation: record.message)
         }
         let details = preparedSourceDetails(record)

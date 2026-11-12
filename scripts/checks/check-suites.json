@@ -123,6 +123,18 @@
       ]
     },
     {
+      "id": "review-items",
+      "tier": "source-free",
+      "script": "scripts/checks/test-review-items.sh",
+      "effects": [
+        "fictional values",
+        "disposable SwiftData"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "calendar-timeline",
       "tier": "source-free",
       "script": "scripts/checks/test-calendar-timeline.sh",

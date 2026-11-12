@@ -188,3 +188,43 @@ test('persisted pages retain exact dates and reject actual moved or unavailable 
     assert.equal(f.queries(),0,'a saved exact ID page must never silently broaden or replace its range');
   }
 });
+
+// Review items (12 Nov): thread evidence is read only when asked, never changes read state and never fails a body read.
+function threadFixture({headers='Message-ID: <b@example.invalid>\r\nIn-Reply-To: <a@example.invalid>\r\nReferences: <root@example.invalid> <a@example.invalid>',source='',attachments=[],types=[],size=1200,throwHeaders=false}={}) {
+  let headerReads=0,sourceReads=0;
+  const message={
+    messageId:()=> 'fixture@example.invalid',
+    readStatus:()=>false,
+    content:()=> 'Fictional body',
+    allHeaders:()=>{headerReads++;if(throwHeaders)throw Error('Headers unavailable');return headers},
+    source:()=>{sourceReads++;return source},
+    messageSize:()=>size,
+    mailAttachments:{name:()=>attachments,mimeType:()=>types}
+  };
+  const mailboxes=[()=>({messages:{byId:id=>()=>id===42?message:undefined}})];
+  mailboxes.name=()=>['Inbox'];
+  const account={enabled:()=>true,mailboxes};
+  return {mail:{accounts:{byId:id=>()=>id==='fixture-account'?account:undefined}},reads:()=>({headerReads,sourceReads})};
+}
+test('body read without the thread flag reads no headers or source',()=>{
+  const f=threadFixture();const result=reader().runBody(f.mail,request);
+  assert.equal(result.errors.length,0);assert.equal(result.headers,undefined);assert.deepEqual(f.reads(),{headerReads:0,sourceReads:0});
+});
+test('thread flag returns raw headers and skips the source when no invite is present',()=>{
+  const f=threadFixture();const result=reader().runBody(f.mail,{...request,threadHeaders:true});
+  assert.equal(result.errors.length,0);assert.ok(result.headers.includes('In-Reply-To: <a@example.invalid>'));assert.equal(result.calendarPart,'');
+  assert.deepEqual(f.reads(),{headerReads:1,sourceReads:0});assert.equal(result.unreadBefore,result.unreadAfter);
+});
+test('an .ics attachment returns only the calendar part up to the next boundary',()=>{
+  const part='Content-Type: text/calendar; method=CANCEL\r\nContent-Transfer-Encoding: 7bit\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:CANCEL\r\nBEGIN:VEVENT\r\nUID:fictional-uid-1@example.invalid\r\nEND:VEVENT\r\nEND:VCALENDAR';
+  const source='Subject: Cancelled\r\n\r\n--b1\r\nContent-Type: text/plain\r\n\r\nFictional\r\n--b1\r\n'+part+'\r\n--b1--\r\n';
+  const f=threadFixture({headers:'Content-Type: multipart/mixed; boundary=b1',source,attachments:['invite.ics']});
+  const result=reader().runBody(f.mail,{...request,threadHeaders:true});
+  assert.equal(result.calendarPart,part);assert.equal(f.reads().sourceReads,1);
+});
+test('large messages are not read for an invite part and header failures give empty evidence',()=>{
+  const big=threadFixture({headers:'Subject: x',attachments:['invite.ics'],size:5000000});
+  assert.equal(reader().runBody(big.mail,{...request,threadHeaders:true}).calendarPart,'');assert.equal(big.reads().sourceReads,0);
+  const broken=threadFixture({throwHeaders:true});const result=reader().runBody(broken.mail,{...request,threadHeaders:true});
+  assert.equal(result.errors.length,0);assert.equal(result.body,'Fictional body');assert.equal(result.headers,'');
+});
