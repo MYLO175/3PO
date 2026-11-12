@@ -144,7 +144,7 @@ import Foundation
         var rejected = false
         do { _ = try PAToolProtocol.arguments(.init(id:"bad",name:"change_reminder",namespace:"pa",arguments:String(data:try JSONSerialization.data(withJSONObject:bad),encoding:.utf8)!)) } catch { rejected = true }
         assert(rejected)
-        var context: [String:Any] = ["text":"The Zoo is my family chat", "kind":"context", "scope":"shared", "certainty":"stated", "durability":"stable", "evidence":"my family chat is The Zoo", "connections":[["subject":"Me","relation":"family chat","object":"The Zoo","evidence":"my family chat is The Zoo"]],"organisation":NSNull()]
+        var context: [String:Any] = ["text":"The Zoo is my family chat", "kind":"context", "scope":"shared", "certainty":"stated", "durability":"stable", "connections":[["subject":"Me","relation":"family chat","object":"The Zoo","evidence":"my family chat is The Zoo"]],"organisation":NSNull()]
         func contextCall(_ value:[String:Any]) throws -> PAFunctionCall { .init(id:"memory",name:"remember_context",namespace:"pa",arguments:String(data:try JSONSerialization.data(withJSONObject:value),encoding:.utf8)!) }
         _ = try PAToolProtocol.arguments(contextCall(context))
         context["organisation"]=["areas":["people"],"connections":[["connection":"0","subjectKind":"person","objectKind":"group","subjectIsSelf":true,"objectIsSelf":false]],"selfName":NSNull()]
@@ -156,6 +156,20 @@ import Foundation
         var nestedRejected=false
         do { _ = try PAToolProtocol.arguments(contextCall(context)) } catch { nestedRejected=true }
         assert(nestedRejected)
+        // 12 November: saving or correcting a fact needs no quote and no AI intent check; forget/resolve keep both.
+        func properties(_ name:String)->Set<String> {
+            let definition=(PAToolProtocol.tools.first?["tools"] as? [[String:Any]])?.first{$0["name"] as? String == name}
+            return Set(((definition?["parameters"] as? [String:Any])?["properties"] as? [String:Any])?.keys.map{$0} ?? [])
+        }
+        assert(!properties("save_memory").contains("evidence") && !properties("remember_context").contains("evidence") && properties("save_memory") == ["text","kind","scope","explicit"])
+        assert(!PAToolProtocol.needsIntentCheck("save_memory") && !PAToolProtocol.needsIntentCheck("remember_context") && !PAToolProtocol.needsIntentCheck("change_memory",operation:"correct"))
+        assert(PAToolProtocol.needsIntentCheck("change_memory",operation:"forget") && PAToolProtocol.needsIntentCheck("change_memory",operation:"resolve") && PAToolProtocol.needsIntentCheck("change_memory"))
+        assert(PAToolProtocol.needsIntentCheck("change_reminder") && PAToolProtocol.needsIntentCheck("change_calendar") && PAToolProtocol.needsIntentCheck("undo_apple_change") && PAToolProtocol.needsIntentCheck("dismiss_suggestion") && PAToolProtocol.needsIntentCheck("execute_review_actions"))
+        _ = try PAToolProtocol.arguments(.init(id:"save",name:"save_memory",namespace:"pa",arguments:#"{"text":"I prefer morning lectures","kind":"preference","scope":"shared","explicit":true}"#))
+        _ = try PAToolProtocol.arguments(.init(id:"correct",name:"change_memory",namespace:"pa",arguments:#"{"id":"00000000-0000-0000-0000-000000000001","operation":"correct","text":"I study Physics","authorization":null}"#))
+        var quotedSaveRejected=false
+        do { _ = try PAToolProtocol.arguments(.init(id:"old",name:"save_memory",namespace:"pa",arguments:#"{"text":"x","kind":"preference","scope":"shared","explicit":true,"evidence":"x"}"#)) } catch { quotedSaveRejected=true }
+        assert(quotedSaveRejected)
         var stream = ChatGPTStream(allowsTools:true)
         let output: [[String:Any]] = [["type":"reasoning","id":"reason","summary":[],"encrypted_content":"opaque"],["type":"function_call","status":"completed","call_id":"call1","name":"change_reminder","namespace":"pa","arguments":encoded]]
         _ = try stream.line("data: " + String(data:try JSONSerialization.data(withJSONObject:["type":"response.completed","response":["id":"resp_test","output":output]]),encoding:.utf8)!)

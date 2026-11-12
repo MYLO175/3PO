@@ -246,11 +246,10 @@ import Foundation
         guard registration == model.inference.activeID else { throw ActionFailure.message("Account changed; tool stopped.") }
         var args = try PAToolProtocol.arguments(call)
         if ["save_memory","remember_context"].contains(call.name) {
-            if let quote=MemoryEvidence.match(args["evidence"] as? String,human:human) { args["evidence"]=quote }
             if let values=args["connections"] as? [[String:Any]] {
                 let supplied=try JSONDecoder().decode([MemoryConnection].self,from:JSONSerialization.data(withJSONObject:values))
                 let supported=MemoryEvidence.supportedConnections(supplied,human:human)
-                if supported.count != supplied.count { memoryNotes.append("An unsupported graph link was omitted. The fact still requires valid human evidence."); if args["organisation"] != nil { args["organisation"]=NSNull() } }
+                if supported.count != supplied.count { memoryNotes.append("An unsupported graph link was omitted; the fact is still saved."); if args["organisation"] != nil { args["organisation"]=NSNull() } }
                 args["connections"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(supported))
             }
         }
@@ -516,7 +515,6 @@ import Foundation
             return try json(["organised":true,"id":id.uuidString,"areas":final.organisation.areas.map(\.rawValue),"note":"Existing fact/evidence unchanged; metadata only."])
         case "save_memory","remember_context":
             guard memory.enabled else { throw ActionFailure.message("Memory is disabled.") }
-            try PAToolProtocol.evidence(text("evidence"),human:human)
             let value = text("text")!
             guard !value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, value.count <= 2000, text("scope") != "topic" || topicID != nil else { throw ActionFailure.message("Invalid memory content or unavailable topic scope.") }
             let explicit = args["explicit"] as? Bool == true
@@ -529,7 +527,7 @@ import Foundation
             guard explicit || !memory.suppressed(registration).contains(turnID.uuidString) else { throw ActionFailure.message("This conversation's forgotten memory must not be learned again automatically.") }
             let scope = text("scope") == "topic" ? topicID : nil
             if let existing = memory.permittedRecords.first(where:{ $0.source == nil && MemoryRules.usable($0,registration:registration) && $0.conversationID == scope && MemoryLearningRules.normalised($0.text) == MemoryLearningRules.normalised(value) }) { return try json(["saved":true,"id":existing.id.uuidString,"result":"Already saved","explicit":existing.explicit]) }
-            var record = PAMemory(registration:registration,text:value,kind:MemoryKind(rawValue:text("kind")!)!,explicit:explicit,provenance:"PA tool from human conversation",sourceTurnID:turnID.uuidString,evidence:text("evidence"),sourceDate:.now,conversationID:scope,certainty:certainty,durability:durability,connections:connections)
+            var record = PAMemorySaves.fact(value,kind:MemoryKind(rawValue:text("kind")!)!,explicit:explicit,certainty:certainty,durability:durability,connections:connections,scope:scope,registration:registration,turnID:turnID.uuidString,human:human)
             if let metadata=args["organisation"] as? [String:Any] {
                 let structure=try JSONDecoder().decode(LifeMemoryOrganisation.self,from:JSONSerialization.data(withJSONObject:metadata))
                 if LifeMemoryOrganisation.valid(structure,record:record),structure.manual != true { record.organisation=structure }
@@ -542,7 +540,7 @@ import Foundation
         case PAInstructionRules.tool: return try performInstruction(args)
         case "change_memory":
             guard memory.enabled else { throw ActionFailure.message("Memory is disabled.") }
-            try requireConversationEvidence(text("authorization"))
+            if text("operation") != "correct" { try requireConversationEvidence(text("authorization")) }
             guard let id = UUID(uuidString:text("id")!), issuedMemory.contains(id), let record = memory.permittedRecords.first(where:{ $0.id == id && $0.registration == registration && (focusAreas != nil || MemoryRules.inScope($0,conversationID:topicID)) }) else { throw ActionFailure.message("Read the memory's permitted identity before changing it.") }
             let success: Bool
             var resultID=id
@@ -552,7 +550,7 @@ import Foundation
             default:
                 guard let value = text("text"), !value.isEmpty, value.count <= 2000 else { throw ActionFailure.message("Specify the corrected memory.") }
                 if value == record.text { return try json(["saved":true,"id":record.id.uuidString,"result":"Already consistent with the requested fact."]) }
-                var revised = record;revised.id=UUID();revised.text = value; revised.explicit = true; revised.connections = nil; revised.organisation=nil; revised.certainty = .stated; revised.durability = nil; revised.evidence = text("authorization");revised.sourceTurnID=turnID.uuidString;revised.sourceDate = .now;revised.provenance="Corrected from your PA conversation";revised.source=nil;revised.supportingSources=nil;revised.sourceState=nil;revised.sourceInvalidation=nil
+                let revised = PAMemorySaves.correction(of:record,text:value,turnID:turnID.uuidString,human:human)
                 success = memory.correct(id,with:revised)
                 if success { issuedMemory.insert(revised.id);resultID=revised.id }
             }

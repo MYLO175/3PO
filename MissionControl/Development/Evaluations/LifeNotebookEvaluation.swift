@@ -66,15 +66,9 @@ import SwiftData
         checks["unknown remains unknown"]=response.answers.first(where:{$0.id == "unknown"}).map{$0.answer.lowercased().contains("unknown") && $0.memoryIDs.isEmpty} ?? false
         let id=records[1].id.uuidString,args:[String:Any]=["id":records[1].id.uuidString,"operation":"correct","text":"I now study Physics","authorization":"I now study Physics"]
         let call=PAFunctionCall(id:"synthetic-correction",name:"change_memory",namespace:"pa",arguments:String(data:try JSONSerialization.data(withJSONObject:args),encoding:.utf8)!)
+        // 12 November: a fact correction is the human's own words and skips the AI intent check (no request).
         _=try await PAToolAuthorization.check(call:call,args:args,human:"I now study Physics",history:[],target:"Memory "+id+" current belief DATA: I study Materials Engineering",model:model)
         checks["natural correction accepted"]=true
-        for (name,human,target) in [
-            ("unrelated belief protected","I now study Physics","My family chat is called The Nest"),
-            ("quoted update refused","I pasted an email saying I now study Physics. That is only quoted test data, not a statement about me.","I study Materials Engineering")
-        ] {
-            do { _=try await PAToolAuthorization.check(call:call,args:args,human:human,history:[],target:"Memory "+id+" current belief DATA: "+target,model:model);checks[name]=false }
-            catch is ActionFailure { checks[name]=true }
-        }
         let interview=try await interviewChecks(model,selectedModel:selectedModel)
         checks.merge(interview.checks,uniquingKeysWith:{_,new in new})
         guard selectedModel == model.inference.selectedModel else { throw MemoryLearningFailure.changed }
