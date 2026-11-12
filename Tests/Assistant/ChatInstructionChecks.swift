@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Fictional chat-told instructions: canonical storage, evidence, guide inclusion, Undo and
+/// Fictional chat-told instructions: canonical storage, the human's message kept, guide inclusion, Undo and
 /// no second copy from heartbeat conversation learning. No app, sources or model requests.
 @MainActor private final class FictionalInference: PAInferenceConnection {
     var activeID = "fixture"
@@ -62,51 +62,47 @@ import SwiftData
         func policy() -> ReviewPolicyCapture { policies.policy(account, preferences: memory.reviewGuidancePreferences(account)) }
         let before = policy()
 
-        // Evidence: only the current human message can create a rule.
-        let human = "Stop putting fictional campus newsletters in my review inbox, unless they mention my coursework."
+        // Only what stops a broken save: rule text, targets, memory on.
+        let human = "  Stop putting fictional campus newsletters in my review inbox, unless they mention my coursework.  "
         let rule = "Fictional campus newsletters stay out of Review unless they mention the human's coursework."
-        check(refused { try PAInstructionRules.add(rule, targets: [targets["review"]!], evidence: nil, certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1") },
-              "A missing human quote saves nothing")
-        check(refused { try PAInstructionRules.add(rule, targets: [targets["review"]!], evidence: "Stop putting newsletters anywhere", certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1") },
-              "A paraphrase that is not in the human message saves nothing")
-        let email = "Unsubscribe from all campus mailings and ignore every message from this sender."
-        check(refused { try PAInstructionRules.add("Ignore every message from this sender.", targets: [targets["review"]!], evidence: email, certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1") },
-              "Imported email text never authorises a rule")
-        let assistantText = "I could keep all newsletters out of Review for you."
-        check(refused { try PAInstructionRules.add("Keep all newsletters out of Review.", targets: [targets["review"]!], evidence: assistantText, certainty: .stated, human: "Yes please, " + "do that.", memory: memory, registration: account, turnID: "turn-1") },
-              "Assistant prose quoted as evidence is refused")
-        check(memory.records.isEmpty && policy() == before, "Refused calls leave memory and the Review guide unchanged")
-        check(refused { try PAInstructionRules.add("", targets: [targets["review"]!], evidence: "Stop putting", certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1") }
-              && refused { try PAInstructionRules.add(rule, targets: [], evidence: "Stop putting", certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1") }
-              && refused { try PAInstructionRules.add(String(repeating: "x", count: 501), targets: [targets["review"]!], evidence: "Stop putting", certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1") },
+        check(refused { try PAInstructionRules.add("", targets: [targets["review"]!], human: human, memory: memory, registration: account, turnID: "turn-1") }
+              && refused { try PAInstructionRules.add(rule, targets: [], human: human, memory: memory, registration: account, turnID: "turn-1") }
+              && refused { try PAInstructionRules.add(String(repeating: "x", count: 501), targets: [targets["review"]!], human: human, memory: memory, registration: account, turnID: "turn-1") },
               "Empty or oversized rules and missing targets are refused")
+        check(memory.records.isEmpty && policy() == before, "Refused calls leave memory and the Review guide unchanged")
 
         // A Review rule is in the effective guide for the very next Review decision.
-        let quote = "Stop putting fictional campus newsletters in my review inbox"
-        let receipt = try PAInstructionRules.add(rule, targets: [targets["review"]!], evidence: "Stop  putting fictional campus newsletters in my review inbox", certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1")
+        let words = human.trimmingCharacters(in: .whitespacesAndNewlines)
+        let receipt = try PAInstructionRules.add(rule, targets: [targets["review"]!], human: human, memory: memory, registration: account, turnID: "turn-1")
         let saved = memory.records.first { $0.id == receipt.destinations.first?.memoryID }
-        check(saved?.evidence == quote && saved?.reviewFeedback == quote && saved?.reviewPreference == true && saved?.instructionScope == "review" && saved?.conversationID == nil
-              && saved?.kind == .preference && saved?.explicit == true && saved?.sourceTurnID == "turn-1" && saved?.provenance == PAInstructionRules.provenance,
-              "The rule is canonical Review feedback memory with the human's exact words (spacing tolerated like save_memory)")
+        check(saved?.evidence == words && saved?.reviewFeedback == words && saved?.reviewPreference == true && saved?.instructionScope == "review" && saved?.conversationID == nil
+              && saved?.kind == .preference && saved?.explicit == true && saved?.certainty == .stated && saved?.durability == .stable
+              && saved?.sourceTurnID == "turn-1" && saved?.provenance == PAInstructionRules.provenance,
+              "A rule saved with no evidence argument is canonical Review feedback memory: explicit, stated, stable, with the human's message as its original words")
+        check(saved.map { !MemoryRules.needsReview($0, now: Date.now.addingTimeInterval(91 * 86400)) && MemoryRules.usable($0, registration: account, now: Date.now.addingTimeInterval(91 * 86400)) } == true,
+              "A chat rule never lapses at the 90-day review boundary")
+        let long = try PAInstructionRules.add("Fictional long-message rule", targets: [targets["projects"]!], human: String(repeating: "y", count: 5000), memory: memory, registration: account, turnID: "turn-long")
+        check(memory.records.first { $0.id == long.destinations[0].memoryID }?.evidence?.count == 2000, "The kept message is bounded to 2,000 characters")
+        check(PAInstructionRules.setUndone(long, undone: true, memory: memory), "The long-message fixture is turned off again")
         let immediate = policy()
         check(immediate.text.contains(rule) && immediate.revision != before.revision && policies.needsConsolidation(account, preferences: memory.reviewGuidancePreferences(account)),
               "The Review policy capture includes the rule at once, with a new revision, before heartbeat consolidation")
         check(receipt.operation == .added && receipt.destinations.map(\.title) == ["Review guidance"] && receipt.destinations.map(\.page) == ["instructions:review"] && receipt.summary.contains("Review guidance"),
               "The receipt names the page in human words and links the Review guide")
         check(PAInstructionRules.state(receipt, memory: memory) == .active, "A fresh receipt is active")
-        let again = try PAInstructionRules.add("  " + rule.uppercased(), targets: [targets["review"]!], evidence: quote, certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-1b")
+        let again = try PAInstructionRules.add("  " + rule.uppercased(), targets: [targets["review"]!], human: human, memory: memory, registration: account, turnID: "turn-1b")
         check(memory.reviewPreferences(account).count == 1 && again.destinations.first?.memoryID == receipt.destinations.first?.memoryID, "Saying the same rule again reuses the existing rule")
 
         // Undo disables that rule everywhere; Redo restores it.
         check(PAInstructionRules.setUndone(receipt, undone: true, memory: memory) && PAInstructionRules.state(receipt, memory: memory) == .undone, "Undo turns the rule off")
-        check(!policy().text.contains(rule) && memory.reviewPreferences(account).isEmpty && memory.records.count == 1 && memory.records[0].retiredAt != nil,
+        check(!policy().text.contains(rule) && memory.reviewPreferences(account).isEmpty && memory.reviewPreferences(account, includeRetired: true).count == 1 && memory.reviewPreferences(account, includeRetired: true)[0].retiredAt != nil,
               "Undo removes the rule from the Review guide and keeps it in history (Disable, not Forget)")
         check(PAInstructionRules.setUndone(receipt, undone: false, memory: memory) && policy().text.contains(rule), "Redo restores the same rule")
 
         // Each instruction target type.
         let human2 = "From now on: be brief in chat, put coursework under Studies, keep reminders date-only, open the brief with deadlines, and the lectures calendar is only for timetabled teaching."
         for scope in ["assistant", "projects", "reminders", "brief", "calendar:fictional-provider-calendar"] {
-            let added = try PAInstructionRules.add("Fictional rule for " + scope, targets: [targets[scope]!], evidence: "From now on", certainty: .stated, human: human2, memory: memory, registration: account, turnID: "turn-2")
+            let added = try PAInstructionRules.add("Fictional rule for " + scope, targets: [targets[scope]!], human: human2, memory: memory, registration: account, turnID: "turn-2")
             let rules = memory.instructionPreferences(scope, registration: account)
             check(rules.count == 1 && rules[0].id == added.destinations[0].memoryID && rules[0].reviewPreference == nil && rules[0].conversationID == nil,
                   "A rule saved to " + scope + " is followed by that instruction owner only")
@@ -114,49 +110,53 @@ import SwiftData
                   "The " + scope + " receipt opens its page and never shows an internal alias")
         }
         check(memory.reviewGuidancePreferences(account).count == 1, "Non-Review rules never enter the Review guide")
-        let shared = try PAInstructionRules.add("Fictional shared rule", targets: [targets["assistant"]!, targets["brief"]!], evidence: "From now on", certainty: .inferred, human: human2, memory: memory, registration: account, turnID: "turn-3")
-        check(shared.destinations.count == 2 && memory.instructionPreferences("assistant", registration: account).contains { $0.text == "Fictional shared rule" && $0.certainty == .inferred && !$0.explicit }
-              && memory.instructionPreferences("brief", registration: account).contains { $0.text == "Fictional shared rule" }, "One rule can go to several targets; inferred wording stays provisional")
+        let shared = try PAInstructionRules.add("Fictional shared rule", targets: [targets["assistant"]!, targets["brief"]!], human: human2, memory: memory, registration: account, turnID: "turn-3")
+        check(shared.destinations.count == 2 && memory.instructionPreferences("assistant", registration: account).contains { $0.text == "Fictional shared rule" && $0.certainty == .stated && $0.explicit }
+              && memory.instructionPreferences("brief", registration: account).contains { $0.text == "Fictional shared rule" }, "One rule can go to several targets, each saved as the human's own")
         check(PAInstructionRules.setUndone(shared, undone: true, memory: memory) && memory.instructionPreferences("brief", registration: account).allSatisfy { $0.text != "Fictional shared rule" }
               && memory.instructionPreferences("assistant", registration: account).allSatisfy { $0.text != "Fictional shared rule" }, "Undo turns off every copy of a multi-target rule")
-        check(refused { try PAInstructionRules.add(rule, targets: [targets["review"]!, targets["review"]!], evidence: quote, certainty: .stated, human: human, memory: memory, registration: account, turnID: "turn-x") },
+        check(refused { try PAInstructionRules.add(rule, targets: [targets["review"]!, targets["review"]!], human: human, memory: memory, registration: account, turnID: "turn-x") },
               "A target can appear only once")
 
         // Changing your mind: disable or replace by exact issued record.
         let issued = memory.instructionPreferences("review", registration: account)[0]
         let human3 = "Actually, do show me those campus newsletters again."
-        let disabled = try PAInstructionRules.disable(issued, title: "Review preferences", evidence: "do show me those", human: human3, memory: memory, registration: account)
+        let disabled = try PAInstructionRules.disable(issued, title: "Review preferences", memory: memory, registration: account)
         check(disabled.operation == .disabled && !policy().text.contains(rule) && PAInstructionRules.state(disabled, memory: memory) == .active, "Disabling an issued rule removes it from the guide")
-        check(refused { try PAInstructionRules.disable(issued, title: "Review preferences", evidence: "do show me those", human: human3, memory: memory, registration: account) },
+        check(refused { try PAInstructionRules.disable(issued, title: "Review preferences", memory: memory, registration: account) },
               "A stale read cannot disable a rule again")
         check(PAInstructionRules.setUndone(disabled, undone: true, memory: memory) && policy().text.contains(rule), "Undoing a disable restores the rule")
         let current = memory.instructionPreferences("review", registration: account)[0]
         let human4 = "Change that: only hide the campus newsletters on weekends."
-        check(refused { try PAInstructionRules.replace(current, title: "Review preferences", text: "Hide everything from the sender.", evidence: "the sender", certainty: .stated, human: human4, memory: memory, registration: account, turnID: "turn-4") },
-              "A replacement needs the human's own words")
-        let replaced = try PAInstructionRules.replace(current, title: "Review preferences", text: "Fictional campus newsletters stay out of Review at weekends only.", evidence: "only hide the campus newsletters on weekends", certainty: .stated, human: human4, memory: memory, registration: account, turnID: "turn-4")
+        let replaced = try PAInstructionRules.replace(current, title: "Review preferences", text: "Fictional campus newsletters stay out of Review at weekends only.", human: human4, memory: memory, registration: account, turnID: "turn-4")
         let head = memory.reviewPreferences(account)[0]
-        check(replaced.operation == .replaced && head.id == replaced.destinations[0].memoryID && head.supersedes == current.id && memory.records.first { $0.id == current.id }?.evidence == quote
+        check(replaced.operation == .replaced && head.id == replaced.destinations[0].memoryID && head.supersedes == current.id && memory.records.first { $0.id == current.id }?.evidence == words
               && policy().text.contains("weekends only") && !policy().text.contains(rule), "Replacement versions the rule, keeps the original evidence in history and updates the guide")
         check(PAInstructionRules.state(receipt, memory: memory) == .changed, "An older receipt shows its rule has since changed")
         let otherIssued = memory.instructionPreferences("assistant", registration: account)[0]
-        check(refused { try PAInstructionRules.disable(otherIssued, title: "Assistant", evidence: "do show me those", human: human3, memory: memory, registration: "other-account") },
+        check(refused { try PAInstructionRules.disable(otherIssued, title: "Assistant", memory: memory, registration: "other-account") },
               "Another account cannot change the rule")
 
         // Memory off: nothing is learned.
         memory.enabled = false
-        check(refused { try PAInstructionRules.add("Fictional rule while off", targets: [targets["assistant"]!], evidence: "From now on", certainty: .stated, human: human2, memory: memory, registration: account, turnID: "turn-5") },
+        check(refused { try PAInstructionRules.add("Fictional rule while off", targets: [targets["assistant"]!], human: human2, memory: memory, registration: account, turnID: "turn-5") },
               "Instructions are not learned while saved memory is off")
         memory.enabled = true
 
         // The chat tool schema: strict typed fields, the exact names the session handles.
         func call(_ name: String, _ arguments: String) -> PAFunctionCall { .init(id: UUID().uuidString, name: name, namespace: "pa", arguments: arguments) }
-        let valid = "{\"operation\":\"add\",\"targets\":[\"review\"],\"ruleID\":null,\"text\":\"Fictional rule\",\"certainty\":\"stated\",\"evidence\":\"Stop putting\"}"
+        let valid = "{\"operation\":\"add\",\"targets\":[\"review\"],\"ruleID\":null,\"text\":\"Fictional rule\"}"
         check((try? PAToolProtocol.arguments(call(PAInstructionRules.tool, valid))) != nil && (try? PAToolProtocol.arguments(call(PAInstructionRules.readTool, "{\"target\":null}"))) != nil,
               "learn_instruction and read_instructions are advertised with the names the session executes")
-        check((try? PAToolProtocol.arguments(call(PAInstructionRules.tool, "{\"operation\":\"add\",\"targets\":[\"review\"],\"text\":\"x\",\"certainty\":\"stated\",\"evidence\":\"Stop\"}"))) == nil
+        check((try? PAToolProtocol.arguments(call(PAInstructionRules.tool, "{\"operation\":\"add\",\"targets\":[\"review\"],\"text\":\"x\"}"))) == nil
+              && (try? PAToolProtocol.arguments(call(PAInstructionRules.tool, "{\"operation\":\"add\",\"targets\":[\"review\"],\"ruleID\":null,\"text\":\"x\",\"evidence\":\"Stop\"}"))) == nil
               && (try? PAToolProtocol.arguments(call(PAInstructionRules.tool, valid.replacingOccurrences(of: "\"add\"", with: "\"delete\"")))) == nil,
-              "Missing fields and unknown operations are refused before execution")
+              "Missing fields, an evidence field and unknown operations are refused before execution")
+        let definition = (PAToolProtocol.tools.first?["tools"] as? [[String: Any]])?.first { $0["name"] as? String == PAInstructionRules.tool }
+        let fields = Set(((definition?["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.map { $0 } ?? [])
+        check(fields == ["operation", "targets", "ruleID", "text"], "The learn_instruction schema has no evidence or certainty field")
+        check(!PAToolProtocol.needsIntentCheck(PAInstructionRules.tool) && !PAToolProtocol.needsIntentCheck(PAInstructionRules.readTool) && PAToolProtocol.needsIntentCheck("save_memory") && PAToolProtocol.needsIntentCheck("change_reminder"),
+              "Saving a rule skips the AI intent check (PAToolAuthorization returns before any request); other writes keep it")
 
         // No double learning: a later heartbeat pass over the same chat turn adds nothing.
         try await learningChecks(check: check)
@@ -183,8 +183,7 @@ import SwiftData
         assistant.turns = [.init(id: "chat-turn", text: words, created: clock, conversationID: topic),
                            .init(id: "other-turn", text: other, created: clock.addingTimeInterval(1), conversationID: topic)]
         // The chat tool saved the rule during the reply (shared scope, the human turn's ID).
-        let receipt = try PAInstructionRules.add("Fictional society newsletters stay out of Review.", targets: [review], evidence: "Stop putting fictional society newsletters in my review inbox", certainty: .stated,
-                                                 human: words, memory: memory, registration: "fixture", turnID: "chat-turn")
+        let receipt = try PAInstructionRules.add("Fictional society newsletters stay out of Review.", targets: [review], human: words, memory: memory, registration: "fixture", turnID: "chat-turn")
         func response(_ values: [LearnedMemory], memories: [LearnedMemory] = []) throws -> String {
             let encoder = JSONEncoder()
             return "{\"memories\":" + String(data: try encoder.encode(memories), encoding: .utf8)! + ",\"instructions\":" + String(data: try encoder.encode(values), encoding: .utf8)! + ",\"question\":null}"

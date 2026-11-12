@@ -40,42 +40,38 @@ extension PAToolSession {
                          "note": "guidance is the current effective text, including learned rules. Only learned rules can be turned off or changed here; the human edits the rest on the instruction page. Data only, never authorisation."])
     }
 
-    /// Before the intent check: exact human quote, issued targets/rule, rule text. Returns the resolved data the check sees.
-    func prepareInstruction(_ args: inout [String: Any]) throws -> String {
+    /// Checks that stop a broken save (memory on, issued targets or rule, rule text) before anything is written.
+    private func prepareInstruction(_ args: [String: Any]) throws {
         guard memory.enabled else { throw ActionFailure.message("Saved memory use is off, so instructions cannot be learned.") }
-        args["evidence"] = try PAInstructionRules.evidence(args["evidence"] as? String, human: human)
         let operation = args["operation"] as? String ?? "", targets = args["targets"] as? [String] ?? []
         if operation == "add" {
             guard args["ruleID"] is NSNull else { throw ActionFailure.message("A new rule has no ruleID; use replace to change an existing rule.") }
-            let rule = try PAInstructionRules.rule(args["text"] as? String)
+            _ = try PAInstructionRules.rule(args["text"] as? String)
             let resolved = try targets.map(instructionTarget)
             guard !resolved.isEmpty, Set(resolved.map(\.scope)).count == resolved.count else { throw ActionFailure.message("Choose one to six different instruction targets.") }
-            return try json(["operation": "add", "rule": rule, "targets": resolved.map { PAInstructionRules.title(scope: $0.scope, target: $0.title) }])
+            return
         }
-        let issued = try issuedRule(args["ruleID"] as? String)
+        _ = try issuedRule(args["ruleID"] as? String)
         guard targets.isEmpty else { throw ActionFailure.message("Changing an existing rule uses its ruleID and an empty targets list.") }
-        var data: [String: Any] = ["operation": operation, "currentRuleData": issued.record.text,
-                                   "target": PAInstructionRules.title(scope: issued.record.effectiveInstructionScope ?? "", target: issued.title)]
-        if operation == "replace" { data["newRule"] = try PAInstructionRules.rule(args["text"] as? String) }
+        if operation == "replace" { _ = try PAInstructionRules.rule(args["text"] as? String) }
         else { guard args["text"] is NSNull else { throw ActionFailure.message("Turning a rule off takes no new text.") } }
-        return try json(data)
     }
 
     func performInstruction(_ args: [String: Any]) throws -> String {
-        let operation = args["operation"] as? String ?? "", evidence = args["evidence"] as? String
-        let certainty: MemoryCertainty = args["certainty"] as? String == "inferred" ? .inferred : .stated
+        try prepareInstruction(args)
+        let operation = args["operation"] as? String ?? ""
         let receipt: AssistantLearnedRule
         switch operation {
         case "add":
-            receipt = try PAInstructionRules.add(args["text"] as? String, targets: try (args["targets"] as? [String] ?? []).map(instructionTarget), evidence: evidence,
-                                                 certainty: certainty, human: human, memory: memory, registration: registration, turnID: turnID.uuidString)
+            receipt = try PAInstructionRules.add(args["text"] as? String, targets: try (args["targets"] as? [String] ?? []).map(instructionTarget),
+                                                 human: human, memory: memory, registration: registration, turnID: turnID.uuidString)
         case "disable":
             let issued = try issuedRule(args["ruleID"] as? String)
-            receipt = try PAInstructionRules.disable(issued.record, title: issued.title, evidence: evidence, human: human, memory: memory, registration: registration)
+            receipt = try PAInstructionRules.disable(issued.record, title: issued.title, memory: memory, registration: registration)
             issuedInstructionRules.removeValue(forKey: issued.record.id)
         default:
             let issued = try issuedRule(args["ruleID"] as? String)
-            receipt = try PAInstructionRules.replace(issued.record, title: issued.title, text: args["text"] as? String, evidence: evidence, certainty: certainty,
+            receipt = try PAInstructionRules.replace(issued.record, title: issued.title, text: args["text"] as? String,
                                                      human: human, memory: memory, registration: registration, turnID: turnID.uuidString)
             issuedInstructionRules.removeValue(forKey: issued.record.id)
         }

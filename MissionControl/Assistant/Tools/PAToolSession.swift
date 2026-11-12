@@ -295,8 +295,6 @@ import Foundation
             }
             target = try json(resolved)
         }
-        // Local checks (exact human quote, issued targets and rules) run before the intent check.
-        if call.name == PAInstructionRules.tool { target = try prepareInstruction(&args) }
         try PAToolProtocol.nativeReadPreflight(call.name,operation:text("operation") ?? "",hasSources:!(call.name == "change_calendar" ? calendar.sources : reminders.sources).isEmpty,hasDetails:text("target").flatMap{itemDetails[$0]} != nil,target:text("target"))
         let organisationAccepted: Bool
         do {
