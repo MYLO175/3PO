@@ -459,7 +459,7 @@ struct AssistantPanel: View {
             if quickAsk != nil && displayedTurns.isEmpty { EmptyView() } else if layout.short { latestReply(displayedTurns.last(where:{ $0.turn.role == "assistant" })?.turn) } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    TranscriptStack(lazy: quickAsk == nil) {
                         if page.threadCount == 0 && !viewingHistory && quickAsk == nil {
                             VStack(alignment:.leading,spacing:12) {
                                 Text("A little clarity for your day").font(.headline)
@@ -1038,6 +1038,18 @@ private struct AssistantBackgroundStatus: View {
 }
 
 /// The message's time, under it, shown only while the pointer is on the message.
+/// The chat's rows. The dashboard's long chat uses a lazy stack; the quick-ask pill shows only this
+/// opening's few messages in a plain stack, because it sizes its messages area from their height:
+/// a lazy stack measures rows outside the visible area by estimate, so its height changed with the
+/// area it was given, and the pill resized itself forever (the hang of 12 November).
+private struct TranscriptStack<Content: View>: View {
+    var lazy: Bool
+    @ViewBuilder var content: Content
+    var body: some View {
+        if lazy { LazyVStack(alignment: .leading, spacing: 10) { content } } else { VStack(alignment: .leading, spacing: 10) { content } }
+    }
+}
+
 private struct TranscriptHoverTime: View {
     var date: Date
     @Environment(\.transcriptRowHovered) private var hovered

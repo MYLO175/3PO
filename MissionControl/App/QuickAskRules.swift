@@ -61,6 +61,9 @@ enum QuickAskRules {
         let top = visible.maxY - visible.height * 0.2
         return CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (top - size.height).rounded())
     }
+    /// Whole points: the window rounds a fractional height, and a frame that differs from what the
+    /// content asked for makes it measure and ask again.
+    static func panelHeight(_ content: CGFloat) -> CGFloat { content.rounded(.up) }
     /// Growing or shrinking keeps the top edge where it is, so the message box doesn't jump.
     static func resized(_ frame: CGRect, height: CGFloat, visible: CGRect) -> CGRect {
         var result = frame

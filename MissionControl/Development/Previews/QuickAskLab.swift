@@ -5,23 +5,27 @@ import AppKit
 /// `--preview-chat-send --lab-quick-ask`: the fictional dashboard with the offline stand-in AI, and the
 /// quick-ask shortcut turned on, so pressing it in any app opens the pill. Nothing real is read or changed.
 /// `--snapshot` draws the pill in a borderless window placed off every screen, types and sends a
-/// message, writes images of each step and a log to /tmp, then quits.
+/// message, writes images of each step and a log to /tmp, then quits. `--quick-long` makes the reply
+/// taller than the pill's message area, so it crosses the height where the area starts to scroll.
 enum QuickAskLab {
     @MainActor static func render(_ model: DashboardModel) async {
         ChatSendPreview.prepare(model)
         let controller = QuickAskController()
         let hosting = NSHostingView(rootView: QuickAskView(model: model, controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: QuickAskRules.width, height: 80), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.isOpaque = false; window.backgroundColor = .clear
+        hosting.sizingOptions = []
+        // The real pill's own panel, kept off every screen; it grows and shrinks with its content
+        // exactly as the shown pill does, so a sizing loop hangs this run as it would the app.
+        let window = QuickAskPanel(contentRect: NSRect(x: -30000, y: -30000, width: QuickAskRules.width, height: 80))
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
         window.contentView = hosting
+        controller.adoptForLab(window, visible: CGRect(x: -31000, y: -31000, width: 4000, height: 4000))
         window.orderBack(nil)
         var log: [String] = []
         func capture(_ step: String, dark: Bool) {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            hosting.layoutSubtreeIfNeeded()
-            let size = hosting.fittingSize
-            window.setContentSize(NSSize(width: QuickAskRules.width, height: max(40, size.height)))
+            // The pill sizes its own panel, as in the app; the image is whatever it chose.
             hosting.layoutSubtreeIfNeeded(); hosting.displayIfNeeded()
+            let size = window.frame.size
             log.append("\(step)\(dark ? "-dark" : ""): height \(Int(size.height)), draft \"\(model.assistant.drafts.text(registration: model.inference.activeID, widget: QuickAskRules.widgetID, conversation: model.assistant.feed?.chatSession?.id ?? model.assistant.feed?.id))\", busy \(model.assistant.busy)")
             if let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
                 hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
@@ -32,6 +36,15 @@ enum QuickAskLab {
         capture("0-empty", dark: false); capture("0-empty", dark: true)
         guard let composer = composers(hosting).first else { log.append("no message box"); return finish(log) }
         window.makeFirstResponder(composer)
+        if ProcessInfo.processInfo.arguments.contains("--quick-long") {
+            for greeting in ["hi", "hello"] {
+                composer.insertText(greeting, replacementRange: composer.selectedRange())
+                composer.insertNewline(nil)
+                try? await Task.sleep(for: .milliseconds(300))
+                for _ in 0..<100 where model.assistant.busy { try? await Task.sleep(for: .milliseconds(100)) }
+            }
+            log.append("greeted: height \(Int(window.frame.height)), turns \(model.assistant.feed?.turns.count ?? 0)")
+        }
         for word in "Fictional request: move tomorrow's design studio to Friday morning, same time, and keep lunch with Alex where it is please".split(separator: " ") {
             composer.insertText(word + " ", replacementRange: composer.selectedRange())
             try? await Task.sleep(for: .milliseconds(15))
@@ -41,7 +54,7 @@ enum QuickAskLab {
         composer.insertNewline(nil)
         try? await Task.sleep(for: .milliseconds(400))
         capture("2-replying", dark: false)
-        for _ in 0..<100 where model.assistant.busy { try? await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<300 where model.assistant.busy { try? await Task.sleep(for: .milliseconds(100)) }
         try? await Task.sleep(for: .milliseconds(600))
         capture("3-replied", dark: false); capture("3-replied", dark: true)
         log.append("error \(model.assistant.error ?? "none"); turns in feed \(model.assistant.feed?.turns.count ?? 0)")

@@ -131,10 +131,20 @@ import Carbon.HIToolbox
         model?.openAssistantComposer()
     }
 
+    #if DEBUG
+    /// The quick-ask lab's off-screen panel, with the area it may move within.
+    @ObservationIgnored private var labVisible: CGRect?
+    func adoptForLab(_ panel: QuickAskPanel, visible: CGRect) { self.panel = panel; labVisible = visible }
+    #endif
+
     /// The SwiftUI content reports its height; the panel follows it, keeping its top edge still.
-    func contentHeightChanged(_ height: CGFloat) {
-        guard let panel, height > 0, abs(panel.frame.height - height) > 0.5 else { return }
-        let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? panel.frame
+    func contentHeightChanged(_ measured: CGFloat) {
+        let height = QuickAskRules.panelHeight(measured)
+        guard let panel, height > 0, panel.frame.height != height else { return }
+        var visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? panel.frame
+        #if DEBUG
+        if let labVisible { visible = labVisible }
+        #endif
         panel.setFrame(QuickAskRules.resized(panel.frame, height: height, visible: visible), display: true)
         panel.invalidateShadow()
     }

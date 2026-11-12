@@ -54,6 +54,7 @@ import CoreGraphics
         expect(QuickAskRules.transcriptHeight(content: 120.2) == 121, "fits content")
         expect(QuickAskRules.transcriptHeight(content: 10) == QuickAskRules.transcriptMinHeight, "minimum height")
         expect(QuickAskRules.transcriptHeight(content: 2000) == QuickAskRules.transcriptMaxHeight, "long reply scrolls")
+        expect(QuickAskRules.panelHeight(398.02) == 399 && QuickAskRules.panelHeight(400) == 400, "pill height in whole points")
 
         print(failures == 0 ? "quick-ask: all checks passed" : "quick-ask: \(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
