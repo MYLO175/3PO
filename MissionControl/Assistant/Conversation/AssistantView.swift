@@ -448,6 +448,7 @@ struct AssistantPanel: View {
                                 } else if turn.role == "assistant" {
                                     AssistantReplyText(content:turn.content,completed:turn.completed,errors:turn.toolErrors).equatable().id(turn.completed)
                                     if let selectedID {AssistantActionApprovalView(model:model,conversationID:selectedID,turn:turn)}
+                                    AssistantLearnedRuleView(model:model,turn:turn)
                                 } else if !turn.content.isEmpty { Text(turn.content).textSelection(.enabled) }
                                 if !viewingHistory, turn.completed, turn.role == "assistant",turn.id == page.lastThreadTurnID,let choices=turn.choices {
                                     ViewThatFits(in:.horizontal) {

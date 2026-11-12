@@ -35,6 +35,11 @@ import Foundation
     var pendingNativeActionCount: Int { nativeReceiptSummary.pending }
     var actionReceiptsReadable: Bool { nativeReceiptSummary.readable }
     var memoryNotes: [String] = []
+    /// Instruction targets and exact learned rules issued by read_instructions in this turn, and
+    /// receipts for rules saved or changed in it (shown under the reply).
+    var issuedInstructionTargets: [String:MemoryInstructionTarget] = [:]
+    var issuedInstructionRules: [UUID:(record:PAMemory,title:String)] = [:]
+    var learnedRules: [AssistantLearnedRule] = []
     var clarification: (String,[String])?
     var issuedSuggestions: Set<String> = []
     var issuedEmailDismissalVersions:[String:String] = [:]
@@ -202,7 +207,7 @@ import Foundation
         guard encoded.count <= 600_000 else {throw ActionFailure.message("The captured action is too large. Prepare a smaller set of changes.")}
         return .init(toolName:call.name,arguments:try json(args),snapshot:encoded,outline:outline,details:details)
     }
-    private var memory:PAMemoryStore { evaluationMemory ?? model.assistant.memory }
+    var memory:PAMemoryStore { evaluationMemory ?? model.assistant.memory }
     /// The MCP host owns conversational intent and its own tool approval UI.
     /// This typed entry point cannot be selected by a model-supplied JSON field.
     /// Native revisions, source permissions, durable receipts and readback still apply.
@@ -235,7 +240,7 @@ import Foundation
             emails = Dictionary(uniqueKeysWithValues:model.mailData.messages.filter { !model.assistant.excludedAccounts.contains($0.accountID) }.map { ($0.id,$0) })
         }
     }
-    private func json(_ value: Any) throws -> String { String(data:try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]),encoding:.utf8)! }
+    func json(_ value: Any) throws -> String { String(data:try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]),encoding:.utf8)! }
     func execute(_ call: PAFunctionCall, valid: @escaping NativeWriteValidity) async throws -> String {
         try Task.checkCancellation()
         guard registration == model.inference.activeID else { throw ActionFailure.message("Account changed; tool stopped.") }
@@ -252,7 +257,7 @@ import Foundation
         func text(_ name: String) -> String? { args[name] as? String }
         if externalInvocationID == nil, let quote=text("authorization"),let current=try? PAToolProtocol.conversationalAuthorization(quote,human:human,history:history) {args["authorization"]=current}
         let assistant = model.assistant
-        let memoryTool = ["read_memory","save_memory","remember_context","change_memory","read_life_notebook","read_context_page","search_chat_history","read_chat_history","organise_memory"].contains(call.name)
+        let memoryTool = ["read_memory","save_memory","remember_context","change_memory","read_life_notebook","read_context_page","search_chat_history","read_chat_history","organise_memory",PAInstructionRules.readTool,PAInstructionRules.tool].contains(call.name)
         let lifeTool = LifeWorkspaceTools.names.contains(call.name)
         guard memoryTool || lifeTool || call.name == "ask_clarification" || assistant.contextEnabled else { throw ActionFailure.message("Source context is disabled.") }
         if !memoryTool, !lifeTool, call.name != "ask_clarification", ProcessInfo.processInfo.arguments.contains("--sample") { throw ActionFailure.message("Sample mode never accesses Apple apps.") }
@@ -290,6 +295,8 @@ import Foundation
             }
             target = try json(resolved)
         }
+        // Local checks (exact human quote, issued targets and rules) run before the intent check.
+        if call.name == PAInstructionRules.tool { target = try prepareInstruction(&args) }
         try PAToolProtocol.nativeReadPreflight(call.name,operation:text("operation") ?? "",hasSources:!(call.name == "change_calendar" ? calendar.sources : reminders.sources).isEmpty,hasDetails:text("target").flatMap{itemDetails[$0]} != nil,target:text("target"))
         let organisationAccepted: Bool
         do {
@@ -532,6 +539,8 @@ import Foundation
             guard memory.put(record) else { throw ActionFailure.message(memory.error ?? "Memory save failed.") }
             issuedMemory.insert(record.id); let receipt = explicit ? "Saved memory: " + value : certainty == .stated ? "Remembered context: " + value : "Noted provisional memory: " + value
             receipts.append(receipt); return try json(["saved":true,"id":record.id.uuidString,"explicit":explicit,"result":receipt])
+        case PAInstructionRules.readTool: return try readInstructions(text("target"))
+        case PAInstructionRules.tool: return try performInstruction(args)
         case "change_memory":
             guard memory.enabled else { throw ActionFailure.message("Memory is disabled.") }
             try requireConversationEvidence(text("authorization"))
