@@ -443,7 +443,7 @@ import EventKit
                     try heartbeatRequest!.claim()
                 }
                 guard learnedBriefGuidance == model.learnedInstructionText("brief", registration: registration) else { throw MemoryLearningFailure.changed }
-                let text = String(data:try JSONSerialization.data(withJSONObject:input),encoding:.utf8)!
+                let text = String(decoding:try PromptLayout.orderedJSON(input,first:PromptLayout.briefFirst,last:PromptLayout.briefLast),as:UTF8.self)
                 @MainActor func infer() async throws->PAResponse {
                     #if DEBUG
                     if ["--validate-advice-context","--validate-review-inbox"].contains(where:ProcessInfo.processInfo.arguments.contains),let evaluationInference {return try await evaluationInference(input,writingPrompt.text,preferences,selectedModel)}

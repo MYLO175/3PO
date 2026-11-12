@@ -446,7 +446,9 @@ struct ProactiveReviewContext {
                 for item in projected where item.kind.isWork && lifeRows.contains(where:{($0["id"] as? String) == item.id.uuidString}) {
                     retirementTargets[item.id.uuidString] = .init(kind:"projectTask",id:item.id.uuidString,revision:item.revision.uuidString,parentID:item.parentID?.uuidString)
                 }
-                input["retirementTargets"]=retirementTargets.keys.sorted().map {alias in
+                // Events and reminders above already carry their IDs; list only project tasks here.
+                input["retirementTargetNote"]="Every supplied events and reminders id is also a valid retirement targetID. retirementTargets lists the project task targets."
+                input["retirementTargets"]=retirementTargets.keys.sorted().filter{retirementTargets[$0]!.kind == "projectTask"}.map {alias in
                     ["id":alias,"kind":retirementTargets[alias]!.kind,"parentID":retirementTargets[alias]!.parentID as Any? ?? NSNull()] as [String:Any]
                 }
                 input["lifeStructure"]=["projects":projectDirectory,"items":lifeRows,"coverage":"projects maps \(projectDirectory.count) of \(spaceItems.count) current human projects. items adds the most relevant projects with bounded direct child tasks, including completed work; child tasks of other projects are not supplied. Partial coverage; absence is not proof. Use only supplied project IDs for projectTask suggestions; no background workspace mutations."]
@@ -522,14 +524,16 @@ struct ProactiveReviewContext {
                 if heartbeat {try heartbeatRequest!.validate()}
                 guard currentContext() else {throw ActionFailure.message("The account, settings or a supplied source changed during Review preparation.")}
                 try validateSuppliedRows()
-                let data = try JSONSerialization.data(withJSONObject:input,options:[.sortedKeys]), fingerprint = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
+                let data = try PromptLayout.orderedJSON(input,first:PromptLayout.suggestionsFirst,last:PromptLayout.suggestionsLast), fingerprint = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
                 try Task.checkCancellation()
                 guard currentEmailInputs() else { throw ActionFailure.message("A supplied email or its assessment changed before discovery; no request sent.") }
                 guard BriefingRules.day(.now) == day,enabled, (!heartbeat || ((manual || model.heartbeat.enabled) && heartbeatRevision == model.heartbeat.controlsRevision)), scope == self.scope(model), waScope == model.whatsapp.scope(for:registration,purpose:.suggestions), whatsappWindow.map({$0 == ProactiveRules.whatsappWindow(model.whatsapp.messages,chats:whatsappChats,identity:waScope.linkedIdentity)}) ?? true, whatsapp.allSatisfy({ original in model.whatsapp.messages.contains { $0.id == original.itemID && $0.chat == original.chatID && SourceContextRules.revision($0) == original.revision } }), registration == model.inference.activeID, memoryUseRevision == assistant.memory.useRevision && model.memoryDependenciesAvailable(memoryCapture.dependencies,use:memoryUse), !assistant.busy, !model.inference.busy,!model.projectPlacement.busy, !model.briefings.busy, !model.sourceLearning.busy,!model.nativeSourceLearning.busy,!model.memoryMaintenance.busy, !model.memoryLearning.busy, !model.emailSummaries.busy else { return }
                 guard manual || progress.fingerprint != fingerprint else { return }
                 if heartbeat { try heartbeatRequest!.claim() }
                 let previous = state
-                progress.paused = true; progress.attempts += 1; progress.lastAttempt = now; state.accounts[registration] = progress
+                progress.paused = true; progress.attempts += 1; progress.lastAttempt = now
+                progress.lastInputBytes=PromptLayout.sizes(input)
+                state.accounts[registration] = progress
                 do { try save() } catch { state = previous; throw error }
                 let sourceAliases=Set(candidates.map(\.alias))
                 let evidenceAliases=Set(candidates.flatMap {candidate in

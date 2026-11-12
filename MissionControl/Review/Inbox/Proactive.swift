@@ -212,6 +212,8 @@ struct ProactiveProgress: Codable {
     var reviewedProposalContexts:[String:String]? = nil
     /// Local day of the last pass that reconsidered waiting cards.
     var cardCheckDay:String? = nil
+    /// Bytes per input section of the last request: sizes only, for trimming decisions.
+    var lastInputBytes:[String:Int]? = nil
     var validationIssues:[String]? = nil
     var validationEntries:[ReviewRejectedEntry]? = nil
     var validationRunID:String? = nil
