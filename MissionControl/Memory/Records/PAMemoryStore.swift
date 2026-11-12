@@ -100,6 +100,15 @@ import SwiftData
     func reviewPreferences(_ registration:String,includeRetired:Bool=false)->[PAMemory] {
         records.filter{$0.registration == registration && $0.source == nil && $0.reviewPreference == true && $0.supersededBy == nil && (includeRetired || MemoryRules.usable($0,registration:registration))}.sorted{$0.created == $1.created ? $0.id.uuidString < $1.id.uuidString : $0.created > $1.created}
     }
+    /// What the Review guide adds on top of its saved text: every usable shared Review preference
+    /// (Feedback, conversation learning or a chat rule), oldest first. Read by every Review decision.
+    func reviewGuidancePreferences(_ registration: String) -> [ReviewGuidancePreference] {
+        guard enabled else { return [] }
+        return reviewPreferences(registration).filter { $0.conversationID == nil }.reversed().map {
+            let text = $0.reviewInterpretation == nil && !($0.reviewContext ?? "").isEmpty ? "For " + $0.reviewContext! + ": " + $0.text : $0.text
+            return .init(dependency: .init(id: $0.id.uuidString, fingerprint: MemoryDependencyRules.fingerprint(MemoryRetrieval.record($0))), text: text)
+        }
+    }
     func instructionPreferences(_ scope: String, registration: String) -> [PAMemory] {
         guard enabled else { return [] }
         return records.filter { $0.source == nil && $0.supportsInstructionScope && $0.conversationID == nil && $0.effectiveInstructionScope == scope &&
@@ -330,6 +339,10 @@ import SwiftData
                     old.registration == registration && old.conversationID == sourceTopics[entry.turnID] && old.sourceTurnID == entry.turnID && (old.supersededBy != nil || old.retiredAt != nil) &&
                     (MemoryLearningRules.normalised(old.text) == MemoryLearningRules.normalised(entry.text) || old.evidence.map{MemoryLearningRules.normalised($0) == MemoryLearningRules.normalised(entry.evidence)} == true)
                 }) else { continue }
+                // Guidance already saved from this exact human turn (a chat rule, or an earlier pass) means
+                // that turn's guidance is handled: never add a second rule from it, whatever its wording.
+                guard entry.instruction == nil || !state.records.contains(where: { $0.registration == registration && $0.source == nil &&
+                    $0.sourceTurnID == entry.turnID && $0.effectiveInstructionScope != nil }) else { continue }
                 guard entry.replaces != nil || !state.records.contains(where:{  $0.source == nil && $0.registration == registration && $0.conversationID == sourceTopics[entry.turnID] && $0.supersededBy == nil && $0.resolved == nil && $0.effectiveInstructionScope == entry.instruction && MemoryLearningRules.normalised($0.text) == MemoryLearningRules.normalised(entry.text) }) else { continue }
                 var value = PAMemory(registration:registration,text:entry.text,kind:entry.kind,explicit:false,provenance:"Consolidated from your saved conversation and activity",created:now,reviewed:now,sourceTurnID:entry.turnID,evidence:entry.evidence,sourceDate:sourceDates[entry.turnID],conversationID:sourceTopics[entry.turnID],certainty:entry.certainty,durability:entry.durability,connections:entry.connections,organisation:entry.organisation)
                 value.instructionScope = entry.instruction

@@ -403,6 +403,19 @@
       ]
     },
     {
+      "id": "chat-instructions",
+      "tier": "source-free",
+      "script": "scripts/checks/test-chat-instructions.sh",
+      "effects": [
+        "fictional values",
+        "disposable SwiftData",
+        "private fixture preferences"
+      ],
+      "requires": [
+        "Xcode"
+      ]
+    },
+    {
       "id": "memory-learning",
       "tier": "source-free",
       "script": "scripts/checks/test-memory-learning.sh",

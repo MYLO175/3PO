@@ -111,10 +111,14 @@ extension AssistantMailCursor { var searchTerms: [String] { [] } }
     var pendingNativeActionCount:Int {get}
     var actionReceiptsReadable:Bool {get}
     var memoryNotes: [String] { get set }
+    /// Receipts for instructions saved or changed in this turn, shown under the reply.
+    var learnedRules: [AssistantLearnedRule] { get }
     var clarification: (String, [String])? { get }
     var mailCursor: any AssistantMailCursor { get }
     func execute(_ call: PAFunctionCall, valid: @escaping NativeWriteValidity) async throws -> String
 }
+
+extension AssistantToolSession { var learnedRules: [AssistantLearnedRule] { [] } }
 
 /// The desktop adapter supplies source/review projections and tool creation. The
 /// assistant owns conversation state, preparation, inference, queues and storage.
