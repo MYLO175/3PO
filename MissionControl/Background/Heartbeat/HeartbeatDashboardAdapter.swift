@@ -32,7 +32,7 @@ import SwiftData
             try request.validate()
             model.briefings.check(model,manual:request.manual,heartbeatID:request.runID,mailReview:request.mailReview,whatsappReady:request.whatsappReady,heartbeatRequest:request)
             do {while model.briefings.busy {try Task.checkCancellation();try await Task.sleep(for:.milliseconds(100))}} catch {await model.briefings.cancelAndWait();throw error}
-            return .init(failure:model.briefings.error,detail:model.briefings.unchangedNote)
+            return .init(failure:model.briefings.error)
         },cancelChildren:{
             model.emailSummaries.cancel(includeFeedback:false);model.proactive.cancel();model.briefings.cancel()
             if let runID=model.heartbeat.ownedRunID {model.cancelHeartbeatLearning(runID:runID);model.emailSummaries.cancelHeartbeatFeedback(runID:runID)}

@@ -480,10 +480,6 @@ struct CalendarRemovalReviewSession:Identifiable {
         if sample { loadSample(); return }
         mcpBridge.resume()
         weather.startRefresh(allowPrompt:true)
-        // Opening 3PO lets an old brief refresh at the next check, if something changed. No AI here.
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.briefings.noteOpened() }
-        })
         observers.append(NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
