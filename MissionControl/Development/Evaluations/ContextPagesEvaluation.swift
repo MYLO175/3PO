@@ -753,6 +753,23 @@ import SwiftData
         _ = try model.contextPages.save(edited, expectedRevision: page.revision)
         checks["Context pages read tool keeps the version it read after a later human-page edit"] = tools.consultedContextVersions["page:" + page.id] == page.revision.uuidString
         checks["Context pages read and directory operations make zero inference calls"] = fixture.provider.calls == 0 && fixture.sources.reads == 0 && model.aiUsage.state.records.isEmpty
+        // 12 November: reading a page issues its supporting facts, so change_memory can correct one.
+        let fact = PAMemory(registration: registration, text: "The fictional cobalt workshop meets in the north lab.", kind: .context, provenance: "Fictional human fixture")
+        guard model.assistant.memory.put(fact) else { throw IntegrationError.verification }
+        let factRecord = model.contextKnowledge(registration: registration).first { $0.memoryID == fact.id }!
+        let factPage = try model.contextPages.save(.init(registration: registration, kind: .topic, key: "fictional-workshop-room", owner: .generated,
+            title: "Cobalt workshop room", synopsis: "Fictional room", markdown: "The workshop meets in the north lab.", references: [factRecord.reference]), expectedRevision: nil)
+        let words = "Actually the cobalt workshop now meets in the south lab"
+        let correct = PAFunctionCall(id: "fictional-correct", name: "change_memory", namespace: "pa", arguments: ContextKnowledgeRules.json(["id": fact.id.uuidString, "operation": "correct", "text": "The fictional cobalt workshop meets in the south lab.", "authorization": words]))
+        let unread = PAToolSession(model: model, human: words, humanContext: words, topicID: nil, turnID: UUID(), evaluationMemory: model.assistant.memory, evaluationProjects: model.assistant.projects, inferenceModel: fixture.provider.selectedModel)
+        let refused = (try? await unread.execute(correct, valid: { true })) == nil
+        let reader = PAToolSession(model: model, human: words, humanContext: words, topicID: nil, turnID: UUID(), evaluationMemory: model.assistant.memory, evaluationProjects: model.assistant.projects, inferenceModel: fixture.provider.selectedModel)
+        let read = try object(try await reader.execute(.init(id: "fictional-read-room", name: "read_context_page", namespace: "pa", arguments: ContextKnowledgeRules.json(["id": factPage.id, "query": NSNull(), "offset": NSNull()])), valid: { true }))
+        let listed = (read["supportingFacts"] as? [[String: String]] ?? []).contains { $0["id"] == fact.id.uuidString }
+        let saved = try object(try await reader.execute(correct, valid: { true }))
+        checks["Context pages change_memory still refuses a fact nobody read this turn"] = refused
+        checks["Context pages exact page read lists its supporting fact IDs"] = listed
+        checks["Context pages a fact issued by a page read can be corrected in the same turn"] = saved["saved"] as? Bool == true && model.assistant.memory.records.first(where: { $0.id == fact.id })?.supersededBy != nil
         return checks
     }
 

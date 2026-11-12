@@ -460,6 +460,23 @@ import EventKit
             payload["pageChanges"] = pageChanges
             payload["pageChangeReading"] = "A page marked writtenBeforeChanges was written before the pageChanges records with its page ID were corrected, edited or updated (changeCount counts them; at most eight are shown). Those records are newer: prefer them wherever they differ from the page. A later heartbeat rewrites the page."
         }
+        if pageID != nil, !suppliedPages.isEmpty {
+            // An exact page read names the current facts behind it, so a correction can target
+            // the exact fact instead of saving a conflicting duplicate. Same supplied support.
+            let keys = Set(suppliedPages.flatMap(support).filter { $0.kind == "memory" }.map(\.contextKey))
+            var facts: [[String: String]] = []
+            for record in records.filter({ keys.contains($0.reference.contextKey) }).sorted(by: { $0.reference.contextKey < $1.reference.contextKey }) where facts.count < 16 {
+                guard let id = record.memoryID else { continue }
+                let row = ["id": id.uuidString, "kind": record.title, "text": String(record.text.prefix(300))]
+                var candidate = payload; candidate["supportingFacts"] = facts + [row]
+                guard ContextKnowledgeRules.json(candidate).utf8.count <= 24_000 else { break }
+                facts.append(row)
+            }
+            if !facts.isEmpty {
+                payload["supportingFacts"] = facts
+                payload["supportingFactsNote"] = "Exact current facts behind this page (at most 16). When the human corrects or asks to forget one, use change_memory with its id rather than saving a second fact."
+            }
+        }
         payload["pageReading"] = "If nextOffset is a number, call read_context_page with that exact page ID and offset to continue. Stored pages are never truncated."
         var changes: [[String: String]] = []
         for record in working.prefix(16) {
