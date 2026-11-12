@@ -104,6 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if ProcessInfo.processInfo.arguments.contains("--preview-chat-send") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { if ProcessInfo.processInfo.arguments.contains("--lab-replies") { await ChatRepliesLab.render(dashboard) } else { await ChatSendPreview.render(dashboard) } } }
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-settings") && ProcessInfo.processInfo.arguments.contains("--lab-models") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
+            DispatchQueue.main.async { Task { await ChoreModelsPreview.render(dashboard) } }
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await SettingsContextPreview.render(dashboard) } }
         }
@@ -139,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 LifeAndPlanPreview(model:model)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
                 if ProcessInfo.processInfo.arguments.contains("--heartbeat-history") {BackgroundActivityView(model:model).preferredColorScheme(selectedColorScheme)}
+                else if ProcessInfo.processInfo.arguments.contains("--lab-models") {ChoreModelsPreview(model:model).preferredColorScheme(selectedColorScheme)}
                 else if ProcessInfo.processInfo.arguments.contains("--lab-notifications") {NotificationsLabPreview(model:model).preferredColorScheme(selectedColorScheme)}
                 else {SettingsView(model:model).preferredColorScheme(selectedColorScheme)}
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") {
