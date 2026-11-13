@@ -295,6 +295,11 @@ import Foundation
             target = try json(resolved)
         }
         try PAToolProtocol.nativeReadPreflight(call.name,operation:text("operation") ?? "",hasSources:!(call.name == "change_calendar" ? calendar.sources : reminders.sources).isEmpty,hasDetails:text("target").flatMap{itemDetails[$0]} != nil,target:text("target"))
+        // A quote that doesn't match goes back to the model to correct, before the approval
+        // fallback below: a clear request must never become an Approve card over a typo (13 November).
+        if externalInvocationID == nil, !executingApproval, PAToolProtocol.needsIntentCheck(call.name, operation: text("operation")) {
+            args["authorization"] = try PAToolProtocol.conversationalAuthorization(text("authorization"), human: human, history: history)
+        }
         let organisationAccepted: Bool
         do {
             if preparingApprovals,Self.approvableTools.contains(call.name) {throw PAIntentFailure(reason:"Review the remaining proposed changes together.")}

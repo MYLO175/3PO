@@ -24,6 +24,12 @@ enum ActionFailure: LocalizedError {
     case message(String)
     var errorDescription: String? { if case .message(let text) = self { return text }; return nil }
 }
+/// The tool's `authorization` quote is not in the human's current or recent messages. This is a
+/// mistake in the tool call the model can correct, not a reason to ask the human to approve.
+struct PACitationFailure: LocalizedError {
+    var errorDescription: String? { "The tool did not cite your current message or the recent human request it continues. No change was attempted." }
+    static let guidance = "Nothing was saved. Call the same tool again with authorization copied word for word from the human's message (or the recent human request it continues). Do not ask the human to repeat or approve their request."
+}
 /// A refused/failed intent check happens before the operation or its save receipt.
 struct PAIntentFailure: LocalizedError {
     enum Kind { case refused, unavailable }

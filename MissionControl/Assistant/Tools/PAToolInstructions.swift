@@ -31,7 +31,11 @@ extension PAToolSession {
                                                        "learnedRules": PAInstructionRules.rules($0.scope, memory: memory, registration: registration).count] as [String: Any] },
                              "note": "Read one target for its guidance and exact rule IDs. Use titles, never IDs, in replies."])
         }
-        let value = try instructionTarget(id)
+        // An unknown target is a lookup miss, not a failure: answer with the targets that exist (13 November).
+        guard let value = try? instructionTarget(id) else {
+            return try json(["targets": targets.map { ["id": $0.id, "title": PAInstructionRules.title(scope: $0.scope, target: $0.title)] },
+                             "note": "There is no instruction target called that. These are the targets; calendar purposes use the IDs listed. Reading, creating or changing calendar events and reminders needs no instructions read."])
+        }
         let title = PAInstructionRules.title(scope: value.scope, target: value.title)
         let rules = Array(PAInstructionRules.rules(value.scope, memory: memory, registration: registration).prefix(40))
         for rule in rules { issuedInstructionRules[rule.id] = (rule, value.title) }
