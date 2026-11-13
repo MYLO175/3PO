@@ -882,7 +882,7 @@ import Observation
                     valid: valid, invalidationReason: {invalidationReason}, receipts: { confirmedReceipts() },
                     streamingAllowed: streamingAllowed,
                     infer: { input, delta in
-                        let tools=setupMode ? PAProfileSetup.tools : isReviewTurn && prepareReviewActions != nil ? ReviewPlanTools.tools : PAToolProtocol.tools
+                        let tools=PAToolProtocol.chatTools(setupMode ? PAProfileSetup.tools : isReviewTurn && prepareReviewActions != nil ? ReviewPlanTools.tools : PAToolProtocol.tools)
                         return try await self.connection.toolResponse(input:requestPrompt.input(around:input),instructions:"",tools:tools,model:selectedModel,effort:chatChoice.effort,purpose:setupMode ? .setup : .conversation,onDelta:delta)
                     }, execute: { call in
                         var succeeded = false
@@ -980,7 +980,7 @@ import Observation
                             if let c=allConversations.firstIndex(where:{$0.id == id}),let t=allConversations[c].turns.firstIndex(where:{$0.id == response.id}) {
                                 var errors=allConversations[c].turns[t].toolErrors ?? [];errors.append(note)
                                 allConversations[c].turns[t].toolErrors=Array(errors.suffix(PAToolProtocol.maxStoredToolErrors))
-                                // A refused checkbox draft or a mistyped authorization quote changes nothing and the model sees why;
+                                // A refused checkbox draft or a mistyped Review quote changes nothing and the model sees why;
                                 // it is a preparation note, not a failure shown under the reply.
                                 let routineDecision=(error as? PAIntentFailure)?.kind == .refused || call.name == "prepare_review_actions" || error is PACitationFailure
                                 var unresolved=allConversations[c].turns[t].unresolvedToolErrors ?? []

@@ -11,8 +11,7 @@ import SwiftData
         let valid:NativeWriteValidity = { model.inference.activeID == account && model.inference.selectedModel == selected }
         let read:[String:Any]=["query":"","root":NSNull(),"unfinished":false,"dueBefore":NSNull(),"maxMinutes":NSNull(),"deleted":false]
         func entry(_ title:String,_ kind:String,_ parent:Any=NSNull())->[String:Any] { ["title":title,"kind":kind,"parent":parent,"notes":"","due":NSNull(),"estimateMinutes":NSNull(),"areas":[]] }
-        let mention="I am studying Optics this year."
-        do { _ = try await session(mention).execute(call("create_life_items",["items":[entry("Optics","course")],"authorization":mention]),valid:valid);checks["mere mention does not create workspace"]=false } catch { checks["mere mention does not create workspace"]=store.items(account).isEmpty }
+        // 13 November: chat writes have no AI intent check, so the model alone decides whether a mention means creation.
         let create="Create an Optics Study project with a Reading folder."
         _ = try await session(create).execute(call("create_life_items",["items":[entry("Optics Study","project"),entry("Reading","section","batch:0")],"authorization":create]),valid:valid)
         checks["explicit creation executes"]=store.items(account).count == 2

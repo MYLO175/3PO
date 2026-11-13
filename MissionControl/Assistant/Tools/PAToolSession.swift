@@ -244,6 +244,8 @@ import Foundation
     func execute(_ call: PAFunctionCall, valid: @escaping NativeWriteValidity) async throws -> String {
         try Task.checkCancellation()
         guard registration == model.inference.activeID else { throw ActionFailure.message("Account changed; tool stopped.") }
+        // Chat is never asked for a quote: 3PO records the human's own message as the request (13 November).
+        let call = externalInvocationID == nil ? PAToolProtocol.withHumanAuthorization(call, human: human) : call
         var args = try PAToolProtocol.arguments(call)
         if ["save_memory","remember_context"].contains(call.name) {
             if let values=args["connections"] as? [[String:Any]] {
@@ -254,7 +256,6 @@ import Foundation
             }
         }
         func text(_ name: String) -> String? { args[name] as? String }
-        if externalInvocationID == nil, let quote=text("authorization"),let current=try? PAToolProtocol.conversationalAuthorization(quote,human:human,history:history) {args["authorization"]=current}
         let assistant = model.assistant
         let memoryTool = ["read_memory","save_memory","remember_context","change_memory","read_life_notebook","read_context_page","search_chat_history","read_chat_history","organise_memory",PAInstructionRules.readTool,PAInstructionRules.tool].contains(call.name)
         let lifeTool = LifeWorkspaceTools.names.contains(call.name)
@@ -295,11 +296,6 @@ import Foundation
             target = try json(resolved)
         }
         try PAToolProtocol.nativeReadPreflight(call.name,operation:text("operation") ?? "",hasSources:!(call.name == "change_calendar" ? calendar.sources : reminders.sources).isEmpty,hasDetails:text("target").flatMap{itemDetails[$0]} != nil,target:text("target"))
-        // A quote that doesn't match goes back to the model to correct, before the approval
-        // fallback below: a clear request must never become an Approve card over a typo (13 November).
-        if externalInvocationID == nil, !executingApproval, PAToolProtocol.needsIntentCheck(call.name, operation: text("operation")) {
-            args["authorization"] = try PAToolProtocol.conversationalAuthorization(text("authorization"), human: human, history: history)
-        }
         let organisationAccepted: Bool
         do {
             if preparingApprovals,Self.approvableTools.contains(call.name) {throw PAIntentFailure(reason:"Review the remaining proposed changes together.")}
@@ -313,11 +309,6 @@ import Foundation
             guard valid() else {throw ActionFailure.message("Ownership changed while preparing approval; no change was attempted.")}
             preparingApprovals=true
             throw PAChatApprovalRequired(proposal:proposal,stopInference:(error as? PAIntentFailure)?.kind == .unavailable)
-        }
-        // The source-free check has verified the current reply's continuation of
-        // the cited human request. Bind downstream evidence/receipts to this turn.
-        if externalInvocationID == nil, let quote=args["authorization"] as? String {
-            args["authorization"]=try PAToolProtocol.conversationalAuthorization(quote,human:human,history:history)
         }
         if !organisationAccepted,args["organisation"] as? [String:Any] != nil { args["organisation"]=NSNull();memoryNotes.append("Unsupported organisation was omitted; the validated personal fact can still be saved.") }
         try Task.checkCancellation()
