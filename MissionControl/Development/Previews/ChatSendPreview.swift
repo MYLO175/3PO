@@ -8,7 +8,15 @@ import AppKit
     var activeID = "fictional-chat-send", selectedModel = "fictional-model"
     var busy = false, usagePaused = false, inferenceVerified = true, hasSession = true
     /// The quick-ask lab answers briefly, like a quick request would be; the rest gets a long reply.
-    static var reply: String { ProcessInfo.processInfo.arguments.contains("--lab-quick-ask") ? quickReply : longReply }
+    /// `--quick-long` answers two short greetings, then gives a reply taller than the pill's message
+    /// area, so it crosses the height where the area starts to scroll with earlier messages above it.
+    static func reply(answer: Int) -> String {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("--lab-quick-ask") else { return longReply }
+        guard arguments.contains("--quick-long") else { return quickReply }
+        return answer < 3 ? greetingReply : longReply
+    }
+    static let greetingReply = "Hello! How can I help? If you'd like to change something fictional, tell me what and I'll save it."
     static let quickReply = "Done. I moved the fictional design studio to Friday at 10:00 and kept lunch with Alex at 13:00.\n\nThis is a preview, so nothing in your calendar changed."
     static let longReply = Array(repeating: "Here is a fictional reply. Tomorrow starts with the design studio at 10:00 in Room 2.14, then lunch with Alex at 13:00. The parcel still needs collecting before 17:30.", count: 5).joined(separator: "\n\n")
     private var rounds = 0
@@ -22,12 +30,12 @@ import AppKit
             let call = PAFunctionCall(id: "fictional-read-memory-\(rounds)", name: "read_memory", namespace: "pa", arguments: "{\"query\":\"tomorrow\"}")
             return .init(text: "", output: [["type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments]], calls: [call])
         }
-        let words = Self.reply.split(separator: " ", omittingEmptySubsequences: false)
+        let words = Self.reply(answer: rounds / 2).split(separator: " ", omittingEmptySubsequences: false)
         for start in stride(from: 0, to: words.count, by: 4) {
             try await Task.sleep(for: .milliseconds(40))
             onDelta((start == 0 ? "" : " ") + words[start..<min(start + 4, words.count)].joined(separator: " "))
         }
-        return .init(text: Self.reply, output: [], calls: [])
+        return .init(text: Self.reply(answer: rounds / 2), output: [], calls: [])
     }
 }
 
