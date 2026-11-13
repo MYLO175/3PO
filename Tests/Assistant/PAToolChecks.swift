@@ -57,6 +57,20 @@ import Foundation
         let priorQuote=try PAToolProtocol.conversationalAuthorization(lectureRequest,human:durationAnswer,history:lectureHistory)
         let currentQuote=try PAToolProtocol.conversationalAuthorization("50 minutes",human:durationAnswer,history:lectureHistory)
         precondition(priorQuote == durationAnswer && currentQuote == durationAnswer)
+        // 13 November: a retyped quote (straight quotes, dashes, case, spacing) is the same text; a paraphrase is not.
+        let curly="add to my calendar for Monday a slot from 5-7pm to do \u{2018}Project work, catch up lecture\u{2019}"
+        for retyped in ["add to my calendar for Monday a slot from 5-7pm to do 'Project work, catch up lecture'",
+                        "Add to my calendar for Monday a slot from 5\u{2013}7pm to do  \"Project work, catch up lecture\"",
+                        "\u{201C}add to my calendar for Monday a slot from 5-7pm\u{201D}"] {
+            let cited=try PAToolProtocol.conversationalAuthorization(retyped,human:curly,history:[])
+            precondition(cited == curly,"Retyped quote characters still cite the message")
+        }
+        var paraphraseRefused=false
+        do {_ = try PAToolProtocol.conversationalAuthorization("put Project work in my calendar on Monday evening",human:curly,history:[])} catch is PACitationFailure {paraphraseRefused=true}
+        precondition(paraphraseRefused,"A paraphrase is not a quote and fails as a citation the model can correct")
+        var punctuationOnlyRefused=false
+        do {_ = try PAToolProtocol.conversationalAuthorization(" '. ",human:curly,history:[])} catch is PACitationFailure {punctuationOnlyRefused=true}
+        precondition(punctuationOnlyRefused,"A quote of only punctuation cites nothing")
         // These are provenance checks; cancellation/unrelated replies are decided
         // by the source-free semantic check, never by this quote helper.
         for history in [
