@@ -71,6 +71,25 @@ import Foundation
         var punctuationOnlyRefused=false
         do {_ = try PAToolProtocol.conversationalAuthorization(" '. ",human:curly,history:[])} catch is PACitationFailure {punctuationOnlyRefused=true}
         precondition(punctuationOnlyRefused,"A quote of only punctuation cites nothing")
+        // 13 November (human direction): chat is never asked for a quote. The model sees no authorization
+        // field (Review action execution keeps its own), and 3PO fills it with the human's message.
+        let chatDefinitions=(PAToolProtocol.chatTools(PAToolProtocol.tools).first?["tools"] as? [[String:Any]]) ?? []
+        func chatFields(_ name:String)->Set<String> {Set((((chatDefinitions.first{$0["name"] as? String == name}?["parameters"] as? [String:Any])?["properties"] as? [String:Any]) ?? [:]).keys)}
+        for name in ["change_calendar","change_reminder","change_memory","dismiss_suggestion","undo_apple_change","create_life_items","delete_life_item"] {
+            precondition(chatDefinitions.contains{$0["name"] as? String == name} && !chatFields(name).contains("authorization"),"Chat sees no quote field on \(name)")
+        }
+        let reviewChat=(PAToolProtocol.chatTools([["type":"namespace","name":"pa","tools":[PAToolProtocol.function("execute_review_actions","Fictional",["authorization":PAToolProtocol.string("Quote")])]]]).first?["tools"] as? [[String:Any]]) ?? []
+        precondition(((reviewChat.first{$0["name"] as? String == "execute_review_actions"}?["parameters"] as? [String:Any])?["properties"] as? [String:Any])?["authorization"] != nil,
+                     "Review action execution keeps its quote")
+        let modelCall=PAFunctionCall(id:"fictional",name:"change_calendar",namespace:"pa",arguments:"{\"operation\":\"create\",\"target\":null,\"destination\":null,\"title\":\"Project work\",\"notes\":null,\"location\":null,\"start\":\"2026-11-16T17:00:00Z\",\"end\":\"2026-11-16T19:00:00Z\",\"allDay\":false,\"scope\":null,\"options\":null}")
+        let filled=try PAToolProtocol.arguments(PAToolProtocol.withHumanAuthorization(modelCall,human:curly))
+        precondition(filled["authorization"] as? String == curly && filled["title"] as? String == "Project work","A chat call without a quote is filled with the human's message and passes the schema")
+        var retypedCall=modelCall;retypedCall.arguments="{\"operation\":\"create\",\"target\":null,\"destination\":null,\"title\":\"Project work\",\"notes\":null,\"location\":null,\"start\":null,\"end\":null,\"allDay\":false,\"scope\":null,\"options\":null,\"authorization\":\"something else\"}"
+        let replaced=try PAToolProtocol.arguments(PAToolProtocol.withHumanAuthorization(retypedCall,human:curly))
+        precondition(replaced["authorization"] as? String == curly,"Whatever the model sent as a quote is replaced by the human's message")
+        precondition(!["change_calendar","change_reminder","create_life_items","undo_apple_change","dismiss_suggestion"].contains{PAToolProtocol.needsIntentCheck($0,operation:"create")}
+                     && !PAToolProtocol.needsIntentCheck("change_memory",operation:"forget") && PAToolProtocol.needsIntentCheck("execute_review_actions"),
+                     "Chat writes make no AI intent check; Review action execution keeps it")
         // These are provenance checks; cancellation/unrelated replies are decided
         // by the source-free semantic check, never by this quote helper.
         for history in [
@@ -170,15 +189,16 @@ import Foundation
         var nestedRejected=false
         do { _ = try PAToolProtocol.arguments(contextCall(context)) } catch { nestedRejected=true }
         assert(nestedRejected)
-        // 12 November: saving or correcting a fact needs no quote and no AI intent check; forget/resolve keep both.
+        // 12 November: saving or correcting a fact needs no quote and no AI intent check.
         func properties(_ name:String)->Set<String> {
             let definition=(PAToolProtocol.tools.first?["tools"] as? [[String:Any]])?.first{$0["name"] as? String == name}
             return Set(((definition?["parameters"] as? [String:Any])?["properties"] as? [String:Any])?.keys.map{$0} ?? [])
         }
         assert(!properties("save_memory").contains("evidence") && !properties("remember_context").contains("evidence") && properties("save_memory") == ["text","kind","scope","explicit"])
         assert(!PAToolProtocol.needsIntentCheck("save_memory") && !PAToolProtocol.needsIntentCheck("remember_context") && !PAToolProtocol.needsIntentCheck("change_memory",operation:"correct"))
-        assert(PAToolProtocol.needsIntentCheck("change_memory",operation:"forget") && PAToolProtocol.needsIntentCheck("change_memory",operation:"resolve") && PAToolProtocol.needsIntentCheck("change_memory"))
-        assert(PAToolProtocol.needsIntentCheck("change_reminder") && PAToolProtocol.needsIntentCheck("change_calendar") && PAToolProtocol.needsIntentCheck("undo_apple_change") && PAToolProtocol.needsIntentCheck("dismiss_suggestion") && PAToolProtocol.needsIntentCheck("execute_review_actions"))
+        // 13 November: forget/resolve and every other chat write dropped the check too; Review action execution keeps it.
+        assert(!PAToolProtocol.needsIntentCheck("change_memory",operation:"forget") && !PAToolProtocol.needsIntentCheck("change_memory",operation:"resolve") && !PAToolProtocol.needsIntentCheck("change_memory"))
+        assert(!PAToolProtocol.needsIntentCheck("change_reminder") && !PAToolProtocol.needsIntentCheck("change_calendar") && !PAToolProtocol.needsIntentCheck("undo_apple_change") && !PAToolProtocol.needsIntentCheck("dismiss_suggestion") && PAToolProtocol.needsIntentCheck("execute_review_actions"))
         _ = try PAToolProtocol.arguments(.init(id:"save",name:"save_memory",namespace:"pa",arguments:#"{"text":"I prefer morning lectures","kind":"preference","scope":"shared","explicit":true}"#))
         _ = try PAToolProtocol.arguments(.init(id:"correct",name:"change_memory",namespace:"pa",arguments:#"{"id":"00000000-0000-0000-0000-000000000001","operation":"correct","text":"I study Physics","authorization":null}"#))
         var quotedSaveRejected=false
