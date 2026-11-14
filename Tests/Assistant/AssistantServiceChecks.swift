@@ -1010,16 +1010,24 @@ private final class ObservationCounter:@unchecked Sendable {
         func response(_ calls:[PAFunctionCall])->PAResponse {
             .init(text:"",output:calls.map{["type":"function_call","call_id":$0.id,"name":$0.name,"arguments":$0.arguments]},calls:calls)
         }
+        // The call as the chat model sends it since 13 November: no `authorization` (`PAToolProtocol.chatTools`).
+        func chatShaped(_ call:PAFunctionCall)->PAFunctionCall {
+            var fields=try! JSONSerialization.jsonObject(with:Data(call.arguments.utf8)) as! [String:Any]
+            fields.removeValue(forKey:"authorization")
+            var call=call;call.arguments=String(decoding:try! JSONSerialization.data(withJSONObject:fields,options:[.sortedKeys]),as:UTF8.self)
+            return call
+        }
         let projectReason="Use the exact project item identity returned by a current read."
         let projectParent=UUID().uuidString
         func projectCall(_ parent:String,title:String="Fictional module",read:Bool=false)->PAFunctionCall {
             let fields:[String:Any]=read ? ["query":"Modules","root":parent,"unfinished":false,"dueBefore":NSNull(),"maxMinutes":NSNull(),"deleted":false] : ["items":[["title":title,"kind":"space","parent":parent,"notes":"Fictional notes","due":NSNull(),"estimateMinutes":NSNull(),"areas":[]]],"authorization":"Add the fictional module"]
             return .init(id:UUID().uuidString,name:read ? "read_life_items" : "create_life_items",namespace:"pa",arguments:String(decoding:try! JSONSerialization.data(withJSONObject:fields,options:.sortedKeys),as:UTF8.self))
         }
-        for mode in ["creation","read","sibling","unverified","changed-parent","ambiguous"] {
+        for mode in ["creation","chat-creation","read","sibling","unverified","changed-parent","ambiguous"] {
             let p=FictionalInference(),c=FictionalContext(),container=try open("project-recovery-"+mode)
-            let value=service(p,container),bad=projectCall(mode == "changed-parent" ? projectParent : "invalid-project-reference",read:mode == "read")
-            let good=projectCall(mode == "changed-parent" ? UUID().uuidString : projectParent,title:mode == "sibling" ? "Different module" : "Fictional module",read:mode == "read")
+            let shape:(PAFunctionCall)->PAFunctionCall = mode == "chat-creation" ? chatShaped : {$0}
+            let value=service(p,container),bad=shape(projectCall(mode == "changed-parent" ? projectParent : "invalid-project-reference",read:mode == "read"))
+            let good=shape(projectCall(mode == "changed-parent" ? UUID().uuidString : projectParent,title:mode == "sibling" ? "Different module" : "Fictional module",read:mode == "read"))
             var attempt=0,outcomes:[AssistantTurnOutcome]=[]
             c.configure={session,_ in session.executeBody={call,session in
                 attempt += 1
@@ -1033,7 +1041,7 @@ private final class ObservationCounter:@unchecked Sendable {
             var runtime=c.runtime();runtime.finished={outcomes.append($0)}
             check(value.send(runtime:runtime,topicID:nil,prompt:"Add the fictional module"),"Project preparation recovery starts within the existing request")
             await until{!value.busy}
-            let recovered=["creation","read"].contains(mode),turn=value.feed!.turns.last!
+            let recovered=["creation","chat-creation","read"].contains(mode),turn=value.feed!.turns.last!
             check(turn.unresolvedToolErrors?.isEmpty == recovered,"Only matching verified project preparation resolves: "+mode)
             check(turn.toolErrors == Array(repeating:projectReason,count:mode == "ambiguous" ? 2 : 1) && turn.contextCapture?.preparationNotes?.contains(projectReason) == true,"Original diagnostics remain inspectable after project recovery: "+mode)
             check(outcomes.last?.phase == (recovered ? "completed" : mode == "unverified" ? "failed" : "partial"),"Final action outcome reflects unresolved work: "+mode)
@@ -1051,11 +1059,14 @@ private final class ObservationCounter:@unchecked Sendable {
         }
         let destination=SourceOption(id:"fictional-destination",title:"Fictional destination",account:"Fictional",writable:true)
         for name in ["change_calendar","change_reminder"] {
-            for explicit in [false,true] {
+            // chat: the model's call has no `authorization` (13 November); 3PO fills it with the human's message.
+            for (explicit,chat) in [(false,false),(true,false),(false,true),(true,true)] {
                 let p=FictionalInference(),c=FictionalContext()
                 settings.set(true,forKey:"assistantContextEnabled")
-                let value=service(p,try open("recovery-"+name+String(explicit))),original=nativeCall(name,destination:explicit ? destination.id : nil)
-                var writes=0,mutations:[PAFunctionCall]=[]
+                let store="recovery-"+name+String(explicit)+(chat ? "-chat" : "")
+                let exact=nativeCall(name,destination:explicit ? destination.id : nil),original=chat ? chatShaped(exact) : exact
+                let value=service(p,try open(store))
+                var writes=0,mutations:[PAFunctionCall]=[],referenced:[PAFunctionCall]=[]
                 c.configure={session,_ in session.executeBody={call,session in
                     if call.name == "read_calendar" {session.calendar.sources=[destination];return "{\"sources\":[\"fictional-destination\"]}"}
                     if call.name == "read_reminders" {session.reminders.sources=[destination];return "{\"sources\":[\"fictional-destination\"]}"}
@@ -1065,13 +1076,15 @@ private final class ObservationCounter:@unchecked Sendable {
                     return "{\"verified\":true}"
                 }}
                 p.replies=[response([original]),final("Fictional creation completed")]
-                check(value.send(runtime:c.runtime(),topicID:nil,prompt:"Yes, all weekend"),"A confirmed creation must start without another human message")
+                var runtime=c.runtime();runtime.memoryMutationReferences={_,call in referenced.append(call);return []}
+                check(value.send(runtime:runtime,topicID:nil,prompt:"Yes, all weekend"),"A confirmed creation must start without another human message")
                 await until{!value.busy}
-                check(c.sessions[0].calls == [name,name == "change_calendar" ? "read_calendar" : "read_reminders",name] && writes == 1,"Missing destinations must cause one internal read and one actual creation")
-                check(mutations.count == 2 && mutations.allSatisfy{$0.id == original.id && $0.arguments == original.arguments},"Preparation must preserve exact mutation identity, dates, explicit/default destination and authority")
+                check(c.sessions[0].calls == [name,name == "change_calendar" ? "read_calendar" : "read_reminders",name] && writes == 1,"Missing destinations must cause one internal read and one actual creation (chat-shaped: \(chat), error: \(value.error ?? "none"))")
+                check(mutations.count == 2 && mutations.allSatisfy{$0.id == original.id && $0.arguments == exact.arguments},"Preparation must preserve exact mutation identity, dates, explicit/default destination and authority")
+                check(!referenced.isEmpty && referenced.allSatisfy{(try? PAToolProtocol.arguments($0)) != nil},"Every call 3PO inspects carries the filled authorization, so its schema check passes")
                 check(value.error == nil && value.feed?.turns.last?.content == "Fictional creation completed" && value.feed?.turns.filter{$0.role == "user"}.count == 1,"The same foreground request must finish without asking the human to repeat")
                 check(value.feed?.turns.last?.unresolvedToolErrors?.isEmpty == true && value.feed?.turns.last?.contextCapture?.attemptedTools.contains(name == "change_calendar" ? "read_calendar" : "read_reminders") == true,"Internal preparation must be traced without a false visible save failure")
-                let saved=try ConversationRepository(container:try open("recovery-"+name+String(explicit))).load()
+                let saved=try ConversationRepository(container:try open(store)).load()
                 check(saved.first?.turns.last?.content == "Fictional creation completed","Recovered creation reply must survive reopening")
             }
         }

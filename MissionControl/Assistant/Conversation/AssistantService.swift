@@ -884,7 +884,12 @@ import Observation
                     infer: { input, delta in
                         let tools=PAToolProtocol.chatTools(setupMode ? PAProfileSetup.tools : isReviewTurn && prepareReviewActions != nil ? ReviewPlanTools.tools : PAToolProtocol.tools)
                         return try await self.connection.toolResponse(input:requestPrompt.input(around:input),instructions:"",tools:tools,model:selectedModel,effort:chatChoice.effort,purpose:setupMode ? .setup : .conversation,onDelta:delta)
-                    }, execute: { call in
+                    }, execute: { modelCall in
+                        // Chat never sends `authorization`; 3PO fills it with the human's message (13 November).
+                        // Fill it here, not only inside the session, so read preparation, project recovery and
+                        // memory references check the same call the session runs (14 November: a reminder create
+                        // without a prior read failed three times as "Unknown or malformed PA tool").
+                        let call = PAToolProtocol.withHumanAuthorization(modelCall, human: prompt)
                         var succeeded = false
                         let mutationReferences = runtime.memoryMutationReferences(registration, call)
                         let output: String
