@@ -25,8 +25,8 @@
 | Calendar and Reminders, a current brief, weather and a Review inbox | Nested projects, notes and local tasks with boards, deadlines and progress | One PA conversation, versioned memories, source evidence and inspectable context |
 
 - **Arrange your workspace.** Saved pages, movable/resizable widgets, focused viewing, independent light/dark palettes and named colour themes.
-- **Ask naturally.** Follow-ups, pasted screenshots, optional Life-area Focus, a dedicated setup interview and explicit queued work.
-- **Review what matters.** Email assessments and supported proposals share a card, with one saved checkbox/conversation sheet, direct Done approval without AI, local drafts, Dismiss and editable feedback preferences.
+- **Ask naturally.** Follow-ups, pasted screenshots and files, a quick-ask pill from any app (⌥⇧Space), optional Life-area Focus, a dedicated setup interview and explicit queued work. A clear change request just runs, with a receipt and Undo.
+- **Review what matters.** Email assessments and supported proposals share a card, with one saved checkbox/conversation sheet, direct Done approval without AI, related emails grouped into one Review item, local drafts, Dismiss and editable feedback preferences.
 - **See action outcomes.** Accepted never-started Review jobs run when idle; Activity shows five recent tasks. Verified success appears green for six seconds, with unresolved questions and failures retaining attention.
 - **Keep useful knowledge.** Inspect facts, corrections and evidence; preview which memories a question retrieves; connect memory to your existing projects.
 - **Make supported changes.** Native Calendar/Reminders operations and local project edits check exact identities, current revisions and saved results.
