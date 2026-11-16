@@ -92,7 +92,7 @@ import Observation
     private func handle(_ bytes: Data, generation captured: UUID) async -> Data {
         let output: [String: Any]
         do {
-            guard enabled, generation == captured, let model, !model.storageOwnershipBlocked else { throw ActionFailure.message("The MCP connection is off. Enable it in 3PO Settings > External assistants.") }
+            guard enabled, generation == captured, let model, !model.storageOwnershipBlocked else { throw ActionFailure.message("The MCP connection is off. Enable it in 3PO Settings > Integrations.") }
             guard let request = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                   let method = request["method"] as? String else { throw ActionFailure.message("Invalid bridge request.") }
             if method == "tools/list" { output = ["tools": MCPBridgeContract.definitions] }

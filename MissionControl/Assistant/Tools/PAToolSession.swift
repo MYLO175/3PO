@@ -403,7 +403,7 @@ import Foundation
             return try json(["id":message.id,"subject":message.subject,"account":message.account,"body":String(body.prefix(16000)),"truncated":body.count > 16000,"readOnly":true])
         case "list_whatsapp_chats", "search_whatsapp":
             let service=model.whatsapp, access=service.access(for:registration)
-            guard access.enabled else { throw ActionFailure.message("WhatsApp PA access is off. Enable it and select chats in Settings → WhatsApp → PA chat access.") }
+            guard access.enabled else { throw ActionFailure.message("WhatsApp PA access is off. Enable it and select chats in Settings → Sources → WhatsApp → PA chat access.") }
             let chats=service.chats.filter { access.chats.contains($0.id) }
             if call.name == "list_whatsapp_chats" {
                 suppliedWhatsAppScope=service.scope(for:registration,purpose:.conversation)

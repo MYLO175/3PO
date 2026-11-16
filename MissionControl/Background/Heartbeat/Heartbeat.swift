@@ -197,7 +197,7 @@ enum PAHeartbeatRules {
     }
 }
 
-struct HeartbeatBudgetExhausted:LocalizedError { var errorDescription:String? { "Daily AI call limit reached. Change it in Settings → Background, or wait until tomorrow. Source collection continues and pending review is kept." } }
+struct HeartbeatBudgetExhausted:LocalizedError { var errorDescription:String? { "Daily AI call limit reached. Change it in Settings → Heartbeat, or wait until tomorrow. Source collection continues and pending review is kept." } }
 
 /// When a heartbeat outcome still needs the human (12 November, human direction: "if one fails and
 /// the next succeeds, that's fine, the alert should go away"). Presentation only; history is kept.

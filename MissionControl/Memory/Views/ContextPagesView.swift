@@ -58,8 +58,8 @@ struct ContextPagesView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: inSettings ? .top : .center) {
                 if inSettings {
-                    // Links to the Learning page through the Settings window's URL handler.
-                    Text("What your PA knows and follows. Choose what it may learn from in [Learning](missioncontrol-settings://learning).")
+                    // Settings → Memory puts "What it learns from" in the switch above this.
+                    Text("Pages, notes and instructions your PA knows and follows.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text("Context").font(.title2.weight(.semibold)).accessibilityIdentifier("context-pages-title")
@@ -95,7 +95,9 @@ struct ContextPagesView: View {
             if let message = error ?? model.contextPages.error {
                 Text(message).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
             }
-        }.padding(inSettings ? 20 : 22)
+        }
+        // In Settings the Memory switch sits just above, so the top stays tight.
+        .padding(.horizontal, inSettings ? 20 : 22).padding(.top, inSettings ? 2 : 22).padding(.bottom, inSettings ? 12 : 22)
             // An explicit size: otherwise the page list's full height becomes the Settings column's height.
             .frame(minWidth: inSettings ? 560 : 980, idealWidth: inSettings ? 760 : 980, maxWidth: inSettings ? .infinity : 980,
                 minHeight: inSettings ? 420 : 740, idealHeight: inSettings ? 600 : 740, maxHeight: inSettings ? .infinity : 740)
