@@ -52,7 +52,7 @@ The PA uses the same guarded native operations for an understood current human r
 
 ## Personal assistant
 
-Choose **ChatGPT, Claude or Claude API** in Settings → Connections; requests go to that provider, one at a time. ChatGPT and Claude use that account's plan; Claude API uses your own API key and Console credits, including the monthly credits that come with Claude Max. Claude runs through your own installed Claude Code ([how it works](../architecture/HOW_IT_WORKS.md#25-october-chatgpt-or-claude)).
+Choose **ChatGPT, Claude or Claude API** in Settings → AI Provider; requests go to that provider, one at a time. ChatGPT and Claude use that account's plan; Claude API uses your own API key and Console credits, including the monthly credits that come with Claude Max. Claude runs through your own installed Claude Code ([how it works](../architecture/HOW_IT_WORKS.md#25-october-chatgpt-or-claude)).
 
 There is one ongoing general conversation, with optional multi-select **Life-area Focus**. Focus makes the request more relevant; it does not grant source access or action permission. Older topic conversations, drafts and tags remain saved.
 
@@ -68,7 +68,7 @@ Right-click a reply and choose **Context details…** to inspect supplied memory
 
 Memory stores preferences, context and commitments with evidence, dates, certainty and version history. Human facts and separately permitted source interpretations remain distinguishable. Source text never overwrites a human fact or grants action authority.
 
-Open **PA menu → Context** or **Settings → Context** for the everyday overview, project/topic pages, working changes and feature instructions. Each project has a direct Context shortcut. Pages update during heartbeats; an explicit Run heartbeat finishes the captured pending-page backlog. Each generated page keeps its 20 most recent versions for History and Restore; pages you write keep their full history. Original facts, evidence, correction history and learning controls are under **Supporting facts and controls**. Opening/searching/inspection makes no AI or source request. **Settings → Learning** chooses whether saved context is used and what 3PO may learn from.
+Open **PA menu → Context** or **Settings → Memory** for the everyday overview, project/topic pages, working changes and feature instructions. Each project has a direct Context shortcut. Pages update during heartbeats; an explicit Run heartbeat finishes the captured pending-page backlog. Each generated page keeps its 20 most recent versions for History and Restore; pages you write keep their full history. Original facts, evidence, correction history and learning controls are under **Supporting facts and controls**. Opening/searching/inspection makes no AI or source request. **Settings → Memory → What it learns from** chooses whether saved context is used and what 3PO may learn from.
 
 Corrections retain earlier wording and evidence; Restore makes a new version. Retiring outdated human context removes it from current recall while preserving history. Forget is a separate operation. Memory resolution does not complete a project task or native Reminder.
 
@@ -132,7 +132,7 @@ WhatsApp uses unofficial Baileys, encrypted local records and a Keychain-held ke
 
 ## Heartbeat and background work
 
-Settings → Background controls scheduled review and its interval. A due heartbeat prepares context, processes at most one queued feedback submission, reviews independently collected Mail, offers eligible memory/organisation work, prepares supported suggestions/local drafts, then updates the brief. It has persisted whole-run budgets and per-stage receipts. Settings → Background exposes the optional Daily AI call limit, defaulting to Off while retaining explicit saved numeric choices. **Run heartbeat** (⌘R) explicitly starts this AI work; **Refresh sources only** (⌥⌘R) collects sources without inference.
+Settings → Heartbeat controls scheduled review and its interval. A due heartbeat prepares context, processes at most one queued feedback submission, reviews independently collected Mail, offers eligible memory/organisation work, prepares supported suggestions/local drafts, then updates the brief. It has persisted whole-run budgets and per-stage receipts. Settings → Heartbeat exposes the optional Daily AI call limit, defaulting to Off while retaining explicit saved numeric choices. **Run heartbeat** (⌘R) explicitly starts this AI work; **Refresh sources only** (⌥⌘R) collects sources without inference.
 
 Scheduled work waits while the system sleeps, the laptop is closed or it is in dark wake. Full wake/launch checks once when due. Recoverable email, memory/organisation or suggestion failures retain separate outcomes and can still permit a supported brief. Ownership, Stop/sleep, foreground and usage guards end the run; completed receipts remain and the next interval starts a fresh cycle. It does not replay uncertain foreground saves or old queues. Quitting the app stops its work; closing the window leaves the menu bar app running.
 

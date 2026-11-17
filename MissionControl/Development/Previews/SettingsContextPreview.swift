@@ -22,15 +22,17 @@ struct SettingsContextPreview: View {
         model.inference.useChatGPTForFictionalEvaluation()
         model.chatGPT.activeID = "fictional-settings-preview"
         try? MemoryInspectionPreview.seedContextPages(model)
-        UserDefaults.standard.set("Context", forKey: "settingsSelectedPage")
+        UserDefaults.standard.set(SettingsPage.memory.rawValue, forKey: "settingsSelectedPage")
+        UserDefaults.standard.set(SettingsMemoryTab.knows.rawValue, forKey: "settingsMemoryTab")
     }
     /// `--snapshot`: draws Settings at two sizes into PNGs in an offscreen window, as
     /// LifeProjectPreview does, so it works without the preview window mounting.
     @MainActor static func render(_ model: DashboardModel) async {
         prepare(model)
         var report: [String] = []
-        for (name, size, page) in [("regular", NSSize(width: 900, height: 700), "Context"), ("minimum", NSSize(width: 760, height: 620), "Context"), ("learning", NSSize(width: 900, height: 700), "Memory")] {
-            UserDefaults.standard.set(page, forKey: "settingsSelectedPage")
+        for (name, size, tab) in [("regular", NSSize(width: 900, height: 700), SettingsMemoryTab.knows), ("minimum", NSSize(width: 760, height: 620), .knows), ("learning", NSSize(width: 900, height: 700), .learning)] {
+            UserDefaults.standard.set(SettingsPage.memory.rawValue, forKey: "settingsSelectedPage")
+            UserDefaults.standard.set(tab.rawValue, forKey: "settingsMemoryTab")
             let hosting = NSHostingView(rootView: SettingsView(model: model).background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(.dark))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.contentView = hosting

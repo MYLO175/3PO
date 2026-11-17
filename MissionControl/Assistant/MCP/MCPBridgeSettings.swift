@@ -11,10 +11,10 @@ struct MCPBridgeSettings: View {
     private var command: String { "/bin/zsh '" + script.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func copy(_ value: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string) }
     var body: some View {
-        Section("External assistants") {
+        Section("Workspace tools") {
             Toggle("Enable 3PO workspace tools", isOn: Binding(get: { bridge.enabled }, set: { bridge.setEnabled($0) }))
             Text(bridge.status).font(.callout).foregroundStyle(.secondary)
-            Text("Connected assistants can use Calendar, Reminders, Projects, Review inbox, context, memory and instructions. Email and selected WhatsApp chats are read-only. Source choices in Assistant settings still apply. Permission is managed where you are chatting, using that assistant’s tool approval controls. 3PO verifies saves and keeps action receipts. The Mac and 3PO must be running.").font(.callout)
+            Text("Connected assistants can use Calendar, Reminders, Projects, Review inbox, context, memory and instructions. Email and selected WhatsApp chats are read-only. Source choices in Sources settings still apply. Permission is managed where you are chatting, using that assistant’s tool approval controls. 3PO verifies saves and keeps action receipts. The Mac and 3PO must be running.").font(.callout)
             if let error = bridge.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
         }
         Section("Claude Desktop") {

@@ -44,12 +44,3 @@ struct BriefingView: View {
         }
     }
 }
-struct BriefingSettings: View {
-    @Bindable var model: DashboardModel
-    @Bindable var briefings: BriefingService
-    var body: some View {
-        Section("Today’s brief") {
-            Text("Updated with each heartbeat using your permitted sources and the current time. Refresh it from the widget or ask 3PO whenever you want a manual update. There is no separate morning timer.").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}

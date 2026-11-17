@@ -2,14 +2,14 @@ import SwiftUI
 
 struct PAModelOption: Identifiable, Equatable { var id: String; var name: String }
 
-/// Settings → Connections: a model and reasoning level for each kind of AI work (12 November).
+/// Settings → AI Provider: a model and reasoning level for each kind of AI work (12 November).
 /// Choices list only the selected provider's models; "Same as main model" follows the model above.
 struct ChoreModelSettings: View {
     let chores: PAChoreSettings
     let provider: PAProvider
     let catalogue: [PAModelOption]
     let mainModel: String
-    /// Email checking keeps its own saved setting, shown here as well as under Background.
+    /// Email checking keeps its own saved setting (`emailSummaryModel`/`emailSummaryEffort`); this is its only picker.
     var email: EmailSummaryService?
 
     var body: some View {

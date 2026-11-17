@@ -727,72 +727,85 @@ struct AssistantPanel: View {
     }
 }
 struct AssistantSourceSettings: View {
-    enum Page { case assistant, background, memory }
+    /// The Settings pages this view fills (16 November tidy).
+    enum Page { case chat, heartbeat, learning, sources }
     @Bindable var model: DashboardModel
     @Bindable var assistant: AssistantService
     @Environment(\.openWindow) private var openWindow
-    var page: Page = .assistant
-    /// Settings shows the instructions on its Context page.
+    var page: Page = .chat
+    /// Settings shows the instructions in Memory → What 3PO knows.
     var showAssistantInstructions: () -> Void = {}
     @State private var showingActivity=false
     var body: some View {
         Group {
             switch page {
-            case .assistant:
+            case .chat:
                 Section("Assistant") {
-                    LabeledContent("PA name",value:assistant.displayName)
-                    PANameSetting(assistant:assistant)
-                    Button("Open Assistant instructions") { showAssistantInstructions() }
-                        .disabled(model.inference.activeID.isEmpty)
-                    Text("Assistant instructions sit in Context with your other instructions.").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Use source context in assistant replies", isOn: $assistant.contextEnabled)
-                    Text("When on, the assistant can look up relevant Calendar events, Reminders, email and separately enabled WhatsApp context when needed. Replies begin with the current chat, your instructions and a small guide to available context. Dashboard refresh itself makes no AI requests.").font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("Name") {
+                        HStack(spacing:10) { Text(assistant.displayName); PANameSetting(assistant:assistant,title:"Rename…") }
+                    }
+                    LabeledContent("Instructions") {
+                        Button("Open Assistant instructions") { showAssistantInstructions() }
+                            .disabled(model.inference.activeID.isEmpty)
+                    }
+                    Text("How your assistant should talk and work. They sit in Memory with your other instructions.").font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Assistant source scope") {
-                    sourceMenu("Calendar sources", sources: model.calendarData.sources, excluded: $assistant.excludedCalendars)
+                Section("Looking things up") {
+                    Toggle("Use source context in assistant replies", isOn: $assistant.contextEnabled)
+                    Text("When on, the assistant can look up relevant Calendar events, Reminders, email and separately enabled WhatsApp context when needed. Replies begin with the current chat, your instructions and a small guide to available context. Choose which calendars, lists and accounts in Sources.").font(.caption).foregroundStyle(.secondary)
+                }
+            case .sources:
+                Section("Calendar, Reminders and Mail") {
+                    sourceMenu("Calendars", sources: model.calendarData.sources, excluded: $assistant.excludedCalendars)
                     sourceMenu("Reminder lists", sources: model.reminderData.sources, excluded: $assistant.excludedLists)
                     sourceMenu("Mail accounts", sources: model.mailData.accounts.map { SourceOption(id: $0.id, title: $0.title, account: "", writable: false) }, excluded: $assistant.excludedAccounts)
-                    Text("These choices control source context sent with assistant requests. Incoming email assessment, WhatsApp access, learning, task suggestions, and morning brief inclusion have separate controls.").font(.caption).foregroundStyle(.secondary)
+                    Text("Read from the Apple apps on this Mac. Untick a calendar, list or account to keep it out of chat, heartbeat checks and Today’s brief. Reminders stays the source of truth for to-dos and shopping; Mail is read-only. Refreshing collects changes locally and makes no AI calls.").font(.caption).foregroundStyle(.secondary)
                     Text("Calendar status: " + model.paOrientationHealth.detail).font(.caption).foregroundStyle(.secondary)
                     if let orientation = model.paOrientation {
                         Text(orientation.coverage(enabledCount:orientation.calendar.events.filter { !assistant.excludedCalendars.contains($0.calendarID) }.count)).font(.caption).foregroundStyle(.secondary)
                     }
+                    LabeledContent("macOS access") {
+                        Button("Open Privacy & Security") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security")!) }
+                    }
+                }
+            case .heartbeat:
+                Section("Automatic checks") {
+                    Toggle("Check on things automatically",isOn:$model.heartbeat.enabled)
+                    Picker("Check every",selection:$model.heartbeat.intervalMinutes) { Text("15 minutes").tag(15);Text("30 minutes").tag(30);Text("1 hour").tag(60);Text("2 hours").tag(120) }
+                    Toggle("Include email assessment",isOn:$model.emailSummaries.enabled)
+                    Toggle("Include selected WhatsApp chats",isOn:$model.heartbeat.whatsappEnabled)
+                    Text("New mail and messages are reviewed within about 20 minutes of arriving; nothing is re-read when nothing is new. The full check, including memory learning, runs at the interval above. Times missed while the Mac was asleep catch up once.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Review inbox") {
                     Toggle("Prepare review items",isOn:$model.proactive.enabled)
                     Text(model.proactive.status(model)).font(.caption).foregroundStyle(.secondary)
                     HStack {
+                        Button("Open Review inbox") {model.workspace.showReviewInbox();openWindow(id:"dashboard")}.disabled(model.workspace.readOnly)
                         Button("Check suggestions once") { model.proactive.check(model,manual:true) }.disabled(model.inference.busy || model.proactive.busy || model.inference.usagePaused)
                         if model.proactive.canUndo { Button("Undo dismissed suggestion") { model.proactive.undo(model) } }
                     }
                 }
-            case .background:
-                Section("PA heartbeat") {
-                    Toggle("Check on things automatically",isOn:$model.heartbeat.enabled)
-                    Picker("Check every",selection:$model.heartbeat.intervalMinutes) { Text("15 minutes").tag(15);Text("30 minutes").tag(30);Text("1 hour").tag(60);Text("2 hours").tag(120) }
-                    Toggle("Include email assessment",isOn:$model.emailSummaries.enabled)
-                    Toggle("Include selected WhatsApp chats",isOn:$model.heartbeat.whatsappEnabled)
+                Section("Today’s brief") {
                     BriefRefreshTimesRows(times:$model.briefings.refreshTimes)
-                    NotificationSettingsRows(model:model)
+                    Text("Today’s brief is rewritten at these times, and whenever you choose Update.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Recent heartbeats") {
                     let progress=model.heartbeat.state.accounts[model.inference.activeID]
                     LabeledContent("Last source check",value:progress?.checked?.formatted(date:.abbreviated,time:.shortened) ?? "Not recorded")
                     LabeledContent("Last completed heartbeat",value:progress?.assessed?.formatted(date:.abbreviated,time:.shortened) ?? "Not recorded")
                     LabeledContent("Automatic review",value:model.heartbeat.scheduleStatus(model))
-                    Text("New mail and messages are reviewed within about 20 minutes of arriving; nothing is re-read when nothing is new. The full check, including memory learning, runs at the interval above. Today’s brief is rewritten at its set times, and when you choose Update. Times missed while the Mac was asleep catch up once.").font(.caption).foregroundStyle(.secondary)
-                    Button("Open Review inbox") {model.workspace.showReviewInbox();openWindow(id:"dashboard")}.disabled(model.workspace.readOnly)
-                    Button("View heartbeat history…") {showingActivity=true}
-                    Button("Run heartbeat now") { model.heartbeat.check(model,manual:true) }.disabled(model.heartbeat.manualCheckBlockReason(model) != nil).help(model.heartbeat.manualCheckHelp(model))
-
-                }
-                Section("Other background work") {
-                    Text("Heartbeats process submitted feedback, analyse saved sources, learn and organise useful context, suggest actions and update Today’s brief. A failed stage keeps completed work and tries fresh information next time. Context controls apply. Your queued requests use Continue queue.").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("View heartbeat history…") {showingActivity=true}
+                        Button("Run heartbeat now") { model.heartbeat.check(model,manual:true) }.disabled(model.heartbeat.manualCheckBlockReason(model) != nil).help(model.heartbeat.manualCheckHelp(model))
+                    }
+                    Text("Heartbeats process submitted feedback, analyse saved sources, learn and organise useful context, suggest actions and update Today’s brief. A failed stage keeps completed work and tries fresh information next time. Your queued requests use Continue queue.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Daily AI call limit") {
                     Picker("Daily limit",selection:$model.heartbeat.dailyCallLimit) { Text("Off").tag(0);ForEach([8,16,32,64,96],id:\.self) { Text("\($0) calls").tag($0) } }
                     Text(model.heartbeat.budgetStatus(model.inference.activeID)).font(.caption).foregroundStyle(.secondary)
                     Text("Off by default. Optionally limit daily heartbeat AI calls, including email review, memory learning, suggestions and brief updates. One heartbeat can use several calls. Your AI provider's plan limits still apply.").font(.caption).foregroundStyle(.secondary)
                 }
-            case .memory:
+            case .learning:
                 Section("Saved context") {
                     Toggle("Use saved context in PA replies",isOn:Binding(get:{assistant.memory.enabled},set:{assistant.memory.enabled=$0}))
                     Toggle("Allow context learning and maintenance",isOn:Binding(get:{assistant.memory.learningEnabled},set:{assistant.memory.learningEnabled=$0})).disabled(!assistant.memory.enabled)
@@ -800,7 +813,7 @@ struct AssistantSourceSettings: View {
                 }
                 Section("WhatsApp context learning") {
                     Text(model.sourceLearning.status(model)).font(.caption).foregroundStyle(.secondary)
-                    Text("Selected chats allowed for review may also teach useful context. Receiving messages alone never learns. Manage selected chats in WhatsApp → PA chat access.").font(.caption).foregroundStyle(.secondary)
+                    Text("Selected chats allowed for review may also teach useful context. Receiving messages alone never learns. Manage selected chats in Sources → WhatsApp → PA chat access.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Review recent WhatsApp context") { model.sourceLearning.check(model,manual:true) }.disabled(model.inference.busy || model.sourceLearning.busy || model.inference.usagePaused || model.learningRuntime().whatsappLearningAccess.learnContext != true)
                         if model.sourceLearning.busy { Button("Stop learning") { model.sourceLearning.cancel() } }
@@ -829,11 +842,17 @@ struct AssistantSourceSettings: View {
             }
         }.sheet(isPresented:$showingActivity) {BackgroundActivityView(model:model)}
     }
+    /// A row naming how many are used ("All 4", "3 of 4"); the menu ticks each one.
     private func sourceMenu(_ title: String, sources: [SourceOption], excluded: Binding<Set<String>>) -> some View {
-        Menu(title) {
-            ForEach(sources) { source in
-                Toggle(source.label, isOn: Binding(get: { !excluded.wrappedValue.contains(source.id) }, set: { enabled in if enabled { excluded.wrappedValue.remove(source.id) } else { excluded.wrappedValue.insert(source.id) } }))
+        let used = sources.filter { !excluded.wrappedValue.contains($0.id) }.count
+        return LabeledContent(title) {
+            Menu(sources.isEmpty ? "None found" : used == sources.count ? "All \(sources.count)" : "\(used) of \(sources.count)") {
+                ForEach(sources) { source in
+                    Toggle(source.label, isOn: Binding(get: { !excluded.wrappedValue.contains(source.id) }, set: { enabled in if enabled { excluded.wrappedValue.remove(source.id) } else { excluded.wrappedValue.insert(source.id) } }))
+                }
             }
+            .fixedSize()
+            .disabled(sources.isEmpty)
         }
     }
 }

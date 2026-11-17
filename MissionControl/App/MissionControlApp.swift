@@ -109,6 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if ProcessInfo.processInfo.arguments.contains("--preview-settings") && ProcessInfo.processInfo.arguments.contains("--lab-models") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await ChoreModelsPreview.render(dashboard) } }
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-settings") && !["--lab-models","--lab-notifications","--heartbeat-history"].contains(where: ProcessInfo.processInfo.arguments.contains) && ProcessInfo.processInfo.arguments.contains("--snapshot") {
+            DispatchQueue.main.async { Task { await SettingsPagesPreview.render(dashboard) } }
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await SettingsContextPreview.render(dashboard) } }
         }
@@ -146,7 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if ProcessInfo.processInfo.arguments.contains("--heartbeat-history") {BackgroundActivityView(model:model).preferredColorScheme(selectedColorScheme)}
                 else if ProcessInfo.processInfo.arguments.contains("--lab-models") {ChoreModelsPreview(model:model).preferredColorScheme(selectedColorScheme)}
                 else if ProcessInfo.processInfo.arguments.contains("--lab-notifications") {NotificationsLabPreview(model:model).preferredColorScheme(selectedColorScheme)}
-                else {SettingsView(model:model).preferredColorScheme(selectedColorScheme)}
+                else if ProcessInfo.processInfo.arguments.contains("--snapshot") {Text("Rendering the Settings pages…").padding()}
+                else {SettingsPagesPreview(model:model).preferredColorScheme(selectedColorScheme)}
             } else if ProcessInfo.processInfo.arguments.contains("--preview-settings-context") {
                 SettingsContextPreview(model:model).preferredColorScheme(selectedColorScheme)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-memory-review") {

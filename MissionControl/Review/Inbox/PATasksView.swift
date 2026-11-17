@@ -274,7 +274,7 @@ struct PATasksView: View {
                     Text(reviewStatus).font(.caption).foregroundStyle(reviewRetrying ? Color.orange : Color.secondary)
                         .fixedSize(horizontal:false,vertical:true)
                     Spacer(minLength:0)
-                    if limited { Button("Limit settings…") {settingsPage="Background";openSettings()}.buttonStyle(.borderless).font(.caption) }
+                    if limited { Button("Limit settings…") {settingsPage=SettingsPage.heartbeat.rawValue;openSettings()}.buttonStyle(.borderless).font(.caption) }
                 }
             }
             if nothingWaiting {ReviewEmptyState()} else {ScrollViewReader {proxy in ScrollView {

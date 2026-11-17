@@ -48,7 +48,7 @@ enum PAInferenceRouteError: LocalizedError, Equatable {
     private(set) var provider: PAProvider
     /// The registration Claude work runs under; ignored while ChatGPT is selected.
     private(set) var pinnedRegistration: String
-    /// Per-chore model and reasoning settings (Settings → Connections).
+    /// Per-chore model and reasoning settings (Settings → AI Provider).
     @ObservationIgnored let chores: PAChoreSettings
 
     init(chatGPT: any PAInferenceConnection, claude: (any PAInferenceConnection)? = nil, claudeAPI: (any PAInferenceConnection)? = nil, defaults: UserDefaults = .standard) {

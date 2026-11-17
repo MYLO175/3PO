@@ -20,7 +20,7 @@ struct ChoreModelsPreview: View {
     }
     private var mainModel: String { catalogue[0].id }
     private let checks = [
-        "Chat starts at Low and Background at High. Email checking shows the same values as Settings → Background → Incoming email assessment.",
+        "Chat starts at Low and Background at High. Email checking shows its saved model and level (this is its only picker since the 16 November Settings tidy).",
         "Pick a model and a level for Chat. The table below changes for chat, Review conversations and setup only; safety checks stay Medium on the main model.",
         "Switch the provider to Claude. Chat and Background go back to “Same as main model”; switch back and your ChatGPT picks return.",
         "The caption under the section says higher reasoning is slower and uses more of the plan's allowance.",
@@ -48,7 +48,7 @@ struct ChoreModelsPreview: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text("Email checking itself still reads its saved model from Settings → Background.").font(.caption).foregroundStyle(.secondary)
+                Text("Email checking reads its own saved model and level, set in the Email checking row above.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

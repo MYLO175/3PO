@@ -48,7 +48,7 @@ import SwiftData
     func status(_ model:LearningRuntime)->String {
         if busy { return "Learning from a small recent WhatsApp batch…" }
         let scope=model.whatsapp.scope(for:model.inference.activeID),access=model.whatsappLearningAccess
-        if !access.enabled || access.learnContext != true { return "WhatsApp context learning is off. Enable it separately in WhatsApp → PA chat access." }
+        if !access.enabled || access.learnContext != true { return "WhatsApp context learning is off. Enable it separately in Settings → Sources → WhatsApp → PA chat access." }
         if state.scopes[key(scope)]?.paused == true { return "Source learning paused after an interrupted or failed attempt. Check recent context resumes once." }
         let progress=state.scopes[key(scope)],coverage=progress?.coverage
         let pending=coverage?.pending.count ?? 0

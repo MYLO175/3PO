@@ -2,9 +2,10 @@ import SwiftUI
 
 struct PANameSetting:View {
     @Bindable var assistant:AssistantService
+    var title="Name your PA…"
     @State private var showing=false
     var body:some View {
-        Button("Name your PA…") { showing=true }.sheet(isPresented:$showing) { PANameEditor(assistant:assistant) }
+        Button(title) { showing=true }.sheet(isPresented:$showing) { PANameEditor(assistant:assistant) }
     }
 }
 struct PANameEditor:View {
