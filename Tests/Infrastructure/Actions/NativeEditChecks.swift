@@ -124,6 +124,34 @@ import Foundation
         var tooMany=base;tooMany.alarms=[.init(offset:.infinity)];rejects(tooMany,base)
         var outside=base;outside.priority=10;rejects(outside,base)
         var link=base;link.url="javascript:alert(1)";rejects(link,base)
+        // Repeat readback: Exchange stores an all-day series' end as a date (23:59:59 UTC that day)
+        // and adds a Monday week start; the schedule is unchanged, so the save is verified.
+        let london = TimeZone(identifier:"Europe/London")!
+        func at(_ text: String) -> Date { ISO8601DateFormatter().date(from:text)! }
+        let examStart = at("2027-04-26T00:00:00+01:00")
+        func same(_ saved: NativeRecurrence, _ requested: NativeRecurrence, first: Date = examStart, floating: Bool = true) -> Bool {
+            NativeRecurrence.sameSchedule(saved:[saved],requested:[requested],firstOccurrence:first,floating:floating,timeZone:london)
+        }
+        let exchangeSaved = NativeRecurrence(frequency:"daily",endDate:at("2027-05-11T23:59:59Z"),firstWeekday:2)
+        for requestedEnd in ["2027-05-11T00:00:00+01:00","2027-05-11T23:59:59+01:00","2027-05-11T12:00:00Z"] {
+            precondition(same(exchangeSaved,.init(frequency:"daily",endDate:at(requestedEnd))),"Exchange all-day end normalisation rejected for \(requestedEnd)")
+        }
+        precondition(!same(.init(frequency:"daily",endDate:at("2027-05-13T23:59:59Z"),firstWeekday:2),.init(frequency:"daily",endDate:at("2027-05-11T00:00:00+01:00"))),"Different last day accepted")
+        precondition(!same(.init(frequency:"daily",interval:2,endDate:at("2027-05-11T23:59:59Z")),.init(frequency:"daily",endDate:at("2027-05-11T00:00:00+01:00"))),"Different interval accepted")
+        precondition(!same(.init(frequency:"daily"),.init(frequency:"daily",endDate:at("2027-05-11T00:00:00+01:00"))),"Lost end condition accepted")
+        precondition(!same(.init(frequency:"daily",count:5),.init(frequency:"daily",count:6)),"Different count accepted")
+        precondition(!NativeRecurrence.sameSchedule(saved:[],requested:[.init(frequency:"daily")],firstOccurrence:examStart,floating:true,timeZone:london),"Missing rule accepted")
+        precondition(!same(.init(frequency:"weekly",firstWeekday:1),.init(frequency:"weekly",firstWeekday:2)),"Changed explicit week start accepted")
+        // Timed series: the end matches when it allows the same last occurrence at the event's time.
+        let lecture = at("2027-04-26T10:00:00+01:00")
+        precondition(same(.init(frequency:"daily",endDate:at("2027-05-11T23:59:59Z")),.init(frequency:"daily",endDate:at("2027-05-11T10:00:00+01:00")),first:lecture,floating:false),"Timed end normalisation rejected")
+        precondition(!same(.init(frequency:"daily",endDate:at("2027-05-11T23:59:59Z")),.init(frequency:"daily",endDate:at("2027-05-11T09:00:00+01:00")),first:lecture,floating:false),"Timed end that adds an occurrence accepted")
+        // Implicit values matching the first occurrence (26 April 2027 is a Monday).
+        precondition(same(.init(frequency:"weekly",weekdays:[.init(weekday:2)]),.init(frequency:"weekly")),"Implicit weekday rejected")
+        precondition(!same(.init(frequency:"weekly",weekdays:[.init(weekday:3)]),.init(frequency:"weekly")),"Different weekday accepted")
+        precondition(same(.init(frequency:"monthly",monthDays:[26]),.init(frequency:"monthly")),"Implicit month day rejected")
+        precondition(same(.init(frequency:"yearly",monthDays:[26],months:[4]),.init(frequency:"yearly")),"Implicit month rejected")
+        precondition(!same(.init(frequency:"yearly",months:[5]),.init(frequency:"yearly")),"Different month accepted")
         precondition(reminder == NativeEditDetails(kind:.reminder,itemID:"reminder",occurrenceID:"reminder",sourceID:"list",title:"Same title",notes:"",writable:true), "Reminder baseline fields are stable across fresh reads")
         print("PASS: edit identity, stale-field comparison foundation, read-only/recurrence rules, date validation, deterministic reminder baseline and inclusive all-day/DST boundaries")
     }

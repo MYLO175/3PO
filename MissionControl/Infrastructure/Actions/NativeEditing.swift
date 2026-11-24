@@ -206,6 +206,48 @@ struct NativeRecurrence: Codable, Equatable {
               positions.isEmpty || !(weekdays.isEmpty && monthDays.isEmpty && months.isEmpty && yearWeeks.isEmpty && yearDays.isEmpty) else { throw ActionFailure.message("These repeat options do not apply to the selected frequency.") }
     }
 }
+extension NativeRecurrence {
+    /// Whether rules read back after a save schedule the same occurrences as the requested rules.
+    /// Providers rewrite rules without changing what they schedule: Exchange stores the end as a
+    /// date (read back as 23:59:59 UTC that day) and adds a week start, and providers may fill in
+    /// the implicit weekday, month day or month of the first occurrence. So a week start the request
+    /// left unset is ignored, implicit values matching the first occurrence are accepted, and end
+    /// dates match when they allow the same last occurrence day. Everything else must be equal.
+    static func sameSchedule(saved: [NativeRecurrence], requested: [NativeRecurrence], firstOccurrence: Date, floating: Bool, timeZone: TimeZone) -> Bool {
+        guard saved.count == requested.count else { return false }
+        var calendar = Calendar(identifier:.gregorian); calendar.timeZone = timeZone
+        var utc = calendar; utc.timeZone = TimeZone(identifier:"UTC")!
+        func day(_ date: Date, _ in: Calendar) -> DateComponents { `in`.dateComponents([.year,.month,.day],from:date) }
+        // Days on which the last permitted occurrence can fall. A floating (all-day or date-only)
+        // occurrence has no instant, so its end date is read as a day in either local time or UTC.
+        func lastDays(_ end: Date) -> Set<DateComponents> {
+            if floating { return [day(end,calendar),day(end,utc)] }
+            let time = calendar.dateComponents([.hour,.minute,.second],from:firstOccurrence)
+            let endDay = calendar.startOfDay(for:end)
+            guard let occurrence = calendar.date(bySettingHour:time.hour ?? 0,minute:time.minute ?? 0,second:time.second ?? 0,of:endDay),
+                  let previous = calendar.date(byAdding:.day,value:-1,to:endDay) else { return [] }
+            return [day(occurrence <= end ? endDay : previous,calendar)]
+        }
+        let first = calendar.dateComponents([.weekday,.day,.month],from:firstOccurrence)
+        return zip(saved,requested).allSatisfy { saved, requested in
+            var value = saved
+            if requested.firstWeekday == 0 { value.firstWeekday = 0 }
+            if let savedEnd = saved.endDate, let requestedEnd = requested.endDate, !lastDays(savedEnd).isDisjoint(with:lastDays(requestedEnd)) { value.endDate = requestedEnd }
+            let unqualified = requested.weekdays.isEmpty && requested.monthDays.isEmpty && requested.months.isEmpty && requested.yearWeeks.isEmpty && requested.yearDays.isEmpty && requested.positions.isEmpty
+            if unqualified, value.frequency == requested.frequency {
+                switch requested.frequency {
+                case "weekly" where value.weekdays == [NativeRepeatDay(weekday:first.weekday ?? 0)]: value.weekdays = []
+                case "monthly" where value.monthDays == [first.day ?? 0]: value.monthDays = []
+                case "yearly" where value.months == [first.month ?? 0]:
+                    value.months = []
+                    if value.monthDays == [first.day ?? 0] { value.monthDays = [] }
+                default: break
+                }
+            }
+            return value == requested
+        }
+    }
+}
 enum NativeChangeScope: String, CaseIterable { case occurrence, futureEvents, reminderSeries }
 struct NativeTimeAlarm: Codable, Equatable {
     var absolute: Date?

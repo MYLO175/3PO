@@ -423,10 +423,13 @@ extension EventKitService {
             try verify(saved.alarms == expected.alarms,"time alerts")
         }
         if expected.availability != -1 { try verify(saved.availability == expected.availability,"availability") }
-        // Native providers may fill in implicit BYDAY/BYMONTH and first-weekday values.
+        // Providers rewrite rules without changing the schedule (Exchange stores the end as a
+        // date and adds a week start), so compare what the rules schedule, not their stored form.
         if baseline == nil || expected.recurrenceRules != baseline?.recurrenceRules {
             let native = try expected.recurrenceRules.map { NativeRecurrence(try $0.native()) }
-            try verify(saved.recurrenceRules == native,"repeat pattern")
+            let floating = expected.kind == .event ? expected.allDay : !expected.hasTime
+            let first = expected.kind == .event ? expected.start : (expected.due ?? expected.start)
+            try verify(NativeRecurrence.sameSchedule(saved:saved.recurrenceRules,requested:native,firstOccurrence:first,floating:floating,timeZone:TimeZone(identifier:expected.timeZoneID) ?? .current),"repeat pattern")
         }
     }
     func deleteItem(baseline: NativeEditDetails, scope: NativeChangeScope, valid: NativeWriteValidity? = nil, claim:NativeWriteClaim? = nil) async throws -> String {
