@@ -293,6 +293,47 @@ import Foundation
         let day = calendar.date(from:DateComponents(year:2026,month:10,day:25))!, next = calendar.date(byAdding:.day,value:1,to:day)!
         assert(PAToolProtocol.exclusiveAllDayEnd(next.addingTimeInterval(-1),calendar:calendar) == next)
         assert(PAToolProtocol.exclusiveAllDayEnd(next,calendar:calendar) == next)
+        try claudeShapedCalendarCreate()
         print("PASS: namespace schemas, natural human evidence, source/unknown/invalid tool refusal, completed-only calls, reasoning replay, duplicate call IDs, 25 progressing rounds/calls without work caps, duplicate/stalled-loop refusal, complete-round context pruning, input bound and DST all-day end")
     }
+}
+
+/// 30 November: a chat Calendar create through the Claude API failed as "Unknown or malformed PA tool",
+/// and the model, told never to repeat a possibly attempted save, gave up. Fictional event and IDs.
+func claudeShapedCalendarCreate() throws {
+    let definitions = try ClaudeCodeTranscript.definitions(PAToolProtocol.chatTools(PAToolProtocol.tools))
+    let human = "add evening with Sam doing a pottery class in Bristol to my calendar for 14th 7-11pm Dec"
+    func session(_ input: [String:Any]) throws -> PAFunctionCall {
+        let call = try ClaudeCodeTranscript.call(id: "toolu_cal", name: ClaudeCodeTranscript.toolPrefix + "change_calendar", input: input, tools: definitions)
+        return PAToolProtocol.withHumanAuthorization(call, human: human)
+    }
+    let base: [String:Any] = ["operation": "create", "destination": "calendar_1", "title": "Evening with Sam: pottery class in Bristol",
+                              "start": "2026-12-14T19:00:00+00:00", "end": "2026-12-14T23:00:00+00:00", "allDay": false]
+    // Claude leaves out the null fields; 3PO fills them.
+    let plain = try PAToolProtocol.arguments(try session(base))
+    assert(plain["options"] is NSNull && plain["authorization"] as? String == human)
+    // A time zone one level too high moves into options instead of failing the whole call.
+    var misplaced = base; misplaced["timeZone"] = "Europe/London"
+    let moved = try PAToolProtocol.arguments(try session(misplaced))
+    let options = moved["options"] as! [String:Any]
+    assert(options["timeZone"] as? String == "Europe/London" && options["recurrence"] is NSNull && moved["timeZone"] == nil)
+    // Beside options that already carry one, it is not guessed: the error names it so the model can correct the call.
+    var both = misplaced; both["options"] = ["timeZone": "Europe/Paris"]
+    do { _ = try PAToolProtocol.arguments(try session(both)); assertionFailure("a conflicting misplaced field must not be dropped") }
+    catch let failure as PAMalformedCall {
+        assert(failure.unexpected == ["timeZone"] && failure.missing.isEmpty)
+        assert(failure.localizedDescription == "The change_calendar call did not match the tool (unexpected field: timeZone); nothing executed.")
+    }
+    // A field with no home anywhere, a missing required field and a wrong type are each named.
+    var unknown = base; unknown["attendees"] = ["Sam"]
+    do { _ = try PAToolProtocol.arguments(try session(unknown)); assertionFailure() } catch let failure as PAMalformedCall { assert(failure.unexpected == ["attendees"]) }
+    var missing = base; missing.removeValue(forKey: "operation")
+    do { _ = try PAToolProtocol.arguments(try session(missing)); assertionFailure() } catch let failure as PAMalformedCall { assert(failure.missing == ["operation"]) }
+    var wrongType = base; wrongType["allDay"] = "false"
+    do { _ = try PAToolProtocol.arguments(try session(wrongType)); assertionFailure() }
+    catch let failure as PAMalformedCall { assert(failure.invalid == ["allDay"] && failure.localizedDescription.contains("invalid value for: allDay")) }
+    do { _ = try PAToolProtocol.arguments(.init(id: "x", name: "delete_everything", namespace: "pa", arguments: "{}")); assertionFailure() }
+    catch let failure as PAMalformedCall { assert(failure.tool == nil) }
+    assert(PAMalformedCall.guidance.contains("Call the same tool again") && !PAMalformedCall.guidance.contains("repeat a possibly attempted"))
+    print("PASS: Claude-shaped Calendar create (null fill, misplaced time zone, named field errors with correction guidance)")
 }

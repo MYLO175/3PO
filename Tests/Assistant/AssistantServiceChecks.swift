@@ -1088,6 +1088,29 @@ private final class ObservationCounter:@unchecked Sendable {
                 check(saved.first?.turns.last?.content == "Fictional creation completed","Recovered creation reply must survive reopening")
             }
         }
+        // 30 November: a call whose fields don't match its tool ran nothing. The model is told so and how to
+        // correct it; a corrected call of the same tool resolves the note, and an uncorrected one stays visible.
+        for corrected in [true,false] {
+            let p=FictionalInference(),c=FictionalContext()
+            settings.set(true,forKey:"assistantContextEnabled")
+            let value=service(p,try open("malformed-call-"+String(corrected)))
+            let bad=chatShaped(nativeCall("change_calendar",destination:destination.id)),good=chatShaped(nativeCall("change_calendar",destination:destination.id))
+            var attempt=0,writes=0
+            c.configure={session,_ in session.executeBody={call,session in
+                attempt += 1
+                if attempt == 1 {throw PAMalformedCall(tool:call.name,unexpected:["timeZone"])}
+                writes += 1;session.receipts.append("Fictional event saved and verified");return "{\"verified\":true}"
+            }}
+            p.replies=corrected ? [response([bad]),response([good]),final("Fictional event added")] : [response([bad]),final("Fictional event not added")]
+            check(value.send(runtime:c.runtime(),topicID:nil,prompt:"Add the fictional pottery evening"),"A malformed-call request starts")
+            await until{!value.busy}
+            let returned=p.inputs.count > 1 ? String(describing:p.inputs[1]) : ""
+            check(returned.contains("tool_arguments") && returned.contains("Call the same tool again") && !returned.contains("repeat a possibly attempted save"),"The model learns nothing ran and how to correct the call")
+            let turn=value.feed!.turns.last!
+            check(writes == (corrected ? 1 : 0) && value.error == nil,"Only the corrected call saves")
+            check(turn.unresolvedToolErrors?.isEmpty == corrected,"A corrected call clears the note; an uncorrected one stays under the reply (corrected: \(corrected))")
+            check(turn.toolErrors?.first?.contains("unexpected field: timeZone") == true && turn.contextCapture?.preparationNotes?.isEmpty == false,"The named field stays inspectable")
+        }
         // A changed context page no longer interrupts a request (2 Nov), so it is not listed.
         for interruption in ["Stop","account","permission","filters"] {
             let p=FictionalInference(),c=FictionalContext()

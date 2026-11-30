@@ -143,8 +143,23 @@ enum ClaudeCodeTranscript {
 
     /// Claude often omits keys whose value would be null; 3PO's exact key-set checks
     /// need them present. Only omitted keys the schema allows to be null are added.
+    /// A key Claude put one level too high (30 November: likely a Calendar `timeZone` beside `options`
+    /// rather than in it) moves into the one nested object that lists it, if that object doesn't set it already.
     static func fill(_ value: Any, schema: [String: Any]) -> Any {
         if var object = value as? [String: Any], let properties = schema["properties"] as? [String: [String: Any]] {
+            for key in object.keys.sorted() where properties[key] == nil {
+                let homes = properties.filter { ($0.value["properties"] as? [String: Any])?[key] != nil }
+                guard homes.count == 1, let home = homes.first?.key else { continue }
+                var nested: [String: Any]
+                switch object[home] {
+                case nil, is NSNull: nested = [:]
+                case let present as [String: Any]: nested = present
+                default: continue
+                }
+                guard nested[key] == nil else { continue }
+                nested[key] = object.removeValue(forKey: key)
+                object[home] = nested
+            }
             for (key, property) in properties {
                 if let present = object[key] { object[key] = fill(present, schema: property) }
                 else if nullable(property) { object[key] = NSNull() }
