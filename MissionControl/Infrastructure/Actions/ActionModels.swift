@@ -30,6 +30,23 @@ struct PACitationFailure: LocalizedError {
     var errorDescription: String? { "The tool did not cite your current message or the recent human request it continues. No change was attempted." }
     static let guidance = "Nothing was saved. Call the same tool again with authorization copied word for word from the human's message (or the recent human request it continues). Do not ask the human to repeat or approve their request."
 }
+/// A call whose fields don't match its tool (30 November). Nothing ran, so the model may send a
+/// corrected call in the same turn: the old generic "malformed" error gave it no reason and the
+/// "never repeat a possibly attempted save" guidance, so a Calendar create was abandoned.
+struct PAMalformedCall: LocalizedError {
+    var tool: String?
+    var missing: [String] = []
+    var unexpected: [String] = []
+    var invalid: [String] = []
+    var errorDescription: String? {
+        guard let tool else { return "Unknown PA tool; nothing executed." }
+        let parts = [("missing field", missing), ("unexpected field", unexpected), ("invalid value for", invalid)]
+            .filter { !$0.1.isEmpty }.map { $0.0 + ($0.1.count == 1 ? "" : "s") + ": " + $0.1.joined(separator: ", ") }
+        guard !parts.isEmpty else { return "The " + tool + " call was not a JSON object; nothing executed." }
+        return "The " + tool + " call did not match the tool (" + parts.joined(separator: "; ") + "); nothing executed."
+    }
+    static let guidance = "Nothing ran and nothing was saved. Call the same tool again with exactly its listed fields: null for any field you are not setting, nested values inside their listed object (for example a time zone, repeat or alert inside options), and each value in its listed type. Do not ask the human to repeat or approve their request."
+}
 /// A refused/failed intent check happens before the operation or its save receipt.
 struct PAIntentFailure: LocalizedError {
     enum Kind { case refused, unavailable }

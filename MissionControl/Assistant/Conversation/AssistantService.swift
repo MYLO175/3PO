@@ -818,6 +818,8 @@ import Observation
             var preparations:[String:[PAReadPrerequisite]]=[:]
             var projectPreparations:[(note:String,requirement:PAProjectPreparation)]=[]
             var nativePreparations:[(note:String,name:String,arguments:Data)]=[]
+            // Calls whose fields didn't match their tool: nothing ran, and a corrected call of the same tool resolves them.
+            var malformedCalls:[(note:String,name:String)]=[]
             func nativePreparationArguments(_ call:PAFunctionCall)->Data? {
                 guard ["change_calendar","change_reminder"].contains(call.name),var arguments=(try? JSONSerialization.jsonObject(with:Data(call.arguments.utf8))) as? [String:Any] else {return nil}
                 arguments.removeValue(forKey:"authorization")
@@ -917,6 +919,11 @@ import Observation
                                 }
                                 nativePreparations.removeAll{$0.name == call.name && $0.arguments == arguments}
                             }
+                            let corrected=malformedCalls.filter{$0.name == call.name}
+                            if !corrected.isEmpty,let c=allConversations.firstIndex(where:{$0.id == id}),let t=allConversations[c].turns.firstIndex(where:{$0.id == response.id}) {
+                                allConversations[c].turns[t].unresolvedToolErrors?.removeAll{note in corrected.contains{$0.note == note}}
+                                malformedCalls.removeAll{$0.name == call.name}
+                            }
                             let matching=projectPreparations.filter{$0.requirement.resolved(by:call,output:output)}
                             let recovered=matching.filter{$0.requirement.exactReferences || matching.count == 1}
                             if !recovered.isEmpty,let c=allConversations.firstIndex(where:{$0.id == id}),let t=allConversations[c].turns.firstIndex(where:{$0.id == response.id}) {
@@ -1006,6 +1013,11 @@ import Observation
                                     allConversations[c].turns[t].contextCapture?.preparationNotes=Array(notes.suffix(6))
                                 }
                                 if error is NativePreSaveFailure,let arguments=nativePreparationArguments(call) {nativePreparations.append((note,call.name,arguments))}
+                                if error is PAMalformedCall {
+                                    malformedCalls.append((note,call.name));malformedCalls=Array(malformedCalls.suffix(PAToolProtocol.maxStoredToolErrors))
+                                    var notes=allConversations[c].turns[t].contextCapture?.preparationNotes ?? [];notes.append(note)
+                                    allConversations[c].turns[t].contextCapture?.preparationNotes=Array(notes.suffix(6))
+                                }
                                 save()
                             }
                             if let failure=error as? PANativeActionUncertainty {
@@ -1021,13 +1033,14 @@ import Observation
                                 return .stopped
                             }
                             if ["save_memory","remember_context","change_memory","organise_memory"].contains(call.name) { session.memoryNotes.append(String(error.localizedDescription.prefix(500))) }
-                            let guidance=error is PACitationFailure ? PACitationFailure.guidance : error is NativePreSaveFailure ? "No native save was attempted. For stale or missing targets, read the exact current item and details before preparing a corrected operation. Preserve the requested destination and concrete fields; clarify unavailable essential fields. Retry only after fresh exact data resolves this preparation failure. Do not claim success, infer new authority, or repeat an unresolved operation." : error is PAReadPrerequisite ? PAReadPrerequisite.guidance : error is PAReadPreparationFailure ? PAReadPreparationFailure.guidance : (error as? PAIntentFailure) != nil ? PAIntentFailure.guidance : ["save_memory","remember_context"].contains(call.name)
+                            let guidance=error is PACitationFailure ? PACitationFailure.guidance : error is PAMalformedCall ? PAMalformedCall.guidance : error is NativePreSaveFailure ? "No native save was attempted. For stale or missing targets, read the exact current item and details before preparing a corrected operation. Preserve the requested destination and concrete fields; clarify unavailable essential fields. Retry only after fresh exact data resolves this preparation failure. Do not claim success, infer new authority, or repeat an unresolved operation." : error is PAReadPrerequisite ? PAReadPrerequisite.guidance : error is PAReadPreparationFailure ? PAReadPreparationFailure.guidance : (error as? PAIntentFailure) != nil ? PAIntentFailure.guidance : ["save_memory","remember_context"].contains(call.name)
                                 ? "Do not claim success. Omit unsupported links. Do not rephrase to bypass disabled, paused, suppressed or unavailable storage; report those limitations. Never repeat a possibly attempted storage save."
                                 : "Do not claim success or repeat a possibly attempted save. Clarify missing information if needed."
                             var failure:[String:Any] = ["error":error.localizedDescription,"verified":false,"instruction":guidance]
                             if error is PAIntentFailure { failure["stage"]="human_intent_check";failure["nativeSaveAttempted"]=false }
                             if error is PACitationFailure { failure["stage"]="authorization_quote";failure["nativeSaveAttempted"]=false }
                             if error is NativePreSaveFailure {failure["stage"]="native_preparation";failure["nativeSaveAttempted"]=false}
+                            if error is PAMalformedCall {failure["stage"]="tool_arguments";failure["nativeSaveAttempted"]=false}
                             if let requirement=error as? PAReadPrerequisite {failure["stage"]="read_prerequisite";failure["nativeSaveAttempted"]=false;failure["requiredRead"]=requirement.readTool}
                             if let preparation=error as? PAReadPreparationFailure {failure["stage"]="read_preparation";failure["nativeSaveAttempted"]=false;failure["requiredRead"]=preparation.readTool}
                             output = String(data:try JSONSerialization.data(withJSONObject:failure),encoding:.utf8)! }

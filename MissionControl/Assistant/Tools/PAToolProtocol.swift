@@ -135,11 +135,13 @@ enum PAToolProtocol {
     static func arguments(_ call: PAFunctionCall) throws -> [String:Any] {
         guard call.namespace == "pa", let definitions = tools.first?["tools"] as? [[String:Any]],
               let definition = definitions.first(where:{ $0["name"] as? String == call.name }),
-              let schema = definition["parameters"] as? [String:Any], let properties = schema["properties"] as? [String:[String:Any]],
-              let value = try JSONSerialization.jsonObject(with:Data(call.arguments.utf8)) as? [String:Any], Set(value.keys) == Set(properties.keys) else { throw ActionFailure.message("Unknown or malformed PA tool; nothing executed.") }
-        for (key,property) in properties {
-            guard schemaValue(value[key]!,property) else { throw ActionFailure.message("Invalid tool field: " + key) }
-        }
+              let schema = definition["parameters"] as? [String:Any], let properties = schema["properties"] as? [String:[String:Any]] else { throw PAMalformedCall(tool: nil) }
+        guard let value = (try? JSONSerialization.jsonObject(with:Data(call.arguments.utf8))) as? [String:Any] else { throw PAMalformedCall(tool: call.name) }
+        // Name what is wrong, so the model can correct the call (30 November).
+        let missing = Set(properties.keys).subtracting(value.keys).sorted(), unexpected = Set(value.keys).subtracting(properties.keys).sorted()
+        guard missing.isEmpty, unexpected.isEmpty else { throw PAMalformedCall(tool: call.name, missing: missing, unexpected: unexpected) }
+        let invalid = properties.keys.sorted().filter { !schemaValue(value[$0]!, properties[$0]!) }
+        guard invalid.isEmpty else { throw PAMalformedCall(tool: call.name, invalid: invalid) }
         if ["search_chat_history","read_chat_history"].contains(call.name) {
             let key = call.name == "search_chat_history" ? "query" : "id"
             guard let text = value[key] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
