@@ -16,25 +16,15 @@ struct NativeDateReview {
     var registration:String
     var date:Date
     var hasTime:Bool
-    var expectedModified:Date?
     var evidence:String
     var discoveryApproval:Data? = nil
     var expectedOccurrenceID:String? = nil
     var expectedSourceID:String? = nil
-    var expectedTitle:String? = nil
-    var expectedStart:Date? = nil
-    var expectedEnd:Date? = nil
-    var expectedDue:Date? = nil
-    var expectedHasTime:Bool? = nil
+    /// The proposal names its item by identity (occurrence and calendar or list). Edits made to that
+    /// item since the proposal (a renamed title, new notes, a sync) don't stop the approved date change.
     func applying(to item:NativeEditDetails) throws -> NativeEditDetails {
-        guard item.modified == expectedModified,
-              expectedOccurrenceID.map({$0 == item.occurrenceID}) ?? true,
-              expectedSourceID.map({$0 == item.sourceID}) ?? true,
-              expectedTitle.map({$0 == item.title}) ?? true,
-              expectedStart.map({$0 == item.start}) ?? true,
-              expectedEnd.map({$0 == item.end}) ?? true,
-              expectedHasTime.map({$0 == (item.kind == .event ? !item.allDay : item.hasTime)}) ?? true,
-              expectedOccurrenceID == nil || item.kind == .event || item.due == expectedDue else { throw ActionFailure.message("The Apple item changed. Check for a fresh proposal before approving it.") }
+        guard expectedOccurrenceID.map({$0 == item.occurrenceID}) ?? true,
+              expectedSourceID.map({$0 == item.sourceID}) ?? true else { throw ActionFailure.message("The Apple item this proposal is about is no longer there. Check for a fresh proposal before approving it.") }
         guard date.timeIntervalSinceReferenceDate.isFinite else { throw ActionFailure.message("The proposed date is invalid.") }
         var edited=item
         if item.kind == .event {
@@ -83,17 +73,28 @@ struct NativeCompletionSnapshot: Equatable {
     var completionDate: Date?
 }
 enum NativeCompletionRules {
+    /// The displayed reminder and the fresh read are the same reminder. Other fields may have changed
+    /// since the list was read (a sync, an edit on another device); the fresh read is what gets changed.
     static func validateDisplayed(_ expected: TaskItem, details: NativeEditDetails) throws {
-        guard details.kind == .reminder, details.itemID == expected.id,
-              details.sourceID == expected.listID,
-              (details.title.isEmpty ? "Untitled reminder" : details.title) == expected.title,
-              details.due == expected.due, details.hasTime == expected.hasTime,
-              details.recurring == expected.recurring, details.modified == expected.modified,
-              details.writable == expected.writable else { throw IntegrationError.missing }
+        guard details.kind == .reminder, details.itemID == expected.id else { throw IntegrationError.missing }
     }
+    /// Completing a repeating reminder completes its current date. If the series has already moved on
+    /// (it was ticked on another device), completing now would tick the next date instead.
+    static func validateCompletion(_ expected: TaskItem, details: NativeEditDetails) throws {
+        try validateDisplayed(expected, details: details)
+        guard !details.recurring || details.due == expected.due else { throw ActionFailure.message("This repeating reminder has already moved on to its next date, so nothing was completed. Read it again to complete that date.") }
+    }
+    /// Undo needs the same reminder still in the state the completion left it (and, for a repeating
+    /// reminder, the same detached completed copy). Unrelated edits made since then don't block it.
     static func validateUndo(saved: NativeCompletionSnapshot, current: NativeCompletionSnapshot,
                              detached: NativeCompletionSnapshot?, currentDetached: NativeCompletionSnapshot?) throws {
-        guard saved == current, detached == currentDetached else { throw IntegrationError.missing }
+        func same(_ a: NativeCompletionSnapshot, _ b: NativeCompletionSnapshot) -> Bool { a.details.kind == b.details.kind && a.details.itemID == b.details.itemID && a.completed == b.completed }
+        guard same(saved, current) else { throw IntegrationError.missing }
+        switch (detached, currentDetached) {
+        case (nil, nil): break
+        case let (expected?, actual?): guard same(expected, actual) else { throw IntegrationError.missing }
+        default: throw IntegrationError.missing
+        }
     }
 }
 struct NativeEventMoveProposal {
@@ -128,10 +129,36 @@ enum NativeEditRules {
         }
         return value
     }
+    /// Whether `current` is the item the human or the AI chose, and for an event the same occurrence.
+    /// Only identity counts: changes made since it was read (a sync, an edit to the repeating series,
+    /// deleting a sibling occurrence, which restamps the whole series) don't make it a different item.
+    static func sameItem(_ current: NativeEditDetails, as chosen: NativeEditDetails) -> Bool {
+        guard current.kind == chosen.kind else { return false }
+        if current.kind == .reminder { return current.itemID == chosen.itemID }
+        return current.occurrenceID == chosen.occurrenceID || current.itemID == chosen.itemID && current.start == chosen.start
+    }
+    /// The requested change applied to the item as it is now. Fields the request changed (where
+    /// `edited` differs from what was `read`) take the requested value; every other field keeps its
+    /// current value, so a change made elsewhere since the read is kept rather than overwritten.
+    static func merging(_ edited: NativeEditDetails, from read: NativeEditDetails, onto current: NativeEditDetails) -> NativeEditDetails {
+        var value = current
+        func take<T: Equatable>(_ field: WritableKeyPath<NativeEditDetails, T>) { if edited[keyPath: field] != read[keyPath: field] { value[keyPath: field] = edited[keyPath: field] } }
+        take(\.sourceID); take(\.title); take(\.notes); take(\.location); take(\.timeZoneID)
+        take(\.recurring); take(\.recurrenceRules); take(\.alarms); take(\.url); take(\.priority); take(\.availability)
+        // Dates move together: a new start keeps the end and all-day state it was chosen with.
+        if edited.start != read.start || edited.end != read.end || edited.allDay != read.allDay { value.start = edited.start; value.end = edited.end; value.allDay = edited.allDay }
+        if edited.due != read.due || edited.hasTime != read.hasTime { value.due = edited.due; value.hasTime = edited.hasTime }
+        return value
+    }
+    /// The Undo receipt for a saved edit reverts only what the edit changed, leaving changes made
+    /// elsewhere in place.
+    static func undo(read: NativeEditDetails, edited: NativeEditDetails, saved: NativeEditDetails) -> NativeEditUndo {
+        NativeEditUndo(original: merging(read, from: edited, onto: saved), saved: saved)
+    }
     static func moved(_ baseline: NativeEditDetails, proposal: NativeEventMoveProposal) throws -> NativeEditDetails {
         guard baseline.kind == .event, !baseline.allDay, baseline.canEdit,
               baseline.occurrenceID == proposal.occurrenceID, baseline.sourceID == proposal.sourceID,
-              baseline.start == proposal.originalStart, baseline.end == proposal.originalEnd else { throw IntegrationError.missing }
+              baseline.start == proposal.originalStart else { throw IntegrationError.missing }
         let edited = movingStart(baseline,to:proposal.start)
         try validate(edited,baseline:baseline); return edited
     }

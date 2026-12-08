@@ -377,7 +377,7 @@ import Foundation
             let kind: ActionKind = call.name == "change_calendar" ? (operation == "create" ? .createEvent : operation == "delete" ? .deleteEvent : .editEvent) : (operation == "create" ? .createReminder : operation == "complete" ? .completeReminder : operation == "delete" ? .deleteReminder : .editReminder)
             let draft = ActionDraft(kind:kind,target:text("target"),destination:text("destination"),title:text("title"),due:text("due"),hasTime:args["hasTime"] as? Bool,start:text("start"),end:text("end"),allDay:args["allDay"] as? Bool,scope:text("scope"),notes:text("notes"),location:text("location"),options:try (args["options"] as? [String:Any]).map { try json($0) })
             try ActionRules.validate(draft)
-            let result = try await model.assistantActions.performTool(draft,human:human,authorization:text("authorization"),turnID:externalInvocationID ?? turnID,model:model,calendar:calendar,reminders:reminders,expectedDetails:draft.target.flatMap {itemDetails[$0]},valid:valid,authority:externalInvocationID == nil ? .conversation : .externalMCPHost)
+            let result = try await model.assistantActions.performTool(draft,human:human,authorization:text("authorization"),turnID:externalInvocationID ?? turnID,model:model,calendar:calendar,reminders:reminders,valid:valid,authority:externalInvocationID == nil ? .conversation : .externalMCPHost)
             receipts.append(result)
             // A subsequent edit must read the new version, never reuse the old snapshot.
             if let target = draft.target { itemDetails.removeValue(forKey:target); calendar.events.removeAll { $0.id == target }; reminders.reminders.removeAll { $0.id == target } }

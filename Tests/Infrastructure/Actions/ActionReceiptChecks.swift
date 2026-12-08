@@ -8,7 +8,7 @@ import SwiftData
     var afterPreSaveFailure: (() -> Void)?
     var afterApply: (() -> Void)?
     var resultUndoToken: String?
-    func applyTool(_ draft: ActionDraft, reminder: TaskItem?, event: AgendaEvent?, marker: String, allowedCalendars: Set<String>, allowedLists: Set<String>, expectedDetails: NativeEditDetails?, valid: NativeWriteValidity?) async throws -> ActionResult {
+    func applyTool(_ draft: ActionDraft, reminder: TaskItem?, event: AgendaEvent?, marker: String, allowedCalendars: Set<String>, allowedLists: Set<String>, valid: NativeWriteValidity?) async throws -> ActionResult {
         attempts += 1
         if failBeforeSave { afterPreSaveFailure?(); throw NativePreSaveFailure(message:"Fictional target changed before saving") }
         if fail { throw ActionFailure.message("Fictional uncertain native outcome") }

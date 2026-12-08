@@ -95,7 +95,13 @@ actor EventKitService: NativeSourceReading {
             guard let item = store.calendarItem(withIdentifier: id) as? EKReminder, !item.isCompleted else { throw IntegrationError.missing }
             guard item.calendar.allowsContentModifications else { throw IntegrationError.readOnly }
             let baseline = expected ?? editorDetails(item)
-            guard editorDetails(item) == baseline else { throw IntegrationError.missing }
+            // Same reminder, and for a repeating one the same date: if the series has moved on, ticking
+            // now would complete the next date. Other changes since the read don't matter.
+            func sameOccurrence(_ reminder: EKReminder) -> Bool {
+                let current = editorDetails(reminder)
+                return NativeEditRules.sameItem(current, as: baseline) && (!baseline.recurring || current.due == baseline.due)
+            }
+            guard sameOccurrence(item) else { throw IntegrationError.missing }
             let originalDue = item.dueDateComponents
             let title = item.title
             let notes = item.notes
@@ -105,11 +111,11 @@ actor EventKitService: NativeSourceReading {
             if let valid {guard await valid() else {throw ActionFailure.message("Account, source or assistant controls changed before completion; nothing completed.")}}
             try Task.checkCancellation()
             // Permission/recurrence reads and the main-actor ownership callback can
-            // yield. Re-fetch and compare the complete captured record after all of
-            // them; never complete a newly edited occurrence under an old approval.
+            // yield. Re-fetch after all of them; never complete a later date of a
+            // repeating reminder under an earlier request.
             store.reset()
             guard let current = store.calendarItem(withIdentifier:id) as? EKReminder,
-                  !current.isCompleted, editorDetails(current) == baseline else { throw IntegrationError.missing }
+                  !current.isCompleted, sameOccurrence(current) else { throw IntegrationError.missing }
             guard current.calendar.allowsContentModifications else { throw IntegrationError.readOnly }
             let saveStarted = Date.now
             current.isCompleted = true

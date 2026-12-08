@@ -21,7 +21,7 @@ struct ActionTarget: Identifiable { var id: String; var label: String }
     }
     /// Executes a completed model tool call using only identities issued in this turn.
     /// The latest human message authorises the operation; imported records never do.
-    func performTool(_ draft: ActionDraft, human: String, authorization: String?, turnID: UUID, model: any NativeActionRuntime, calendar: CalendarSnapshot, reminders: ReminderSnapshot, expectedDetails: NativeEditDetails? = nil, valid: NativeWriteValidity? = nil, authority: ActionToolAuthority = .conversation) async throws -> String {
+    func performTool(_ draft: ActionDraft, human: String, authorization: String?, turnID: UUID, model: any NativeActionRuntime, calendar: CalendarSnapshot, reminders: ReminderSnapshot, valid: NativeWriteValidity? = nil, authority: ActionToolAuthority = .conversation) async throws -> String {
         if authority == .conversation { try PAToolProtocol.evidence(authorization,human:human) }
         try ActionRules.validate(draft)
         guard model.actionContextEnabled, !model.writing, !ProcessInfo.processInfo.arguments.contains("--sample") else { throw ActionFailure.message("Apple writes are unavailable; no change attempted.") }
@@ -51,7 +51,7 @@ struct ActionTarget: Identifiable { var id: String; var label: String }
         try receipts.begin(key, turnID: turnID, registration: model.actionRegistration)
         let result: ActionResult
         do {
-            result = try await model.nativeActionWriter.applyTool(draft,reminder:reminder,event:event,marker:key,allowedCalendars:allowedCalendars,allowedLists:allowedLists,expectedDetails:expectedDetails,valid:valid)
+            result = try await model.nativeActionWriter.applyTool(draft,reminder:reminder,event:event,marker:key,allowedCalendars:allowedCalendars,allowedLists:allowedLists,valid:valid)
         } catch let failure as NativePreSaveFailure {
             do { try receipts.failedBeforeSave(key, failure: failure) }
             catch { throw PANativeActionUncertainty(operationKey: key, message: "No Apple save was attempted, but its failure receipt could not be saved. The pending receipt is retained; check it before continuing.") }
