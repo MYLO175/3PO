@@ -216,4 +216,8 @@ struct AssistantTurnOutcome {
     var confirmedActions:Int = 0
     var unconfirmedActions:Int = 0
     var attemptedTools:[String] = []
+    /// The question asked through ask_clarification, when the turn ended waiting on one.
+    var question:String? = nil
+    /// conversation, review or setup (`capture.requestMode`); only conversation turns notify.
+    var mode:String = "conversation"
 }

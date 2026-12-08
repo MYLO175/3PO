@@ -32,10 +32,20 @@ struct ReviewFocusRequest: Identifiable, Equatable {
     @ObservationIgnored private var openWindow: OpenWindowAction?
     @ObservationIgnored private var activeObserver: NSObjectProtocol?
     @ObservationIgnored private var badgeStarted = false
+    /// Chat notifications posted or waiting to post this run, by reply turn. Never saved.
+    @ObservationIgnored private var chatAlerts: [UUID: ChatAlert] = [:]
+    @ObservationIgnored private var chatPostingAllowed = false
+    /// Whether the human can see a reply right now. The quick-ask lab points these at its own pill.
+    @ObservationIgnored var pillVisible: () -> Bool = { QuickAskController.shared.visible }
+    @ObservationIgnored var appActive: () -> Bool = { NSApp.isActive }
     #if DEBUG
     /// `--lab-notifications`: a fictional Review count for the Dock and a fictional card lookup.
     var labCount: Int?
     @ObservationIgnored var labCardLookup: ((ReviewNotificationTarget) -> String?)?
+    /// Lab snapshot runs record what would be posted or withdrawn instead of asking macOS.
+    @ObservationIgnored var labChatLog: ((String) -> Void)?
+    /// `--lab-chat-attention` reminds sooner, so closing the pill on a question is quick to try.
+    var labReminderDelay: TimeInterval?
     #endif
 
     private init() {
@@ -47,6 +57,7 @@ struct ReviewFocusRequest: Identifiable, Equatable {
         self.model = model
         let arguments = ProcessInfo.processInfo.arguments
         guard !arguments.contains(where: { $0.hasPrefix("--validate") || $0.hasPrefix("--evaluation") || $0.hasPrefix("--render") || $0 == "--snapshot" }) else { return }
+        chatPostingAllowed = true
         DispatchQueue.main.async { [self] in
             guard !badgeStarted else { return }
             badgeStarted = true
@@ -123,6 +134,93 @@ struct ReviewFocusRequest: Identifiable, Equatable {
         #endif
         guard let model, !model.storageOwnershipBlocked else { return 0 }
         return model.reviewInboxPendingCount
+    }
+
+    // MARK: Chat requests that need you
+
+    private struct ChatAlert { var conversation: UUID; var fires: Date? }
+
+    var chatNotificationsEnabled: Bool { UserDefaults.standard.object(forKey: ChatAttentionRules.defaultsKey) as? Bool ?? true }
+
+    /// A chat reply finished. One that asks a question, failed, only partly happened or couldn't be
+    /// confirmed notifies at once when the human can't see it (pill closed, 3PO not in front).
+    func chatFinished(_ outcome: AssistantTurnOutcome) {
+        let kind = ChatAttentionRules.kind(phase: outcome.phase, mode: outcome.mode)
+        guard ChatAttentionRules.notifiesOnFinish(kind, enabled: chatNotificationsEnabled, pillVisible: pillVisible(), appActive: appActive()), let kind,
+              chatAlerts[outcome.responseTurnID] == nil else { return }
+        let target = ChatAttentionTarget(registration: outcome.registration, conversationID: outcome.conversationID, humanTurnID: outcome.humanTurnID, responseTurnID: outcome.responseTurnID)
+        postChat(ChatAttentionRules.content(kind, target: target, question: outcome.question, reply: outcome.message, errors: outcome.errors), target: target, delay: nil)
+    }
+
+    /// The pill closed. If its last reply is a question nobody has answered, remind shortly afterwards.
+    func quickAskHidden(since: Date) {
+        guard chatNotificationsEnabled, let model, !model.assistant.busy, let feed = model.assistant.feed, feed.accountID == model.inference.activeID else { return }
+        let turns = feed.turns.map { ChatAttentionTurn(id: $0.id, role: $0.role, created: $0.created, content: $0.content, choices: $0.choices ?? []) }
+        guard let (human, response) = ChatAttentionRules.unansweredQuestion(turns, since: since), chatAlerts[response.id] == nil else { return }
+        let target = ChatAttentionTarget(registration: feed.accountID, conversationID: feed.id, humanTurnID: human.id, responseTurnID: response.id)
+        var delay = ChatAttentionRules.questionReminderDelay
+        #if DEBUG
+        if let labReminderDelay { delay = labReminderDelay }
+        #endif
+        postChat(ChatAttentionRules.content(.question, target: target, question: nil, reply: response.content, errors: []), target: target, delay: delay)
+    }
+
+    /// The pill opened again: the human can see the question, so a reminder not yet shown is withdrawn.
+    func quickAskShown() {
+        let now = Date.now
+        let waiting = chatAlerts.filter { ($0.value.fires ?? .distantPast) > now }.map(\.key)
+        guard !waiting.isEmpty else { return }
+        for id in waiting { chatAlerts[id] = nil }
+        withdrawChat(waiting, delivered: false)
+    }
+
+    /// The human sent a message in this conversation, so its earlier chat notifications are out of date.
+    func chatStarted(_ outcome: AssistantTurnOutcome) {
+        let stale = chatAlerts.filter { $0.value.conversation == outcome.conversationID }.map(\.key)
+        guard !stale.isEmpty else { return }
+        for id in stale { chatAlerts[id] = nil }
+        withdrawChat(stale, delivered: true)
+    }
+
+    /// Opens the pill on the exchange the notification is about, or the dashboard chat when the pill
+    /// can't show it. Navigation only: nothing is sent, read or approved.
+    func openChat(_ target: ChatAttentionTarget) {
+        guard let model else { return }
+        let assistant = model.assistant
+        if target.registration == model.inference.activeID, let feed = assistant.feed, feed.id == target.conversationID,
+           let created = feed.turns.first(where: { $0.id == target.humanTurnID })?.created,
+           QuickAskController.shared.show(since: created) { return }
+        NSApp.activate()
+        if let openWindow { openWindow(id: "dashboard") }
+        else { NSApp.windows.first { $0.canBecomeMain && !$0.isFloatingPanel }?.makeKeyAndOrderFront(nil) }
+        model.openAssistantComposer()
+    }
+
+    /// Posts only after macOS has allowed it; never asks for permission itself.
+    private func postChat(_ value: ReviewNotificationContent, target: ChatAttentionTarget, delay: TimeInterval?) {
+        chatAlerts[target.responseTurnID] = .init(conversation: target.conversationID, fires: delay.map { Date.now.addingTimeInterval($0) })
+        #if DEBUG
+        if let labChatLog { labChatLog("post \(delay.map { "in \(Int($0)) s" } ?? "now"): \(value.title) | \(value.body)"); return }
+        #endif
+        guard chatPostingAllowed else { return }
+        let identifier = ChatAttentionRules.identifier(target.responseTurnID)
+        Task {
+            await refreshAuthorization()
+            guard allowed else { return }
+            let trigger = delay.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0), repeats: false) }
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: UNMutableNotificationContent(value), trigger: trigger))
+        }
+    }
+
+    private func withdrawChat(_ responses: [UUID], delivered: Bool) {
+        #if DEBUG
+        if let labChatLog { labChatLog("withdraw \(responses.count) \(delivered ? "posted or waiting" : "waiting")"); return }
+        #endif
+        guard chatPostingAllowed else { return }
+        let identifiers = responses.map(ChatAttentionRules.identifier)
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        if delivered { center.removeDeliveredNotifications(withIdentifiers: identifiers) }
     }
 
     // MARK: Clicks
@@ -205,6 +303,7 @@ struct NotificationWindowCommands: Commands {
 struct NotificationSettingsRows: View {
     @Bindable var model: DashboardModel
     @Bindable private var coordinator = NotificationCoordinator.shared
+    @AppStorage(ChatAttentionRules.defaultsKey) private var chatAlerts = true
 
     private var state: (text: String, symbol: String, colour: Color) {
         switch coordinator.authorization {
@@ -215,19 +314,32 @@ struct NotificationSettingsRows: View {
         }
     }
 
+    private var anyOn: Bool { model.heartbeat.notificationsEnabled || chatAlerts }
+
     var body: some View {
         Group {
             Toggle(isOn: Binding(get: { model.heartbeat.notificationsEnabled }, set: { coordinator.setNotifications($0, model: model) })) {
                 Text("Notify when review items are ready")
                 Label(state.text, systemImage: state.symbol).foregroundStyle(state.colour)
             }
-            if model.heartbeat.notificationsEnabled, coordinator.authorization == .denied || (coordinator.allowed && coordinator.bannersOff) {
+            Toggle(isOn: Binding(get: { chatAlerts }, set: { on in
+                chatAlerts = on
+                guard on else { return }
+                Task {
+                    if coordinator.authorization == nil { await coordinator.refreshAuthorization() }
+                    if coordinator.authorization == .notDetermined { coordinator.requestPermission() }
+                }
+            })) {
+                Text("Notify when chat needs your answer or couldn’t finish")
+                Text("Only when you can’t see the reply, for example after closing quick ask.")
+            }
+            if anyOn, coordinator.authorization == .denied || (coordinator.allowed && coordinator.bannersOff) {
                 HStack {
                     Text("Notifications are switched off for 3PO in macOS.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Open Notifications Settings…") { coordinator.openSystemSettings() }.controlSize(.small)
                 }
-            } else if model.heartbeat.notificationsEnabled, coordinator.authorization == .notDetermined {
+            } else if anyOn, coordinator.authorization == .notDetermined {
                 HStack {
                     Text("macOS will ask once whether 3PO may notify you.").font(.caption).foregroundStyle(.secondary)
                     Spacer()

@@ -7,13 +7,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
     }
-    /// A click opens 3PO on the exact Review card (or just Review if it has gone). No AI, source read or approval.
+    /// A click opens 3PO on the exact Review card (or just Review if it has gone), or a chat
+    /// notification's exchange in the quick-ask pill. No AI, source read or approval.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        let target = ReviewNotificationRules.target(from: response.notification.request.content.userInfo)
+        let info = response.notification.request.content.userInfo
+        let chat = ChatAttentionRules.target(from: info)
+        let target = chat == nil ? ReviewNotificationRules.target(from: info) : nil
         let opened = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         completionHandler()
         guard opened else { return }
-        Task { @MainActor in NotificationCoordinator.shared.open(target) }
+        Task { @MainActor in
+            if let chat { NotificationCoordinator.shared.openChat(chat) } else { NotificationCoordinator.shared.open(target) }
+        }
     }
     private var appearanceObserver: NSObjectProtocol?
     /// Light, Dark or System for the whole app, set through AppKit. SwiftUI's preferredColorScheme on each

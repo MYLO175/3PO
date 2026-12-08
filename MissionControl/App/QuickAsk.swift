@@ -69,10 +69,12 @@ import Carbon.HIToolbox
         if panel?.isVisible == true { hide() } else { show() }
     }
 
-    func show() {
-        guard let model, !model.storageOwnershipBlocked else { return }
+    /// `start` shows the messages from that moment, as a chat notification's click does for the
+    /// exchange it is about. False when the pill isn't set up (previews, a validation run).
+    @discardableResult func show(since start: Date? = nil) -> Bool {
+        guard let model, !model.storageOwnershipBlocked else { return false }
         let now = Date()
-        since = QuickAskRules.since(previous: since, hiddenAt: hiddenAt, now: now)
+        since = start ?? QuickAskRules.since(previous: since, hiddenAt: hiddenAt, now: now)
         let panel = self.panel ?? makePanel(model)
         if !panel.isVisible {
             let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
@@ -82,6 +84,8 @@ import Carbon.HIToolbox
         }
         panel.makeKeyAndOrderFront(nil)
         watchForClicksElsewhere()
+        NotificationCoordinator.shared.quickAskShown()
+        return true
     }
 
     func hide() {
@@ -91,6 +95,8 @@ import Carbon.HIToolbox
         hiding = true; defer { hiding = false }
         panel.orderOut(nil)
         hiddenAt = .now
+        // A question left unanswered here would otherwise go unnoticed (8 December).
+        NotificationCoordinator.shared.quickAskHidden(since: since)
     }
     @ObservationIgnored private var hiding = false
 
