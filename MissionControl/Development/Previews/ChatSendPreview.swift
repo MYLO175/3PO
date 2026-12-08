@@ -20,11 +20,33 @@ import AppKit
     static let quickReply = "Done. I moved the fictional design studio to Friday at 10:00 and kept lunch with Alex at 13:00.\n\nThis is a preview, so nothing in your calendar changed."
     static let longReply = Array(repeating: "Here is a fictional reply. Tomorrow starts with the design studio at 10:00 in Room 2.14, then lunch with Alex at 13:00. The parcel still needs collecting before 17:30.", count: 5).joined(separator: "\n\n")
     private var rounds = 0
+    /// `--lab-chat-attention`: a request containing "what time" is answered with a question with
+    /// answer buttons, and one containing "(fail)" fails before anything changes. Others answer normally.
+    private func attentionCase(_ input: [[String: Any]]) -> String? {
+        guard ProcessInfo.processInfo.arguments.contains("--lab-chat-attention"),
+              let last = input.last(where: { $0["role"] as? String == "user" }),
+              let data = try? JSONSerialization.data(withJSONObject: last), let text = String(data: data, encoding: .utf8)?.lowercased() else { return nil }
+        if text.contains("(fail)") { return "fail" }
+        if text.contains("what time") { return "question" }
+        return nil
+    }
     func streamResponse(input: [[String: String]], instructions: String, model: String?, effort: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> String {
         throw ActionFailure.message("The chat-send preview only answers chat requests.")
     }
     func toolResponse(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, purpose: AIRequestPurpose, onDelta: @escaping (String) -> Void) async throws -> PAResponse {
         rounds += 1
+        switch attentionCase(input) {
+        case "fail"?:
+            // Long enough to close the pill (Escape) before it fails, as if the human had moved on.
+            try await Task.sleep(for: .seconds(3))
+            throw ActionFailure.message("Fictional failure: the calendar didn’t respond, so Trial event wasn’t added. Nothing changed.")
+        case "question"?:
+            try await Task.sleep(for: .milliseconds(400))
+            let call = PAFunctionCall(id: "fictional-question-\(rounds)", name: "ask_clarification", namespace: "pa",
+                                      arguments: "{\"question\":\"What time should the fictional lab meeting start?\",\"options\":[\"10:00\",\"14:00\",\"All day\"]}")
+            return .init(text: "", output: [["type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments]], calls: [call])
+        default: break
+        }
         if rounds.isMultiple(of: 2) == false {
             for word in ["Let", " me", " check."] { try await Task.sleep(for: .milliseconds(150)); onDelta(word) }
             let call = PAFunctionCall(id: "fictional-read-memory-\(rounds)", name: "read_memory", namespace: "pa", arguments: "{\"query\":\"tomorrow\"}")
@@ -63,6 +85,14 @@ struct ChatSendPreview: View {
     @MainActor private static var prepared = false
     @MainActor static func prepare(_ model: DashboardModel) {
         guard !prepared else { return }; prepared = true
+        if ProcessInfo.processInfo.arguments.contains("--lab-chat-attention") {
+            NotificationCoordinator.shared.labReminderDelay = 10
+            // The installed 3PO already holds ⌥⇧Space, so the preview's pill starts on ⌃⌥Space
+            // (its own preferences; change it in the preview's Settings → Chat).
+            if UserDefaults.standard.string(forKey: QuickAskShortcut.key) == nil {
+                UserDefaults.standard.set(QuickAskShortcut.controlOptionSpace.rawValue, forKey: QuickAskShortcut.key)
+            }
+        }
         let inference = ChatSendPreviewInference()
         model.inference.useChatGPTForFictionalEvaluation()
         model.chatGPT.activeID = inference.activeID

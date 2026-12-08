@@ -4,6 +4,11 @@ import Foundation
         let definitions = PAToolProtocol.tools[0]["tools"] as! [[String:Any]]
         assert(PAToolProtocol.tools[0]["type"] as? String == "namespace")
         assert(Set(definitions.compactMap { $0["name"] as? String }).count == definitions.count)
+        // Choose rather than ask (8 December): small undoable details are chosen and stated; questions go through the tool.
+        func toolText(_ name: String) -> String { definitions.first { $0["name"] as? String == name }?["description"] as? String ?? "" }
+        precondition(!toolText("change_calendar").contains("Never guess missing start/duration"), "Calendar creates no longer stop for a missing time")
+        precondition(toolText("change_calendar").contains("all-day") && toolText("ask_clarification").contains("rather than a plain-text question"))
+        precondition(PAToolProtocol.chooseRatherThanAsk.contains("ask_clarification") && PAToolProtocol.chooseRatherThanAsk.contains("all-day event"))
         for name in ["read_memory","read_life_notebook"] {
             for query:Any in ["Cambridge Engineering",NSNull()] {
                 _=try PAToolProtocol.arguments(.init(id:UUID().uuidString,name:name,namespace:"pa",arguments:String(data:try JSONSerialization.data(withJSONObject:["query":query]),encoding:.utf8)!))

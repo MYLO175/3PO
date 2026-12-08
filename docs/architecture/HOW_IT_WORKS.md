@@ -1,5 +1,10 @@
 # How 3PO works: detailed reference
 
+## 8 December: chat asks less, and tells you when it needs you
+
+- **Choosing instead of asking.** When a request leaves out a small detail that is easy to change afterwards, chat chooses it and says what it chose, rather than stopping to ask. With no time, an event is all-day on that day and a reminder is due that day with no time; a start with no end gets an hour; no destination means your default calendar or list. Your own instructions win where they cover it. Chat still asks before deleting, before changing a whole repeating series, when two or more items could be meant, and when an essential detail can't reasonably be chosen (an appointment with no date at all). When it does ask, it always uses its question with answer buttons, so 3PO knows it is waiting.
+- **Notifications for chat.** If a chat request ends waiting for your answer, fails, only partly happens or makes a change 3PO couldn't confirm, and you can't see the reply (the quick ask pill is closed and 3PO isn't the app in front), you get one macOS notification with the question or the reply's own explanation. Closing the quick ask pill on a question nobody answered reminds you a minute later, unless you reopen the pill or send something first. Clicking a notification opens the pill on that exchange. Sending your next message clears that conversation's earlier chat notifications. Successful requests stay silent, so no notification means it worked. The switch is **Notify when chat needs your answer or couldn't finish** in Settings → General, on unless you turn it off; macOS permission is still only asked for when you turn a notification switch on.
+
 ## 16 November: a clearer Settings window
 
 Settings groups its pages by what lives there, each with a coloured icon and a line at the top saying what the page is for:

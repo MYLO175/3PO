@@ -67,6 +67,67 @@ import Foundation
         precondition(rules.route(rules.target(from: rules.brief(day: "d", registration: "a", prose: "x").userInfo), activeRegistration: "a", cardID: lookup) == .openDashboard)
         precondition(rules.route(nil, activeRegistration: "a", cardID: lookup) == .ignore)
 
+        chatAttention()
         print("PASS review notifications: card title, sender · explanation, alias-free prose, length limits, thread, exact record/account userInfo and click routing; fictional values only.")
+    }
+
+    /// Chat notifications (8 December): only ordinary chat that needs the human, only when they can't see it.
+    static func chatAttention() {
+        let chat = ChatAttentionRules.self
+        // Which outcomes count: questions, failures, partial work and unconfirmed saves in ordinary chat.
+        precondition(chat.kind(phase: "needsAnswer", mode: "conversation") == .question)
+        precondition(chat.kind(phase: "failed", mode: "conversation") == .failed)
+        precondition(chat.kind(phase: "partial", mode: "conversation") == .partial)
+        precondition(chat.kind(phase: "uncertain", mode: "conversation") == .uncertain)
+        precondition(chat.kind(phase: "completed", mode: "conversation") == nil, "Success stays silent")
+        precondition(chat.kind(phase: "stopped", mode: "conversation") == nil, "A stop the human caused stays silent")
+        precondition(chat.kind(phase: "failed", mode: "review") == nil && chat.kind(phase: "needsAnswer", mode: "setup") == nil, "Review and setup have their own places")
+
+        // Only when the reply can't be seen, and only with the switch on.
+        precondition(chat.notifiesOnFinish(.failed, enabled: true, pillVisible: false, appActive: false))
+        precondition(!chat.notifiesOnFinish(.failed, enabled: true, pillVisible: true, appActive: false), "The pill shows it")
+        precondition(!chat.notifiesOnFinish(.question, enabled: true, pillVisible: false, appActive: true), "3PO in front shows it")
+        precondition(!chat.notifiesOnFinish(.question, enabled: false, pillVisible: false, appActive: false))
+        precondition(!chat.notifiesOnFinish(nil, enabled: true, pillVisible: false, appActive: false))
+
+        // Text: the question itself, or the reply's own explanation, as plain words on one line.
+        let target = ChatAttentionTarget(registration: "account-a", conversationID: UUID(), humanTurnID: UUID(), responseTurnID: UUID())
+        let asked = chat.content(.question, target: target, question: "What time should **Lab meeting** start?", reply: "Created reminder.\n\nWhat time should **Lab meeting** start?", errors: [])
+        precondition(asked.title == "Waiting for your answer" && asked.body == "What time should Lab meeting start?", asked.body)
+        precondition(asked.threadIdentifier == chat.thread)
+        let fromReply = chat.content(.question, target: target, question: nil, reply: "Saved the first one.\n\nWhich `calendar_4` copy should I move?", errors: [])
+        precondition(fromReply.body == "Which Calendar event copy should I move?", fromReply.body)
+        let failed = chat.content(.failed, target: target, question: nil, reply: "I couldn't add **Trial event**:\n- the calendar is read-only", errors: ["raw error"])
+        precondition(failed.title == "Couldn’t finish your request" && failed.body == "I couldn't add Trial event: the calendar is read-only", failed.body)
+        precondition(chat.content(.failed, target: target, question: nil, reply: "  ", errors: ["", "Provider unavailable"]).body == "Provider unavailable")
+        precondition(chat.content(.partial, target: target, question: nil, reply: "", errors: []).body == "Open 3PO to see what happened.")
+        precondition(chat.content(.uncertain, target: target, question: nil, reply: "", errors: []).title == "A change needs checking")
+        let long = chat.content(.failed, target: target, question: nil, reply: String(repeating: "word ", count: 80), errors: [])
+        precondition(long.body.count <= chat.bodyLimit && long.body.hasSuffix("…"))
+        precondition(!chat.plain("## Heading\n> quote\n- [ ] item `code` __bold__").contains(where: { "#>`_*".contains($0) }), chat.plain("## Heading\n> quote\n- [ ] item `code` __bold__"))
+
+        // userInfo carries the exact exchange and account, reads back, and never parses as a Review target.
+        let info: [AnyHashable: Any] = asked.userInfo
+        precondition(chat.target(from: info) == target)
+        precondition(ReviewNotificationRules.target(from: info) == nil, "A chat notification never routes to Review")
+        precondition(chat.target(from: ReviewNotificationRules.question(recordID: "q", registration: "a", question: "x").userInfo) == nil)
+        var broken = asked.userInfo; broken[chat.responseKey] = "not-a-uuid"
+        precondition(chat.target(from: broken) == nil)
+        precondition(chat.identifier(target.responseTurnID) == chat.identifierPrefix + target.responseTurnID.uuidString)
+
+        // Closing the pill: its last message asked with answer buttons and nothing was sent since.
+        let opened = Date(timeIntervalSince1970: 1_000)
+        func turn(_ role: String, _ at: Double, choices: [String] = []) -> ChatAttentionTurn {
+            .init(id: UUID(), role: role, created: Date(timeIntervalSince1970: at), content: role == "user" ? "Add a lab meeting" : "What time?", choices: choices)
+        }
+        let human = turn("user", 1_001), question = turn("assistant", 1_002, choices: ["10:00", "14:00"])
+        let found = chat.unansweredQuestion([turn("user", 900), turn("assistant", 901, choices: ["Old"]), human, question], since: opened)
+        precondition(found?.human == human && found?.response == question)
+        precondition(chat.unansweredQuestion([human, question, turn("user", 1_003)], since: opened) == nil, "Answered")
+        precondition(chat.unansweredQuestion([human, turn("assistant", 1_002)], since: opened) == nil, "A reply without answer buttons isn't waiting")
+        precondition(chat.unansweredQuestion([turn("user", 900), turn("assistant", 901, choices: ["Old"])], since: opened) == nil, "Earlier than this opening of the pill")
+        precondition(chat.unansweredQuestion([], since: opened) == nil)
+        precondition(chat.questionReminderDelay >= 30, "Closing the pill on purpose doesn't buzz at once")
+        print("PASS chat attention: question/failure/partial/uncertain only in ordinary chat, only when unseen, plain one-line text, exact exchange userInfo and pill-close detection; fictional values only.")
     }
 }
