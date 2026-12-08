@@ -1001,10 +1001,11 @@ struct CalendarRemovalReviewSession:Identifiable {
               value.registration == proposal.registration else {throw LifeWorkspaceFailure.message("Another operation or account change is in progress. Your draft is kept.")}
         guard additionalValidity?() ?? true else {throw LifeWorkspaceFailure.message("This request stopped before saving.")}
         if let acceptedSnapshot {guard acceptedPreparedApproval(acceptedSnapshot) else {throw LifeWorkspaceFailure.message("The approved concrete action changed.")}} else {try validatePreparedApproval(proposal)}
-        guard let change=proposal.proposedProjectChange,value.id == baseline.id,value.id == change.task.id,baseline.revision == change.task.revision,value.due == change.newDue else {throw LifeWorkspaceFailure.message("The approved task date change is unavailable.")}
-        guard let current=assistant.projects.items(value.registration,includeTopics:true).first(where:{$0.id == value.id}),current.revision == baseline.revision,current.parentID == change.parentID,current.status != .done,current.status != .archived else {throw LifeWorkspaceFailure.message("This project task changed since you approved it. Reopen it before saving.")}
+        guard let change=proposal.proposedProjectChange,value.id == baseline.id,value.id == change.task.id,value.due == change.newDue else {throw LifeWorkspaceFailure.message("The approved task date change is unavailable.")}
+        // Only the due date changes, on the task as it is now; other edits since the suggestion are kept.
+        guard let current=assistant.projects.items(value.registration,includeTopics:true).first(where:{$0.id == value.id}),current.status != .done,current.status != .archived else {throw LifeWorkspaceFailure.message("This project task is gone, done or archived, so its date was not changed.")}
         var item=current;item.due=change.newDue
-        _ = try assistant.projects.save(item,expected:baseline.revision,receipt:.init(id:"project-suggestion:"+proposal.id,registration:item.registration,result:"Changed a project task's due date after review.",itemID:item.id))
+        _ = try assistant.projects.save(item,expected:current.revision,receipt:.init(id:"project-suggestion:"+proposal.id,registration:item.registration,result:"Changed a project task's due date after review.",itemID:item.id))
     }
     func createNativeItem(_ request: NativeCreationRequest, baseline: NativeEditDetails, edited: NativeEditDetails, dateSelected: Bool,additionalValidity:(@MainActor ()->Bool)? = nil,acceptedSnapshot:ReviewPreparedPayload? = nil) async throws {
         #if DEBUG

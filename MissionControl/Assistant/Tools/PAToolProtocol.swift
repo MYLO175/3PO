@@ -342,7 +342,7 @@ struct PAProjectPreparation {
         return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
     }
     init?(call:PAFunctionCall,reason:String) {
-        let known:Set<String>=["Use the exact project item identity returned by a current read.","Read the current exact project item before changing or linking it.","Read the current structure before adding items.","The exact project item is unavailable or changed. Read its current state before changing or linking it."]
+        let known:Set<String>=["Use the exact project item identity returned by a current read.","Read the current exact project item before changing or linking it.","Read the current structure before adding items.","The exact project item is unavailable. Read its current state before changing or linking it.","The exact project item is unavailable or changed. Read its current state before changing or linking it."]
         guard ["create_life_items","read_life_items"].contains(call.name),known.contains(reason),let args=try? PAToolProtocol.arguments(call) else {return nil}
         let rows:[[String:Any]]
         if call.name == "read_life_items" {var row=args;row["parent"]=row.removeValue(forKey:"root");rows=[row]}
