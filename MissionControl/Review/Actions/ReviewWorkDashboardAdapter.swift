@@ -147,7 +147,7 @@ struct ReviewPreparedRow:Identifiable {
                 row.detail=(old?.formatted(date:.abbreviated,time:.shortened) ?? "No date")+" → "+(new?.formatted(date:.abbreviated,time:review.hasTime ? .shortened : .omitted) ?? "No date")+"\n"+record.message
             } else if let change=record.proposedProjectChange {
                 let items=assistant.projects.items(record.registration,includeTopics:true)
-                guard let current=items.first(where:{$0.id == change.task.id}),current.revision == change.task.revision,current.kind == .task,current.parentID == change.parentID,current.status != .done,current.status != .archived else {throw ActionFailure.message("This project task changed since the suggestion. Ask below for a current alternative.")}
+                guard let current=items.first(where:{$0.id == change.task.id}),current.kind == .task,current.status != .done,current.status != .archived else {throw ActionFailure.message("This project task is gone, done or archived. Ask below for a current alternative.")}
                 var edited=current;edited.due=change.newDue
                 payload.projectBaseline=current;payload.project=edited
                 func day(_ value:String?)->String {value.flatMap{DiscoveryProposedDate(start:$0,hasTime:false,timeZoneID:TimeZone.current.identifier).date()?.formatted(date:.abbreviated,time:.omitted)} ?? value ?? "No date"}
@@ -249,7 +249,7 @@ struct ReviewPreparedRow:Identifiable {
         if let baseline=payload.projectBaseline {
             guard proposal.kind == "projectChange",let change=proposal.proposedProjectChange,let item=payload.project else {return false}
             var expected=baseline;expected.due=change.newDue
-            return baseline.id == change.task.id && baseline.revision == change.task.revision && baseline.parentID == change.parentID && baseline.registration == proposal.registration && baseline.kind == .task && item == expected
+            return baseline.id == change.task.id && baseline.registration == proposal.registration && baseline.kind == .task && item == expected
         }
         if let item=payload.project,let target=proposal.proposedProjectTask?.target {
             return proposal.kind == "projectTask" && item.id == identity && item.kind == .task && item.registration == proposal.registration && item.parentID == target.id && item.conversationID == target.conversationID
@@ -344,7 +344,7 @@ struct ReviewPreparedRow:Identifiable {
                         guard let plan=self.reviewWork.plan(job.scope.registration,conversation:job.conversationID) else {throw ActionFailure.message("The fictional plan is unavailable.")}
                         if job.human.lowercased().hasPrefix("add selected project tasks") {
                             let ids=plan.actions.filter{plan.selected.contains($0.id) && $0.destination.hasPrefix("Task in")}.map(\.id)
-                            let results=try await self.reviewWork.performCaptured(job.id,revision:plan.revision,actions:ids,valid:valid)
+                            let results=try await self.reviewWork.performCaptured(job.id,actions:ids,valid:valid)
                             let count=results.filter{$0.phase == .saved}.count
                             _=self.assistant.appendReview("\(count) selected project tasks completed.",conversationID:job.conversationID,turnID:job.responseTurnID)
                             return .init(phase:count == ids.count ? .completed : .failed,message:"\(count) actions completed",confirmedActions:count)

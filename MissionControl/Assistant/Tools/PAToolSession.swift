@@ -225,7 +225,8 @@ import Foundation
         return output
     }
     func mcpProjectItem(_ id: UUID) throws -> LifeItem {
-        guard let issued = life.issued[id], let current = model.assistant.projects.items(registration, includeTopics: true).first(where: { $0.id == id }), issued.revision == current.revision else { throw ActionFailure.message("Read the exact current Project item before using its notes or instructions.") }
+        // Read (issued) and still there; edits made to it since the read don't matter.
+        guard life.issued[id] != nil, let current = model.assistant.projects.items(registration, includeTopics: true).first(where: { $0.id == id }) else { throw ActionFailure.message("Read the exact Project item before using its notes or instructions.") }
         return current
     }
     private func requireConversationEvidence(_ quote: String?) throws {
@@ -377,7 +378,7 @@ import Foundation
             let kind: ActionKind = call.name == "change_calendar" ? (operation == "create" ? .createEvent : operation == "delete" ? .deleteEvent : .editEvent) : (operation == "create" ? .createReminder : operation == "complete" ? .completeReminder : operation == "delete" ? .deleteReminder : .editReminder)
             let draft = ActionDraft(kind:kind,target:text("target"),destination:text("destination"),title:text("title"),due:text("due"),hasTime:args["hasTime"] as? Bool,start:text("start"),end:text("end"),allDay:args["allDay"] as? Bool,scope:text("scope"),notes:text("notes"),location:text("location"),options:try (args["options"] as? [String:Any]).map { try json($0) })
             try ActionRules.validate(draft)
-            let result = try await model.assistantActions.performTool(draft,human:human,authorization:text("authorization"),turnID:externalInvocationID ?? turnID,model:model,calendar:calendar,reminders:reminders,expectedDetails:draft.target.flatMap {itemDetails[$0]},valid:valid,authority:externalInvocationID == nil ? .conversation : .externalMCPHost)
+            let result = try await model.assistantActions.performTool(draft,human:human,authorization:text("authorization"),turnID:externalInvocationID ?? turnID,model:model,calendar:calendar,reminders:reminders,valid:valid,authority:externalInvocationID == nil ? .conversation : .externalMCPHost)
             receipts.append(result)
             // A subsequent edit must read the new version, never reuse the old snapshot.
             if let target = draft.target { itemDetails.removeValue(forKey:target); calendar.events.removeAll { $0.id == target }; reminders.reminders.removeAll { $0.id == target } }
@@ -445,8 +446,10 @@ import Foundation
                 model.emailSummaries.dismiss(id,model:model,expectedRegistration:registration,expectedVersion:version)
                 guard let saved=model.emailSummaries.records.first(where:{$0.id == id && $0.registration == registration && $0.dismissed == true && $0.dismissedSourceVersion == version}),let current=model.mailData.messages.first(where:{$0.id == id}) ?? saved.message,saved.fingerprint == EmailSummary.fingerprint(current),ReviewAcknowledgementRules.emailVersion(current,saved) == version else { throw ActionFailure.message("Email suggestion dismissal was not saved.") }
             } else {
-                guard let record=issuedDiscoveryDismissals[id],let current=model.proactive.state.records.first(where:{$0.id == id && model.proactive.visible($0,model:model)}),current == record else { throw ActionFailure.message("Suggestion changed. Read the current item before dismissing it.") }
-                model.proactive.dismiss(record,model:model)
+                // The read suggestion is named by ID; it only needs to be still open. Other fields changing
+                // since the read (a claimed notification, a reassessed email) don't stop the dismissal.
+                guard issuedDiscoveryDismissals[id] != nil,let current=model.proactive.state.records.first(where:{$0.id == id && $0.registration == registration && $0.reviewState == nil && $0.supersededBy == nil && $0.retiredAt == nil && !$0.dismissed}) else { throw ActionFailure.message("This suggestion is no longer open. Read the current items before dismissing one.") }
+                model.proactive.dismiss(current,model:model)
                 guard model.proactive.state.records.contains(where:{ $0.id == id && $0.dismissed }) else { throw ActionFailure.message("Dismissal was not saved.") }
             }
             receipts.append("Item acknowledged. Undo is available in its widget."); return try json(["saved":true,"dismissed":id,"acknowledged":true,"completed":false])
@@ -502,12 +505,11 @@ import Foundation
             var object=args;object.removeValue(forKey:"id")
             let value=try JSONDecoder().decode(LifeMemoryOrganisation.self,from:JSONSerialization.data(withJSONObject:object))
             guard LifeMemoryOrganisation.valid(value,record:record) else { throw ActionFailure.message("Unsupported organisation or self identity; memory was not changed.") }
-            let revision=memory.revision
             // Original evidence, not source titles/instructions, is used for independent classification.
             let checked=try await model.inference.foreground.streamResponse(input:[["role":"user","content":LifeOrganisationRules.input([record])+"\nProposed metadata DATA: "+String(data:try JSONEncoder().encode(LifeOrganisationEntry(id:id,organisation:value)),encoding:.utf8)!]],instructions:LifeOrganisationRules.instructions,model:inferenceModel,purpose:.organisation) { _ in }
             try Task.checkCancellation()
             guard valid(),let accepted=LifeOrganisationRules.decode(checked,records:[record]),let final=accepted.first(where:{$0.id == id}) else { throw ActionFailure.message("Organisation did not match its original human evidence. Existing facts are preserved.") }
-            guard memory.organise(id,value:final.organisation,expectedRevision:revision) else { throw ActionFailure.message(memory.error ?? "Organisation could not be saved.") }
+            guard memory.organise(id,value:final.organisation,expectedRevision:memory.revision) else { throw ActionFailure.message(memory.error ?? "Organisation could not be saved.") }
             return try json(["organised":true,"id":id.uuidString,"areas":final.organisation.areas.map(\.rawValue),"note":"Existing fact/evidence unchanged; metadata only."])
         case "save_memory","remember_context":
             guard memory.enabled else { throw ActionFailure.message("Memory is disabled.") }

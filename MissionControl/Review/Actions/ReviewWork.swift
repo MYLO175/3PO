@@ -158,9 +158,11 @@ struct ReviewWorkConversationResult {
     func reserved(_ id:String,registration:String)->Bool {jobs(registration).contains{$0.actions.contains{$0.id == id && $0.phase != .waiting} || ($0.mode == .approval && $0.pending && $0.actions.contains{$0.id == id})}}
     /// Conversation execution shares the exact captured operation and receipts used
     /// by Done. Waiting checkbox context alone is never an issued operation.
-    func performCaptured(_ id:UUID,revision:UUID,actions ids:[String],valid:@escaping @MainActor ()->Bool,didSave:(@MainActor (ReviewWorkAction)->Void)? = nil) async throws->[ReviewWorkAction] {
+    /// Actions are named by their immutable IDs in the current plan; a checkbox click or a heartbeat
+    /// addition that moves the plan revision during the reply doesn't stop them.
+    func performCaptured(_ id:UUID,actions ids:[String],valid:@escaping @MainActor ()->Bool,didSave:(@MainActor (ReviewWorkAction)->Void)? = nil) async throws->[ReviewWorkAction] {
         guard let runtime=activeRuntime,let current=job(id),activeID == id,current.mode == .conversation,current.phase == .running,
-              let plan=plan(current.scope.registration,conversation:current.conversationID),plan.revision == revision,
+              let plan=plan(current.scope.registration,conversation:current.conversationID),
               !ids.isEmpty,Set(ids).count == ids.count,ids.count <= 24,
               Set(ids).isSubset(of:Set(plan.actions.map(\.id))),valid() else {throw ReviewWorkFailure("The request or selected plan changed. Nothing new was executed.")}
         let captured=ids.compactMap {key in plan.actions.first{$0.id == key}}

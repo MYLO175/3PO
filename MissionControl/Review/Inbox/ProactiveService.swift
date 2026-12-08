@@ -119,11 +119,11 @@ struct ProactiveReviewContext {
         guard reviewEvidenceAvailable(record.id,model:model,allowResolved:record.reviewState == "pending" || model.reviewCreationClaim(record).map{$0.receipt == nil} == true,context:context,pageAvailable:pageAvailable) else { return false }
         if record.sourceKind == nil,record.nativeTarget == nil,record.reviewState != "pending",model.reviewCreationClaim(record).map{$0.receipt == nil} != true,let pair=context.highlights.first(where:{$0.0.id == record.mailID}),model.emailSummaries.handling(pair.1,message:pair.0,model:model) != nil {return false}
         if let project=record.proposedProjectTask {
-            guard model.assistant.projects.items(record.registration,includeTopics:true).contains(where:{$0.id == project.target.id && $0.revision == project.target.revision && !$0.kind.isWork && $0.status != .archived}) else {return false}
+            guard model.assistant.projects.items(record.registration,includeTopics:true).contains(where:{$0.id == project.target.id && !$0.kind.isWork && $0.status != .archived}) else {return false}
         }
-        // A re-dating proposal shows only while its exact unfinished task is unchanged.
+        // A re-dating proposal shows while its task exists and is unfinished; other edits to it don't hide it.
         if let change=record.proposedProjectChange,model.assistant.projects.receipt("project-suggestion:"+record.id,registration:record.registration) == nil {
-            return model.assistant.projects.items(record.registration,includeTopics:true).contains{$0.id == change.task.id && $0.revision == change.task.revision && $0.kind == .task && $0.parentID == change.parentID && $0.status != .done && $0.status != .archived}
+            return model.assistant.projects.items(record.registration,includeTopics:true).contains{$0.id == change.task.id && $0.kind == .task && $0.status != .done && $0.status != .archived}
         }
         if let change=record.proposedChange,record.reviewState != "pending" {
             return change.date() != nil && change.target.matches(events:(model.paOrientation?.calendar ?? model.calendarData).events,reminders:model.reminderData.reminders,excludedCalendars:model.assistant.excludedCalendars,excludedLists:model.assistant.excludedLists)
@@ -184,7 +184,8 @@ struct ProactiveReviewContext {
     }
     func dismiss(_ record: PADiscovery,model:DashboardModel) {
         let previous = state
-        guard record.registration == model.inference.activeID,let i = state.records.firstIndex(where:{ $0.id == record.id && $0.registration == record.registration && $0.reviewState == nil && $0.supersededBy == nil }),state.records[i] == record else { return }
+        // Named by ID; a field changed in place since it was shown (a claimed notification) doesn't stop it.
+        guard record.registration == model.inference.activeID,let i = state.records.firstIndex(where:{ $0.id == record.id && $0.registration == record.registration && $0.reviewState == nil && $0.supersededBy == nil }) else { return }
         state.records[i].dismissed = true
         state.records[i].dismissedAt = .now
         if record.sourceKind != "whatsapp",let summary=model.emailSummaries.records.first(where:{$0.id == record.mailID && $0.registration == record.registration}),let message=model.mailData.messages.first(where:{$0.id == record.mailID}) ?? summary.message,summary.fingerprint == EmailSummary.fingerprint(message),record.sourceRevision == summary.fingerprint,record.sourceAssessmentRevision.map({$0 == summary.adviceRevision(replied:message.replied)}) ?? true {

@@ -86,9 +86,14 @@ extension EventKitService {
         }
         return value
     }
-    func editorEvent(_ id: String, sourceID: String, start: Date, end: Date) throws -> EKEvent {
+    /// Finds one occurrence by its issued ID. A provider can reissue the event identifier when the
+    /// series changes (an occurrence deleted or moved), so with the item's stable ID it falls back to
+    /// that item's occurrence at the same start.
+    func editorEvent(_ id: String, sourceID: String, start: Date, end: Date, itemID: String? = nil) throws -> EKEvent {
         guard let source = store.calendar(withIdentifier:sourceID) else { throw IntegrationError.missing }
-        let matches = store.events(matching:store.predicateForEvents(withStart:start.addingTimeInterval(-1),end:max(end,start).addingTimeInterval(1),calendars:[source])).filter { DateRules.occurrenceID($0.eventIdentifier ?? $0.calendarItemIdentifier,start:$0.startDate) == id }
+        let window = store.events(matching:store.predicateForEvents(withStart:start.addingTimeInterval(-1),end:max(end,start).addingTimeInterval(1),calendars:[source]))
+        var matches = window.filter { DateRules.occurrenceID($0.eventIdentifier ?? $0.calendarItemIdentifier,start:$0.startDate) == id }
+        if matches.isEmpty, let itemID { matches = window.filter { $0.calendarItemIdentifier == itemID && $0.startDate == start } }
         guard matches.count == 1, let event = matches.first else { throw IntegrationError.missing }; return event
     }
     func editSession(_ target: NativeEditTarget) async throws -> NativeEditSession {
@@ -96,8 +101,9 @@ extension EventKitService {
         case .create(let request): return try await creationSession(request)
         case .event(let expected),.reviewEvent(let expected,_):
             try await access(.event); store.reset()
+            // The occurrence ID names the item and its start; its other fields may have changed since
+            // the read, and the session carries the fresh values.
             let event = try editorEvent(expected.id,sourceID:expected.calendarID,start:expected.start,end:expected.end)
-            guard (event.title ?? "Untitled event") == expected.title, event.startDate == expected.start, event.endDate == expected.end, event.isAllDay == expected.allDay, (event.location ?? "") == expected.location else { throw IntegrationError.missing }
             return NativeEditSession(item:editorDetails(event),sources:store.calendars(for:.event).map(option))
         case .reminder(let expected),.reviewReminder(let expected,_):
             try await access(.reminder); store.reset()
@@ -107,49 +113,63 @@ extension EventKitService {
             return NativeEditSession(item:details,sources:store.calendars(for:.reminder).map(option))
         }
     }
-    @discardableResult func saveEdit(baseline: NativeEditDetails, edited: NativeEditDetails, scope: NativeChangeScope = .occurrence, valid: NativeWriteValidity? = nil, claim:NativeWriteClaim? = nil) async throws -> NativeEditDetails {
+    /// Saves the change from `read` to `requested` onto the item as it is now. Only identity is checked
+    /// against the read: fields the request didn't change keep their current values, so edits made
+    /// elsewhere since the read (a sync, another device, an earlier change in the same chat) are kept
+    /// rather than refusing the save or overwriting them.
+    @discardableResult func saveEdit(baseline read: NativeEditDetails, edited requested: NativeEditDetails, scope: NativeChangeScope = .occurrence, valid: NativeWriteValidity? = nil, claim:NativeWriteClaim? = nil) async throws -> NativeEditDetails {
         var saveAttempted=false
         do {
             #if DEBUG
             nativeCheckMismatch=nil
             #endif
-            try NativeEditRules.validate(edited,baseline:baseline)
-            try NativeEditRules.validateScope(scope,baseline:baseline,edited:edited)
-            try await access(baseline.kind == .event ? .event : .reminder)
+            try NativeEditRules.validate(requested,baseline:read)
+            try NativeEditRules.validateScope(scope,baseline:read,edited:requested)
+            try await access(read.kind == .event ? .event : .reminder)
             if let valid {guard await valid() else {throw ActionFailure.message("Account or assistant controls changed before saving; no native change attempted.")}}
             try Task.checkCancellation()
-            store.reset()
-            let verified: NativeEditDetails
-            var native: EKCalendarItem
-            if baseline.kind == .event { native = try editorEvent(baseline.occurrenceID,sourceID:baseline.sourceID,start:baseline.start,end:baseline.end) }
-            else {
-                guard let reminder = store.calendarItem(withIdentifier:baseline.itemID) as? EKReminder, !reminder.isCompleted else {
+            func currentItem() throws -> EKCalendarItem {
+                store.reset()
+                let item: EKCalendarItem
+                if read.kind == .event { item = try editorEvent(read.occurrenceID,sourceID:read.sourceID,start:read.start,end:read.end,itemID:read.itemID) }
+                else {
+                    guard let reminder = store.calendarItem(withIdentifier:read.itemID) as? EKReminder, !reminder.isCompleted else {
+                        #if DEBUG
+                        nativeCheckMismatch="native reminder lookup"
+                        #endif
+                        throw IntegrationError.missing
+                    }; item = reminder
+                }
+                guard NativeEditRules.sameItem(editorDetails(item),as:read) else {
                     #if DEBUG
-                    nativeCheckMismatch="native reminder lookup"
+                    nativeCheckMismatch=NativeEditRules.differingFields(editorDetails(item),read).joined(separator:", ")
                     #endif
                     throw IntegrationError.missing
-                }; native = reminder
+                }
+                return item
             }
-            // Compare all exposed fields and revision before mutating, including notes not held in dashboard caches.
-            let fresh=editorDetails(native)
-            guard fresh == baseline else {
-                #if DEBUG
-                nativeCheckMismatch=NativeEditRules.differingFields(fresh,baseline).joined(separator:", ")
-                #endif
-                throw IntegrationError.missing
+            func destinationCalendar(_ edited: NativeEditDetails) throws -> EKCalendar {
+                guard let calendar = store.calendar(withIdentifier:edited.sourceID), calendar.allowsContentModifications,
+                      calendar.allowedEntityTypes.contains(read.kind == .event ? .event : .reminder) else { throw IntegrationError.readOnly }
+                return calendar
             }
-            guard var destination = store.calendar(withIdentifier:edited.sourceID), destination.allowsContentModifications,
-                  destination.allowedEntityTypes.contains(baseline.kind == .event ? .event : .reminder) else { throw IntegrationError.readOnly }
+            let verified: NativeEditDetails
+            var native = try currentItem()
+            var baseline = editorDetails(native)
+            var edited = NativeEditRules.merging(requested,from:read,onto:baseline)
+            try NativeEditRules.validate(edited,baseline:baseline)
+            try NativeEditRules.validateScope(scope,baseline:baseline,edited:edited)
+            var destination = try destinationCalendar(edited)
             if let claim {
                 try await claim()
                 try Task.checkCancellation()
                 // The claim hops to MainActor. Re-fetch after that suspension, before mutation.
-                store.reset()
-                if baseline.kind == .event { native=try editorEvent(baseline.occurrenceID,sourceID:baseline.sourceID,start:baseline.start,end:baseline.end) }
-                else { guard let current=store.calendarItem(withIdentifier:baseline.itemID) as? EKReminder,!current.isCompleted else {throw IntegrationError.missing};native=current }
-                guard editorDetails(native) == baseline else {throw IntegrationError.missing}
-                guard let currentDestination=store.calendar(withIdentifier:edited.sourceID),currentDestination.allowsContentModifications,currentDestination.allowedEntityTypes.contains(baseline.kind == .event ? .event : .reminder) else {throw IntegrationError.readOnly}
-                destination=currentDestination
+                native = try currentItem()
+                baseline = editorDetails(native)
+                edited = NativeEditRules.merging(requested,from:read,onto:baseline)
+                try NativeEditRules.validate(edited,baseline:baseline)
+                try NativeEditRules.validateScope(scope,baseline:baseline,edited:edited)
+                destination = try destinationCalendar(edited)
             }
             native.title = edited.title; native.notes = edited.notes.isEmpty ? nil : edited.notes; native.calendar = destination
             if let event = native as? EKEvent {
@@ -228,15 +248,15 @@ extension EventKitService {
             var checks:[String:Bool]=[:]
             do {_=try await saveEdit(baseline:baseline,edited:edited,valid:{false},claim:{});checks["source revocation blocks native save"]=false} catch {checks["source revocation blocks native save"]=true}
             do {_=try await saveEdit(baseline:baseline,edited:edited,claim:{throw ActionFailure.message("Fictional source changed before claim")});checks["claim refusal is a known pre-save failure"]=false} catch is NativePreSaveFailure {checks["claim refusal is a known pre-save failure"]=true}
+            // An outside edit during the claim no longer stops the save: the requested date is saved
+            // onto the current item and the outside edit is kept.
             let mutate:NativeWriteClaim = {try await self.mutateReviewFixture(id,marker:marker)}
-            do {_=try await saveEdit(baseline:baseline,edited:edited,claim:mutate);checks["target change during actor hop rejects stale save"]=false} catch is NativePreSaveFailure {checks["target change during actor hop rejects stale save"]=true}
+            let saved=try await saveEdit(baseline:baseline,edited:edited,claim:mutate)
+            checks["outside edit during the claim is kept and the date saved"]=saved.notes == marker+" external edit" && saved.due.map{DateRules.localDate($0)} == edited.due.map{DateRules.localDate($0)}
+            try await undoEdit(NativeEditRules.undo(read:baseline,edited:edited,saved:saved))
             store.reset();guard let current=store.calendarItem(withIdentifier:id) else {throw IntegrationError.missing}
-            let changed=editorDetails(current)
-            checks["outside fixture edit preserved and date untouched"]=changed.notes == marker+" external edit" && changed.due == baseline.due
-            var fresh=changed;fresh.due=edited.due;fresh.hasTime=false
-            let saved=try await saveEdit(baseline:changed,edited:fresh,claim:{})
-            checks["approved fresh save verified"]=saved.due.map{DateRules.localDate($0)} == fresh.due.map{DateRules.localDate($0)} && saved.notes == changed.notes
-            try await undoEdit(.init(original:changed,saved:saved))
+            let restored=editorDetails(current)
+            checks["Undo reverts only the date and keeps the outside edit"]=restored.notes == marker+" external edit" && restored.due == baseline.due
             try cleanup();checks["disposable fixture removed and absence verified"]=true
             return checks
         } catch {try? cleanup();throw error}
@@ -281,9 +301,13 @@ extension EventKitService {
             var timed = current; timed.due = Date(timeIntervalSince1970:floor(Date.now.addingTimeInterval(7200).timeIntervalSince1970)); timed.hasTime = true
             stage = "save timed reminder"; try await saveEdit(baseline:current,edited:timed)
             store.reset()
-            var staleRejected = false
-            do { try await saveEdit(baseline:baseline,edited:edit) } catch is NativePreSaveFailure { staleRejected = true }
-            guard staleRejected else { throw IntegrationError.verification }
+            // A save from an earlier read changes only what it asked for and keeps the later change.
+            stage = "save notes from an earlier read"
+            var notesOnly = baseline; notesOnly.notes = marker + "\nLater notes"
+            try await saveEdit(baseline:baseline,edited:notesOnly)
+            store.reset()
+            let kept = editorDetails(store.calendarItem(withIdentifier:fixtures[0].0)!)
+            guard kept.notes == notesOnly.notes, kept.title == edit.title, kept.hasTime, kept.due == timed.due else { throw IntegrationError.verification }
             let timedCurrent = editorDetails(store.calendarItem(withIdentifier:fixtures[0].0)!)
             var undated = timedCurrent; undated.due = nil; undated.hasTime = false
             stage = "save undated reminder"; let undatedSaved = try await saveEdit(baseline:timedCurrent,edited:undated)
@@ -343,9 +367,9 @@ extension EventKitService {
             let issuedFuture=AgendaEvent(id:futureSaved.occurrenceID,calendarID:futureSaved.sourceID,title:futureSaved.title,start:futureSaved.start,end:futureSaved.end,allDay:futureSaved.allDay,location:futureSaved.location,sourceLabel:"Disposable fixture")
             let deletionDraft=ActionDraft(kind:.deleteEvent,target:issuedFuture.id,scope:"futureEvents")
             var lateControlRejected=false
-            do {_ = try await applyTool(deletionDraft,reminder:nil,event:issuedFuture,marker:marker,allowedCalendars:[calendar.calendarIdentifier],allowedLists:[],expectedDetails:futureSaved,valid:{false})} catch {lateControlRejected=true}
+            do {_ = try await applyTool(deletionDraft,reminder:nil,event:issuedFuture,marker:marker,allowedCalendars:[calendar.calendarIdentifier],allowedLists:[],valid:{false})} catch {lateControlRejected=true}
             guard lateControlRejected else {throw IntegrationError.verification}
-            _ = try await applyTool(deletionDraft,reminder:nil,event:issuedFuture,marker:marker,allowedCalendars:[calendar.calendarIdentifier],allowedLists:[],expectedDetails:futureSaved)
+            _ = try await applyTool(deletionDraft,reminder:nil,event:issuedFuture,marker:marker,allowedCalendars:[calendar.calendarIdentifier],allowedLists:[])
             store.reset()
             let earlier=store.events(matching:store.predicateForEvents(withStart:foreverItems[0].startDate,end:foreverItems[0].endDate,calendars:[calendar])).filter{$0.notes == marker && $0.startDate == foreverItems[0].startDate}
             guard earlier.count == 1 else {throw IntegrationError.verification}
@@ -357,11 +381,9 @@ extension EventKitService {
             var repeatingEdit=repeatingBase;repeatingEdit.priority=1;repeatingEdit.url="https://example.com/reminder";repeatingEdit.alarms=[.init(absolute:fixtureStart.addingTimeInterval(10*3600))]
             repeatingEdit.recurrenceRules=[.init(frequency:"weekly",interval:2,weekdays:[.init(weekday:2)],count:5)]
             let repeatingSaved=try await saveEdit(baseline:repeatingBase,edited:repeatingEdit,scope:.reminderSeries)
-            stage = "stale deletion rejection"
-            var rejectedDelete=false
-            do {_ = try await deleteItem(baseline:repeatingBase,scope:.reminderSeries)} catch is NativePreSaveFailure {rejectedDelete=true}
-            guard rejectedDelete else {throw IntegrationError.verification}
-            _ = try await deleteItem(baseline:repeatingSaved,scope:.reminderSeries);fixtures.removeAll{$0.0 == repeatingSaved.itemID}
+            // Deleting from a read taken before the series was edited still deletes the same reminder.
+            stage = "delete from an earlier read"
+            _ = try await deleteItem(baseline:repeatingBase,scope:.reminderSeries);fixtures.removeAll{$0.0 == repeatingSaved.itemID}
             stage = "native form repeat creation"
             let creation=NativeCreationRequest(kind:.event,registration:"disposable",preferredDate:Calendar.current.date(byAdding:.day,value:1,to:fixtureStart),title:marker,notes:marker)
             let creationBase=try await creationSession(creation).item
@@ -369,7 +391,7 @@ extension EventKitService {
             let repeatOptions=String(data:try JSONSerialization.data(withJSONObject:["recurrence":[["frequency":"weekly","interval":1,"weekdays":[],"monthDays":[],"months":[],"yearWeeks":[],"yearDays":[],"positions":[],"endDate":NSNull(),"count":3]]]),encoding:.utf8)!
             _ = try await applyTool(.init(kind:.createEvent,destination:calendar.calendarIdentifier,title:marker,start:creationEdit.start.ISO8601Format(),end:creationEdit.end.ISO8601Format(),allDay:false,notes:marker,options:repeatOptions),reminder:nil,event:nil,marker:marker,allowedCalendars:[calendar.calendarIdentifier],allowedLists:[])
             stage = "cleanup"; try cleanup()
-            return "PASS native editors: duplicate identity, notes, reminder/event edit Undo, date-only/timed/undated reminder, event title/location/time/all-day, single recurring occurrence, future-event edit/delete preserving earlier occurrence, forever recurrence, PA native adapter repeat creation/default weekday and future deletion, late-control refusal, reminder recurrence/priority/URL/alerts, stale-delete rejection, stale/external-change Undo refusal; fixtures removed and absence verified."
+            return "PASS native editors: duplicate identity, notes, reminder/event edit Undo, date-only/timed/undated reminder, event title/location/time/all-day, single recurring occurrence, future-event edit/delete preserving earlier occurrence, forever recurrence, PA native adapter repeat creation/default weekday and future deletion, late-control refusal, reminder recurrence/priority/URL/alerts, saves and deletion from an earlier read acting on the same item and keeping later changes; fixtures removed and absence verified."
         } catch {
             do { try cleanup() } catch { throw ActionFailure.message("Native editor validation failed and fixture cleanup needs review. Only UUID-marked editor fixtures were touched.") }
             throw ActionFailure.message("Native editor check (" + stage + "): " + error.localizedDescription + (nativeCheckMismatch.map { " Compared fields: " + $0 + "." } ?? "") + " Fixtures removed.")
@@ -438,35 +460,44 @@ extension EventKitService {
             try NativeEditRules.validateDeletion(scope,baseline:baseline)
             try await access(baseline.kind == .event ? .event : .reminder)
             if let valid {guard await valid() else {throw ActionFailure.message("Account, source or assistant controls changed before deletion; nothing removed.")}}
-            try Task.checkCancellation();store.reset()
+            try Task.checkCancellation()
+            // Only identity is checked: deleting a sibling occurrence restamps the whole series, and
+            // syncs or edits elsewhere don't make this a different item.
             func currentItem()throws->EKCalendarItem {
-                if baseline.kind == .event {return try editorEvent(baseline.occurrenceID,sourceID:baseline.sourceID,start:baseline.start,end:baseline.end)}
-                guard let reminder=store.calendarItem(withIdentifier:baseline.itemID) as? EKReminder,!reminder.isCompleted else {throw IntegrationError.missing}
-                return reminder
+                store.reset()
+                let item:EKCalendarItem
+                if baseline.kind == .event {item=try editorEvent(baseline.occurrenceID,sourceID:baseline.sourceID,start:baseline.start,end:baseline.end,itemID:baseline.itemID)}
+                else {
+                    guard let reminder=store.calendarItem(withIdentifier:baseline.itemID) as? EKReminder,!reminder.isCompleted else {throw IntegrationError.missing}
+                    item=reminder
+                }
+                let details=editorDetails(item)
+                guard NativeEditRules.sameItem(details,as:baseline) else {throw IntegrationError.missing}
+                guard details.writable else {throw IntegrationError.readOnly}
+                return item
             }
             var native=try currentItem()
-            guard editorDetails(native) == baseline else {throw IntegrationError.missing}
             if let claim {try await claim();try Task.checkCancellation()}
-            // Claim/validity can suspend. Recheck ownership and every native field afterwards.
+            // Claim/validity can suspend. Recheck ownership and find the item again afterwards.
             if let valid {guard await valid() else {throw ActionFailure.message("Account, source or assistant controls changed before deletion; nothing removed.")}}
-            try Task.checkCancellation();store.reset();native=try currentItem()
-            guard editorDetails(native) == baseline else {throw IntegrationError.missing}
+            try Task.checkCancellation();native=try currentItem()
+            let current=editorDetails(native)
             if let event=native as? EKEvent {
                 removalAttempted=true
                 try store.remove(event,span:scope == .futureEvents ? .futureEvents : .thisEvent,commit:true)
                 store.reset()
-                guard let calendar=store.calendar(withIdentifier:baseline.sourceID) else {throw IntegrationError.verification}
-                let end=scope == .futureEvents ? Calendar.current.date(byAdding:.year,value:4,to:baseline.start)! : baseline.end.addingTimeInterval(1)
-                let remaining=store.events(matching:store.predicateForEvents(withStart:baseline.start.addingTimeInterval(-1),end:end,calendars:[calendar]))
+                guard let calendar=store.calendar(withIdentifier:current.sourceID) else {throw IntegrationError.verification}
+                let end=scope == .futureEvents ? Calendar.current.date(byAdding:.year,value:4,to:current.start)! : current.end.addingTimeInterval(1)
+                let remaining=store.events(matching:store.predicateForEvents(withStart:current.start.addingTimeInterval(-1),end:end,calendars:[calendar]))
                 guard !remaining.contains(where:{candidate in
-                    scope == .futureEvents ? candidate.calendarItemIdentifier == baseline.itemID && candidate.startDate >= baseline.start : DateRules.occurrenceID(candidate.eventIdentifier ?? candidate.calendarItemIdentifier,start:candidate.startDate) == baseline.occurrenceID
+                    scope == .futureEvents ? candidate.calendarItemIdentifier == current.itemID && candidate.startDate >= current.start : DateRules.occurrenceID(candidate.eventIdentifier ?? candidate.calendarItemIdentifier,start:candidate.startDate) == current.occurrenceID || candidate.calendarItemIdentifier == current.itemID && candidate.startDate == current.start
                 }) else {throw IntegrationError.verification}
             } else if let reminder=native as? EKReminder {
                 removalAttempted=true
                 try store.remove(reminder,commit:true);store.reset()
-                guard store.calendarItem(withIdentifier:baseline.itemID) == nil else {throw IntegrationError.verification}
+                guard store.calendarItem(withIdentifier:current.itemID) == nil else {throw IntegrationError.verification}
             } else {throw IntegrationError.missing}
-            return baseline.kind == .event ? (scope == .futureEvents ? "Deleted this and all future events: " : "Deleted event: ") + baseline.title : (baseline.recurring ? "Deleted repeating reminder: " : "Deleted reminder: ") + baseline.title
+            return current.kind == .event ? (scope == .futureEvents ? "Deleted this and all future events: " : "Deleted event: ") + current.title : (current.recurring ? "Deleted repeating reminder: " : "Deleted reminder: ") + current.title
         } catch {
             store.reset()
             if !removalAttempted {throw NativePreSaveFailure(message:error.localizedDescription)}
