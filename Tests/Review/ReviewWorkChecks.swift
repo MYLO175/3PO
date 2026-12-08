@@ -325,11 +325,11 @@ import Foundation
             var runtime=w.runtime()
             runtime.converse={current,valid in
                 do {
-                    do {_=try await s.performCaptured(current.id,revision:UUID(),actions:["a"],valid:valid);check(false,"Stale execution must reject")} catch {check(w.calls.isEmpty,"Stale revision executes no action")}
-                    do {_=try await s.performCaptured(current.id,revision:plan.revision,actions:["a","a"],valid:valid);check(false,"Duplicate IDs must reject")} catch {check(w.calls.isEmpty,"Repeated issued IDs execute no action")}
-                    let result=try await s.performCaptured(current.id,revision:plan.revision,actions:["a"],valid:valid)
+                    do {_=try await s.performCaptured(current.id,actions:["missing"],valid:valid);check(false,"An ID outside the plan must reject")} catch {check(w.calls.isEmpty,"An ID outside the plan executes no action")}
+                    do {_=try await s.performCaptured(current.id,actions:["a","a"],valid:valid);check(false,"Duplicate IDs must reject")} catch {check(w.calls.isEmpty,"Repeated issued IDs execute no action")}
+                    let result=try await s.performCaptured(current.id,actions:["a"],valid:valid)
                     check(result.first?.phase == .saved && s.reserved("a",registration:current.scope.registration),"Immediate execution saves and reserves the same canonical checkbox identity")
-                    _=try await s.performCaptured(current.id,revision:plan.revision,actions:["a"],valid:valid)
+                    _=try await s.performCaptured(current.id,actions:["a"],valid:valid)
                     return .init(phase:.completed,message:"Saved",confirmedActions:1)
                 } catch {preconditionFailure(error.localizedDescription)}
             }
@@ -357,7 +357,7 @@ import Foundation
             var runtime=w.runtime()
             runtime.perform={_,action,_ in actual += 1;w.calls.append(action.id);w.canonical[action.id]=w.performResult;return w.performResult}
             runtime.converse={current,owned in
-                let results=try! await s.performCaptured(current.id,revision:plan.revision,actions:["a","b"],valid:{owned() && actual == expected},didSave:{_ in expected=actual;refreshes += 1})
+                let results=try! await s.performCaptured(current.id,actions:["a","b"],valid:{owned() && actual == expected},didSave:{_ in expected=actual;refreshes += 1})
                 return .init(phase:.completed,message:"Saved",confirmedActions:results.filter{$0.phase == .saved}.count)
             }
             s.drive(runtime);await until{!s.busy}

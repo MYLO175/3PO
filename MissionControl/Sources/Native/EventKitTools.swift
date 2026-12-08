@@ -42,15 +42,18 @@ extension NativeEditDetails {
     }
 }
 extension EventKitService {
-    func applyTool(_ draft: ActionDraft, reminder: TaskItem?, event: AgendaEvent?, marker: String, allowedCalendars: Set<String>, allowedLists: Set<String>, expectedDetails: NativeEditDetails? = nil, valid: NativeWriteValidity? = nil) async throws -> ActionResult {
+    func applyTool(_ draft: ActionDraft, reminder: TaskItem?, event: AgendaEvent?, marker: String, allowedCalendars: Set<String>, allowedLists: Set<String>, valid: NativeWriteValidity? = nil) async throws -> ActionResult {
         var enteredWriter = false
         do {
             try ActionRules.validate(draft)
             guard (draft.notes?.count ?? 0) <= 10_000, (draft.location?.count ?? 0) <= 2000 else {throw ActionFailure.message("Notes/location exceed supported size.")}
             if draft.kind == .completeReminder {
                 guard let reminder, draft.target == reminder.id, allowedLists.contains(reminder.listID) else { throw IntegrationError.missing }
+                // The fresh read is what gets completed; only which reminder (and, for a repeating one,
+                // which date) is checked against what the model read.
                 let baseline = try await editSession(.reminder(reminder)).item
-                if let expectedDetails { guard baseline == expectedDetails else { throw IntegrationError.missing } }
+                try NativeCompletionRules.validateCompletion(reminder, details: baseline)
+                guard allowedLists.contains(baseline.sourceID) else { throw IntegrationError.readOnly }
                 enteredWriter = true
                 let token = try await complete(id: reminder.id, valid: valid, expected: baseline)
                 return .init(message: "Completed reminder: " + reminder.title, undoToken: token, itemID: reminder.id)
@@ -68,8 +71,11 @@ extension EventKitService {
             if draft.kind == .editReminder || draft.kind == .deleteReminder {
                 guard let reminder,allowedLists.contains(reminder.listID) else {throw IntegrationError.readOnly};target = .reminder(reminder)
             } else {guard let event,allowedCalendars.contains(event.calendarID) else {throw IntegrationError.readOnly};target = .event(event)}
+            // Edits and deletions act on the item as it is now. What the model read earlier names the
+            // item; its other fields may have changed since (a sync, an earlier change in the same chat,
+            // deleting a sibling occurrence restamps the whole series) without making it a different item.
             let baseline=try await editSession(target).item
-            if let expectedDetails {guard baseline == expectedDetails else {throw IntegrationError.missing}}
+            guard (baseline.kind == .event ? allowedCalendars : allowedLists).contains(baseline.sourceID) else {throw IntegrationError.readOnly}
             guard baseline.canEdit else {throw IntegrationError.readOnly}
             let scope: NativeChangeScope
             if baseline.recurring {
@@ -79,7 +85,7 @@ extension EventKitService {
             var edited=baseline;try edited.applyToolFields(draft)
             enteredWriter = true
             let saved=try await saveEdit(baseline:baseline,edited:edited,scope:scope,valid:valid)
-            let undo=NativeEditRules.supportsUndo(baseline:baseline,edited:edited,scope:scope) ? NativeEditUndo(original:baseline,saved:saved) : nil
+            let undo=NativeEditRules.supportsUndo(baseline:baseline,edited:edited,scope:scope) ? NativeEditRules.undo(read:baseline,edited:edited,saved:saved) : nil
             return .init(message:"Updated " + (baseline.kind == .event ? "event: " : "reminder: ") + saved.title + (scope == .futureEvents ? " (this and all future events)" : scope == .reminderSeries ? " (repeating reminder)" : ""),itemID:saved.itemID,nativeUndo:undo)
         } catch {
             if !enteredWriter { throw NativePreSaveFailure(message: error.localizedDescription) }

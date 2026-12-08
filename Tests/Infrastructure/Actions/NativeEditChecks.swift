@@ -7,20 +7,31 @@ import Foundation
         let displayed = TaskItem(id:"recurring",listID:"list",title:"Prepare report",due:date(24),hasTime:false,sourceLabel:"Fictional",writable:true,recurring:true,modified:date(23))
         let displayedDetails = NativeEditDetails(kind:.reminder,itemID:displayed.id,occurrenceID:displayed.id,sourceID:displayed.listID,title:displayed.title,notes:"Exact notes",due:displayed.due,recurring:true,writable:true,modified:displayed.modified)
         try NativeCompletionRules.validateDisplayed(displayed, details: displayedDetails)
-        func rejectsDisplayed(_ value: NativeEditDetails) { do { try NativeCompletionRules.validateDisplayed(displayed, details:value); preconditionFailure("Stale displayed completion accepted") } catch {} }
-        var advanced = displayedDetails; advanced.due = date(25); rejectsDisplayed(advanced)
-        advanced = displayedDetails; advanced.title = "Changed title"; rejectsDisplayed(advanced)
-        advanced = displayedDetails; advanced.sourceID = "moved-list"; rejectsDisplayed(advanced)
-        advanced = displayedDetails; advanced.modified = date(24); rejectsDisplayed(advanced)
+        func rejectsDisplayed(_ value: NativeEditDetails) { do { try NativeCompletionRules.validateDisplayed(displayed, details:value); preconditionFailure("Another reminder accepted") } catch {} }
+        // Only identity counts: changes since the list was read don't make it another reminder.
+        var advanced = displayedDetails; advanced.title = "Changed title"; advanced.sourceID = "moved-list"; advanced.modified = date(24); advanced.notes = "Synced notes"
+        try NativeCompletionRules.validateDisplayed(displayed, details: advanced)
+        try NativeCompletionRules.validateCompletion(displayed, details: advanced)
+        advanced = displayedDetails; advanced.itemID = "other-reminder"; rejectsDisplayed(advanced)
+        advanced = displayedDetails; advanced.kind = .event; rejectsDisplayed(advanced)
+        // A repeating reminder that has moved on to its next date isn't the date the human meant to tick.
+        advanced = displayedDetails; advanced.due = date(25)
+        try NativeCompletionRules.validateDisplayed(displayed, details: advanced)
+        do { try NativeCompletionRules.validateCompletion(displayed, details: advanced); preconditionFailure("Completed the next date of a repeating reminder") } catch {}
+        var oneOff = advanced; oneOff.recurring = false; try NativeCompletionRules.validateCompletion(displayed, details: oneOff)
         let completion = NativeCompletionSnapshot(details:displayedDetails,dueComponents:calendar.dateComponents([.year,.month,.day],from:date(24)),completed:true,completionDate:date(24,10))
         try NativeCompletionRules.validateUndo(saved:completion,current:completion,detached:nil,currentDetached:nil)
-        func rejectsCompletionUndo(_ current:NativeCompletionSnapshot,_ expectedDetached:NativeCompletionSnapshot? = nil,_ actualDetached:NativeCompletionSnapshot? = nil) {do {try NativeCompletionRules.validateUndo(saved:completion,current:current,detached:expectedDetached,currentDetached:actualDetached);preconditionFailure("Stale completion Undo accepted")} catch {}}
-        var laterCompletion=completion;laterCompletion.completionDate=date(24,11);rejectsCompletionUndo(laterCompletion)
-        laterCompletion=completion;laterCompletion.details.notes="External notes";rejectsCompletionUndo(laterCompletion)
-        laterCompletion=completion;laterCompletion.details.recurrenceRules=[.init(frequency:"weekly")];rejectsCompletionUndo(laterCompletion)
-        laterCompletion=completion;laterCompletion.details.sourceID="moved-list";rejectsCompletionUndo(laterCompletion)
+        func rejectsCompletionUndo(_ current:NativeCompletionSnapshot,_ expectedDetached:NativeCompletionSnapshot? = nil,_ actualDetached:NativeCompletionSnapshot? = nil) {do {try NativeCompletionRules.validateUndo(saved:completion,current:current,detached:expectedDetached,currentDetached:actualDetached);preconditionFailure("Undo accepted for another item or state")} catch {}}
+        // Unrelated edits since the completion don't block its Undo.
+        var laterCompletion=completion;laterCompletion.completionDate=date(24,11);laterCompletion.details.notes="External notes";laterCompletion.details.recurrenceRules=[.init(frequency:"weekly")];laterCompletion.details.sourceID="moved-list";laterCompletion.details.modified=date(25)
+        try NativeCompletionRules.validateUndo(saved:completion,current:laterCompletion,detached:nil,currentDetached:nil)
+        laterCompletion=completion;laterCompletion.completed=false;rejectsCompletionUndo(laterCompletion)
+        laterCompletion=completion;laterCompletion.details.itemID="other";rejectsCompletionUndo(laterCompletion)
         rejectsCompletionUndo(completion,completion,nil)
-        laterCompletion=completion;laterCompletion.details.notes="External detached edit";rejectsCompletionUndo(completion,completion,laterCompletion)
+        rejectsCompletionUndo(completion,nil,completion)
+        laterCompletion=completion;laterCompletion.details.notes="External detached edit"
+        try NativeCompletionRules.validateUndo(saved:completion,current:completion,detached:completion,currentDetached:laterCompletion)
+        laterCompletion=completion;laterCompletion.details.itemID="other-detached";rejectsCompletionUndo(completion,completion,laterCompletion)
         try NativeCompletionRules.validateUndo(saved:completion,current:completion,detached:completion,currentDetached:completion)
         var draft = base; draft.title = "Updated"; draft.notes = "Updated notes"; try NativeEditRules.validate(draft,baseline:base)
         func rejects(_ value: NativeEditDetails, _ original: NativeEditDetails) { do { try NativeEditRules.validate(value,baseline:original); preconditionFailure("Invalid edit accepted") } catch {} }
@@ -41,6 +52,10 @@ import Foundation
         precondition(moved.notes == base.notes && moved.sourceID == base.sourceID && moved.timeZoneID == base.timeZoneID && moved.occurrenceID == base.occurrenceID)
         func rejectsMove(_ value: NativeEditDetails, _ proposed: NativeEventMoveProposal) { do { _ = try NativeEditRules.moved(value,proposal:proposed); preconditionFailure("Invalid move accepted") } catch {} }
         var changed = base; changed.start = changed.start.addingTimeInterval(60); rejectsMove(changed,proposal)
+        // A drag names the occurrence by ID and start; an end or revision changed since the widget read doesn't stop it.
+        changed = base; changed.end = changed.end.addingTimeInterval(1800); changed.modified = .now
+        let movedLonger = try NativeEditRules.moved(changed,proposal:proposal)
+        precondition(movedLonger.start == proposal.start && movedLonger.end.timeIntervalSince(movedLonger.start) == changed.end.timeIntervalSince(changed.start))
         rejectsMove(readOnly,proposal)
         var wrongProposal = proposal; wrongProposal.occurrenceID = "duplicate-other-occurrence"; rejectsMove(base,wrongProposal)
         wrongProposal = proposal; wrongProposal.sourceID = "other-calendar"; rejectsMove(base,wrongProposal)
@@ -62,19 +77,19 @@ import Foundation
         let shiftedTimed = NativeEditRules.movingStart(base,to:date(26,22),calendar:calendar)
         precondition(shiftedTimed.end.timeIntervalSince(shiftedTimed.start) == base.end.timeIntervalSince(base.start))
         precondition(shiftedTimed.notes == base.notes && shiftedTimed.timeZoneID == base.timeZoneID && shiftedTimed.itemID == base.itemID)
-        let approval=NativeDateReview(discoveryID:"proposal",registration:"account",date:date(26,22),hasTime:true,expectedModified:base.modified,evidence:"Fictional source")
+        let approval=NativeDateReview(discoveryID:"proposal",registration:"account",date:date(26,22),hasTime:true,evidence:"Fictional source")
         let approved=try approval.applying(to:base)
         precondition(approved == shiftedTimed,"Direct approval changes only the proposed start while preserving duration and all other fields")
         func rejectsApproval(_ review:NativeDateReview,_ item:NativeEditDetails) {do {_ = try review.applying(to:item);preconditionFailure("Invalid approval accepted")} catch {}}
-        var stale=base;stale.modified = .now;rejectsApproval(approval,stale)
         var exact=approval
-        exact.expectedOccurrenceID=base.occurrenceID;exact.expectedSourceID=base.sourceID;exact.expectedTitle=base.title
-        exact.expectedStart=base.start;exact.expectedEnd=base.end;exact.expectedHasTime = !base.allDay
+        exact.expectedOccurrenceID=base.occurrenceID;exact.expectedSourceID=base.sourceID
         let exactApproved=try exact.applying(to:base);precondition(exactApproved == shiftedTimed)
+        // The proposal names its occurrence; edits made to it since don't stop the approved date change.
+        var edited=base;edited.modified = .now;edited.title="Renamed since the proposal";edited.notes="Synced notes"
+        let editedApproved=try exact.applying(to:edited)
+        precondition(editedApproved.start == shiftedTimed.start && editedApproved.title == edited.title && editedApproved.notes == edited.notes)
         var wrongTarget=base;wrongTarget.occurrenceID="another-occurrence";rejectsApproval(exact,wrongTarget)
         wrongTarget=base;wrongTarget.sourceID="another-calendar";rejectsApproval(exact,wrongTarget)
-        wrongTarget=base;wrongTarget.title="Changed title without timestamp";rejectsApproval(exact,wrongTarget)
-        wrongTarget=base;wrongTarget.start=base.start.addingTimeInterval(60);rejectsApproval(exact,wrongTarget)
         rejectsApproval(approval,readOnly)
         var wrongTime=approval;wrongTime.hasTime=false;rejectsApproval(wrongTime,base)
         var dayReview=approval;dayReview.hasTime=false;dayReview.date=Calendar.current.startOfDay(for:date(28))
@@ -89,7 +104,7 @@ import Foundation
         let reminder = NativeEditDetails(kind:.reminder,itemID:"reminder",occurrenceID:"reminder",sourceID:"list",title:"Same title",notes:"",writable:true)
         var due = reminder; due.hasTime = true; rejects(due,reminder)
         due.due = date(25,8); try NativeEditRules.validate(due,baseline:reminder)
-        let reminderReview=NativeDateReview(discoveryID:"reminder-proposal",registration:"account",date:date(26,8),hasTime:true,expectedModified:due.modified,evidence:"Fictional source")
+        let reminderReview=NativeDateReview(discoveryID:"reminder-proposal",registration:"account",date:date(26,8),hasTime:true,evidence:"Fictional source")
         let approvedReminder=try reminderReview.applying(to:due)
         var expectedReminder=due;expectedReminder.due=date(26,8)
         precondition(approvedReminder == expectedReminder,"Reminder approval preserves title, notes, identity, list and other native fields")
@@ -153,6 +168,44 @@ import Foundation
         precondition(same(.init(frequency:"yearly",monthDays:[26],months:[4]),.init(frequency:"yearly")),"Implicit month rejected")
         precondition(!same(.init(frequency:"yearly",months:[5]),.init(frequency:"yearly")),"Different month accepted")
         precondition(reminder == NativeEditDetails(kind:.reminder,itemID:"reminder",occurrenceID:"reminder",sourceID:"list",title:"Same title",notes:"",writable:true), "Reminder baseline fields are stable across fresh reads")
-        print("PASS: edit identity, stale-field comparison foundation, read-only/recurrence rules, date validation, deterministic reminder baseline and inclusive all-day/DST boundaries")
+        // 8 December: deleting one occurrence of a weekly Exchange series restamps the whole series, so
+        // the other occurrences read earlier in the same chat no longer matched field for field and
+        // eight of ten deletions were refused. Identity is all that is compared now.
+        var weekly = base; weekly.itemID = "cipolla"; weekly.recurring = true; weekly.recurrenceRules = [.init(frequency:"weekly")]; weekly.modified = date(20)
+        weekly.occurrenceID = "exchange-series@" + String(date(29,10).timeIntervalSince1970); weekly.start = date(29,10); weekly.end = date(29,11)
+        var restamped = weekly; restamped.modified = date(25)
+        precondition(NativeEditRules.sameItem(restamped,as:weekly),"A sibling deletion's restamp made this a different occurrence")
+        var reissued = restamped; reissued.occurrenceID = "reissued-series@" + String(weekly.start.timeIntervalSince1970)
+        precondition(NativeEditRules.sameItem(reissued,as:weekly),"A reissued provider identifier hid the same item at the same start")
+        var renamed = weekly; renamed.title = "Renamed"; renamed.notes = "New notes"; renamed.location = "Elsewhere"; renamed.end = date(29,12)
+        precondition(NativeEditRules.sameItem(renamed,as:weekly),"Changed fields made this a different item")
+        var sibling = weekly; sibling.occurrenceID = "exchange-series@" + String(date(22,10).timeIntervalSince1970); sibling.start = date(22,10)
+        precondition(!NativeEditRules.sameItem(sibling,as:weekly),"Another occurrence of the series accepted")
+        var otherItem = weekly; otherItem.itemID = "other"; otherItem.occurrenceID = "other@1"
+        precondition(!NativeEditRules.sameItem(otherItem,as:weekly),"Another event at the same start accepted")
+        var otherReminder = reminder; otherReminder.itemID = "other-reminder"
+        precondition(NativeEditRules.sameItem(due,as:reminder) && !NativeEditRules.sameItem(otherReminder,as:reminder) && !NativeEditRules.sameItem(weekly,as:reminder))
+        // A save from an earlier read changes only what it asked for and keeps changes made since.
+        var titleOnly = base; titleOnly.title = "Requested title"
+        var current = base; current.notes = "Notes changed on another device"; current.location = "Room 4"; current.modified = date(26); current.occurrenceID = "current-occurrence"
+        let merged = NativeEditRules.merging(titleOnly,from:base,onto:current)
+        precondition(merged.title == "Requested title" && merged.notes == current.notes && merged.location == current.location && merged.modified == current.modified && merged.occurrenceID == current.occurrenceID)
+        try NativeEditRules.validate(merged,baseline:current)
+        var bothChanged = base; bothChanged.notes = "Requested notes"
+        precondition(NativeEditRules.merging(bothChanged,from:base,onto:current).notes == "Requested notes","The requested change wins over one made since")
+        let movedRequest = NativeEditRules.movingStart(base,to:date(27,9)), longer = { var value = current; value.end = current.end.addingTimeInterval(3600); return value }()
+        let mergedMove = NativeEditRules.merging(movedRequest,from:base,onto:longer)
+        precondition(mergedMove.start == movedRequest.start && mergedMove.end == movedRequest.end && mergedMove.notes == current.notes,"Start, end and all-day move together")
+        var dueRequest = reminder; dueRequest.due = date(27,9); dueRequest.hasTime = true
+        var reminderNow = reminder; reminderNow.title = "Renamed on phone"
+        let mergedDue = NativeEditRules.merging(dueRequest,from:reminder,onto:reminderNow)
+        precondition(mergedDue.due == dueRequest.due && mergedDue.hasTime && mergedDue.title == "Renamed on phone")
+        precondition(NativeEditRules.merging(base,from:base,onto:current) == current,"An unchanged request rewrites nothing")
+        // Undo reverts only what the edit changed.
+        var savedTitle = merged; savedTitle.modified = date(27)
+        let titleUndo = NativeEditRules.undo(read:base,edited:titleOnly,saved:savedTitle)
+        let undone = try NativeEditRules.restoring(titleUndo)
+        precondition(undone.title == base.title && undone.notes == current.notes && undone.location == current.location && undone.occurrenceID == savedTitle.occurrenceID)
+        print("PASS: edit identity (same item and occurrence, not every field), saves merged onto the current item, Undo of only the requested change, read-only/recurrence rules, date validation, deterministic reminder baseline and inclusive all-day/DST boundaries")
     }
 }

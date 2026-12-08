@@ -586,16 +586,11 @@ import EventKit
             model.proactive.dismiss(removal,model:model)
             checks["native Dismiss preserves all event fields"]=try await model.eventKit.editSession(.event(original)).item == baseline
             model.proactive.undo(model)
-            let claim:NativeWriteClaim = {try await model.eventKit.changeRemovalFixture(fixture,key:"single")}
-            do {_=try await model.eventKit.deleteItem(baseline:baseline,scope:.occurrence,claim:claim);checks["external notes change during claim prevents removal"]=false}
-            catch is NativePreSaveFailure {checks["external notes change during claim prevents removal"]=true}
+            // The proposal names the occurrence; an outside edit to it (new notes) doesn't stop the removal.
+            try await model.eventKit.changeRemovalFixture(fixture,key:"single")
             await model.approveDiscovery(removal)
-            checks["old proposal refuses externally changed event"]=model.proactive.state.records[0].reviewState == nil && model.reviewApprovalError != nil
-            let changed=try await model.eventKit.removalFixtureEvent(fixture,key:"single")
-            let fresh=try seedRemoval(model,event:changed)
-            await model.approveDiscovery(fresh)
-            checks["Approve verifies native absence and persists receipt"]=try await model.eventKit.removalFixtureCount(fixture,key:"single") == 0 && model.proactive.state.records[0].reviewState == "approved"
-            await model.approveDiscovery(fresh)
+            checks["Approve after an outside edit removes the same occurrence and persists receipt"]=try await model.eventKit.removalFixtureCount(fixture,key:"single") == 0 && model.proactive.state.records[0].reviewState == "approved"
+            await model.approveDiscovery(removal)
             checks["repeated Approve does not replay removal"]=try await model.eventKit.removalFixtureCount(fixture,key:"single") == 0 && !model.writing
             let recurring=try await model.eventKit.removalFixtureEvent(fixture,key:"repeat",index:1)
             let repeatingRecord=try seedRemoval(model,event:recurring)

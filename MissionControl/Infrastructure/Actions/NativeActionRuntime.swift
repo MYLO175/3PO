@@ -21,7 +21,7 @@ struct ActionResult { var message: String; var undoToken: String? = nil; var ite
 }
 
 protocol NativeActionWriting {
-    func applyTool(_ draft: ActionDraft, reminder: TaskItem?, event: AgendaEvent?, marker: String, allowedCalendars: Set<String>, allowedLists: Set<String>, expectedDetails: NativeEditDetails?, valid: NativeWriteValidity?) async throws -> ActionResult
+    func applyTool(_ draft: ActionDraft, reminder: TaskItem?, event: AgendaEvent?, marker: String, allowedCalendars: Set<String>, allowedLists: Set<String>, valid: NativeWriteValidity?) async throws -> ActionResult
     func deleteItem(baseline: NativeEditDetails, scope: NativeChangeScope, valid: NativeWriteValidity?, claim: NativeWriteClaim?) async throws -> String
     #if DEBUG
     func clearRequestMarker(id: String, receiptKey: String, eventScope: NativeChangeScope?, valid: @escaping NativeWriteValidity) async throws -> NativeItemKind?

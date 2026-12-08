@@ -103,7 +103,8 @@ enum PAInstructionRules {
     }
 
     @MainActor private static func current(_ issued: PAMemory, memory: PAMemoryStore, registration: String) throws {
-        guard memory.enabled, let saved = memory.records.first(where: { $0.id == issued.id }), saved == issued, saved.registration == registration,
+        // The read rule is named by ID; fields changed since the read (organisation, review state) don't matter.
+        guard memory.enabled, let saved = memory.records.first(where: { $0.id == issued.id }), saved.registration == registration,
               saved.source == nil, saved.conversationID == nil, saved.supportsInstructionScope, saved.effectiveInstructionScope != nil,
               MemoryRules.usable(saved, registration: registration) else { throw PAInstructionFailure("That rule changed or is no longer followed. Read the current instructions before changing it.") }
     }

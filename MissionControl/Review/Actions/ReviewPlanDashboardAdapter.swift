@@ -32,8 +32,10 @@ struct ReviewDraftEvidence:Codable,Equatable {
     }
     func executeReviewActions(_ call:PAFunctionCall,job:ReviewWorkJob,valid:@escaping NativeWriteValidity,didSave:@escaping @MainActor (Bool)->Void) async throws->ReviewActionExecution {
         let input=try ReviewPlanTools.execution(call)
-        guard valid(),let plan=reviewWork.plan(job.scope.registration,conversation:job.conversationID),plan.revision == input.revision,
-              Set(input.actions).isSubset(of:Set(plan.actions.map(\.id))) else {throw ActionFailure.message("The exact Review plan changed. Re-read its issued actions before acting.")}
+        // Issued action IDs are immutable payload identities; the plan revision moves with every
+        // checkbox click, so it is not compared.
+        guard valid(),let plan=reviewWork.plan(job.scope.registration,conversation:job.conversationID),
+              Set(input.actions).isSubset(of:Set(plan.actions.map(\.id))) else {throw ActionFailure.message("These Review actions are no longer in the plan. Re-read its issued actions before acting.")}
         let actions=plan.actions.filter{input.actions.contains($0.id)}
         for (index,action) in actions.enumerated() where actions.prefix(index).contains(where:{Self.samePreparedReviewAction($0,action)}) {
             throw ActionFailure.message("These IDs describe the same prepared action. Choose one current action ID; no changes were made.")
@@ -47,7 +49,7 @@ struct ReviewDraftEvidence:Codable,Equatable {
         let history=assistant.conversation(job.conversationID)?.turns.filter{$0.completed}.suffix(8).map{["role":$0.role,"content":$0.content]} ?? []
         _=try await PAToolAuthorization.check(call:call,args:args,human:job.human,history:history,target:target,model:self,inferenceModel:job.scope.model)
         guard valid() else {throw ActionFailure.message("This request changed before any action was issued.")}
-        let results=try await reviewWork.performCaptured(job.id,revision:input.revision,actions:input.actions,valid:valid,didSave:{action in
+        let results=try await reviewWork.performCaptured(job.id,actions:input.actions,valid:valid,didSave:{action in
             let payload=try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)
             didSave(payload?.project != nil)
         })

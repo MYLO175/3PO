@@ -763,6 +763,7 @@ struct CalendarRemovalReviewSession:Identifiable {
             var saved = false
             do {
                 let baseline = try await eventKit.editSession(.reminder(reminder)).item
+                try NativeCompletionRules.validateCompletion(reminder, details: baseline)
                 undoToken = try await eventKit.complete(id: reminder.id, valid: {
                     owner.registration == self.nativeCollectionScope.registration && owner.storage == self.nativeCollectionScope.storage
                 }, expected: baseline)
@@ -842,7 +843,7 @@ struct CalendarRemovalReviewSession:Identifiable {
     }
     func dateReviewTarget(_ record:PADiscovery)->NativeEditTarget? {
         guard let change=record.proposedChange,let date=change.date() else {return nil}
-        let review=NativeDateReview(discoveryID:record.id,registration:record.registration,date:date,hasTime:change.hasTime,expectedModified:change.target.modified,evidence:record.message+"\n\nWhy this item: "+change.connection+"\n\nSource: "+record.evidence,discoveryApproval:preparedApprovalSnapshot(record),expectedOccurrenceID:change.target.itemID,expectedSourceID:change.target.sourceID,expectedTitle:change.target.title,expectedStart:change.target.start,expectedEnd:removalEditorEnd(change.target),expectedDue:change.target.due,expectedHasTime:change.target.hasTime)
+        let review=NativeDateReview(discoveryID:record.id,registration:record.registration,date:date,hasTime:change.hasTime,evidence:record.message+"\n\nWhy this item: "+change.connection+"\n\nSource: "+record.evidence,discoveryApproval:preparedApprovalSnapshot(record),expectedOccurrenceID:change.target.itemID,expectedSourceID:change.target.sourceID)
         if change.target.kind == "event",let item=(paOrientation?.calendar ?? calendarData).events.first(where:{$0.id == change.target.itemID}) {return .reviewEvent(item,review)}
         if change.target.kind == "reminder",let item=reminderData.reminders.first(where:{$0.id == change.target.itemID}) {return .reviewReminder(item,review)}
         return nil
@@ -900,19 +901,14 @@ struct CalendarRemovalReviewSession:Identifiable {
             if record.registration == inference.activeID {reviewApprovalError=error.localizedDescription;reviewApprovalErrorID=record.id;reviewApprovalErrorAccount=record.registration}
         }
     }
+    /// The proposal names its occurrence (and calendar); edits made to the event since the proposal
+    /// (a new title or notes, a sync, a sibling occurrence removed) don't stop the approved removal.
     func validateCalendarRemoval(_ record:PADiscovery,baseline:NativeEditDetails)throws {
         guard record.registration == inference.activeID,proactive.canReview(record.id,model:self),
               currentPreparedApproval(record),let removal=record.proposedRemoval,removal.valid,
-              baseline.kind == .event,baseline.writable,baseline.occurrenceID == removal.target.itemID,baseline.sourceID == removal.target.sourceID,
-              baseline.title == removal.target.title,baseline.start == removal.target.start,baseline.end == removalEditorEnd(removal.target),
-              !baseline.allDay == removal.target.hasTime,baseline.modified == removal.target.modified else {
-            throw ActionFailure.message("The proposal or Calendar event changed. Reopen it before approving removal.")
+              baseline.kind == .event,baseline.writable,baseline.occurrenceID == removal.target.itemID,baseline.sourceID == removal.target.sourceID else {
+            throw ActionFailure.message("The proposal changed or its Calendar event is no longer there. Reopen it before approving removal.")
         }
-    }
-    private func removalEditorEnd(_ target:DiscoveryNativeTarget)->Date? {
-        guard let end=target.end,!target.hasTime else {return target.end}
-        let day=Calendar.current.startOfDay(for:end)
-        return end == day ? end : Calendar.current.date(byAdding:.day,value:1,to:day)
     }
     func saveCalendarRemoval(_ record:PADiscovery,baseline:NativeEditDetails,selectedModel:String,sourceScope:String,occurrenceConfirmed:Bool = false,additionalValidity:NativeWriteValidity? = nil) async throws {
         #if DEBUG
@@ -1005,10 +1001,11 @@ struct CalendarRemovalReviewSession:Identifiable {
               value.registration == proposal.registration else {throw LifeWorkspaceFailure.message("Another operation or account change is in progress. Your draft is kept.")}
         guard additionalValidity?() ?? true else {throw LifeWorkspaceFailure.message("This request stopped before saving.")}
         if let acceptedSnapshot {guard acceptedPreparedApproval(acceptedSnapshot) else {throw LifeWorkspaceFailure.message("The approved concrete action changed.")}} else {try validatePreparedApproval(proposal)}
-        guard let change=proposal.proposedProjectChange,value.id == baseline.id,value.id == change.task.id,baseline.revision == change.task.revision,value.due == change.newDue else {throw LifeWorkspaceFailure.message("The approved task date change is unavailable.")}
-        guard let current=assistant.projects.items(value.registration,includeTopics:true).first(where:{$0.id == value.id}),current.revision == baseline.revision,current.parentID == change.parentID,current.status != .done,current.status != .archived else {throw LifeWorkspaceFailure.message("This project task changed since you approved it. Reopen it before saving.")}
+        guard let change=proposal.proposedProjectChange,value.id == baseline.id,value.id == change.task.id,value.due == change.newDue else {throw LifeWorkspaceFailure.message("The approved task date change is unavailable.")}
+        // Only the due date changes, on the task as it is now; other edits since the suggestion are kept.
+        guard let current=assistant.projects.items(value.registration,includeTopics:true).first(where:{$0.id == value.id}),current.status != .done,current.status != .archived else {throw LifeWorkspaceFailure.message("This project task is gone, done or archived, so its date was not changed.")}
         var item=current;item.due=change.newDue
-        _ = try assistant.projects.save(item,expected:baseline.revision,receipt:.init(id:"project-suggestion:"+proposal.id,registration:item.registration,result:"Changed a project task's due date after review.",itemID:item.id))
+        _ = try assistant.projects.save(item,expected:current.revision,receipt:.init(id:"project-suggestion:"+proposal.id,registration:item.registration,result:"Changed a project task's due date after review.",itemID:item.id))
     }
     func createNativeItem(_ request: NativeCreationRequest, baseline: NativeEditDetails, edited: NativeEditDetails, dateSelected: Bool,additionalValidity:(@MainActor ()->Bool)? = nil,acceptedSnapshot:ReviewPreparedPayload? = nil) async throws {
         #if DEBUG
@@ -1048,7 +1045,7 @@ struct CalendarRemovalReviewSession:Identifiable {
     func moveCalendarEvent(_ event: AgendaEvent, to start: Date, valid: NativeWriteValidity? = nil) async throws {
         guard !writing, !assistant.busy, valid?() ?? true else { throw ActionFailure.message("Calendar controls changed or another operation is running; the event was not moved.") }
         let session = try await eventKit.editSession(.event(event))
-        guard valid?() ?? true, session.item.modified == event.modified else { throw IntegrationError.missing }
+        guard valid?() ?? true else { throw IntegrationError.missing }
         let proposal = NativeEventMoveProposal(occurrenceID:event.id,sourceID:event.calendarID,originalStart:event.start,originalEnd:event.end,start:start)
         let edited = try NativeEditRules.moved(session.item,proposal:proposal)
         // A pointer drag selects one visible occurrence, never the whole series.
@@ -1066,14 +1063,14 @@ struct CalendarRemovalReviewSession:Identifiable {
         var claimedReview=false
         do {
             let valid:NativeWriteValidity = { [self] in
-                nativeOwner.registration == inference.activeID && nativeOwner.storage == nativeCollectionScope.storage && (validity?() ?? true) && (review.map{$0.registration == inference.activeID && $0.expectedModified == baseline.modified && currentPreparedApproval($0.discoveryID,registration:$0.registration,snapshot:$0.discoveryApproval)} ?? true)
+                nativeOwner.registration == inference.activeID && nativeOwner.storage == nativeCollectionScope.storage && (validity?() ?? true) && (review.map{$0.registration == inference.activeID && currentPreparedApproval($0.discoveryID,registration:$0.registration,snapshot:$0.discoveryApproval)} ?? true)
             }
             let claim:NativeWriteClaim = { [self] in if let review {
                 guard review.registration == inference.activeID else {throw ActionFailure.message("Review account changed; reopen the inbox.")}
                 try proactive.beginReview(review.discoveryID,model:self);claimedReview=true
             } }
             let saved = try await eventKit.saveEdit(baseline:baseline,edited:edited,scope:scope,valid:valid,claim:review == nil ? nil : claim)
-            editUndo = NativeEditRules.supportsUndo(baseline:baseline,edited:edited,scope:scope) ? NativeEditUndo(original:baseline,saved:saved) : nil
+            editUndo = NativeEditRules.supportsUndo(baseline:baseline,edited:edited,scope:scope) ? NativeEditRules.undo(read:baseline,edited:edited,saved:saved) : nil
             if saved.kind == .event { widgetCalendars.invalidate() }
             do {if let review {try proactive.finishReview(review.discoveryID,registration:review.registration)}}
             catch {reconcileVerifiedNativeWrite(saved.kind,owner:nativeOwner);throw error}

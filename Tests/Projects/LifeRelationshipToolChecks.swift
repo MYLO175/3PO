@@ -144,11 +144,20 @@ enum LifeWorkspaceContext {
             let f = try Fixture(), session = try f.session(), call = try f.unlink
             try session.prepareExactReferences(call,args:f.args)
             let capture = session.approvalCapture()
-            if deletedOwner { try f.store.trash(f.owner.id,registration:f.account,keepChildren:true,expectedRevision:f.store.revision) }
-            else { var changed = f.owner; changed.title += " changed"; _ = try f.store.save(changed,expected:f.owner.revision) }
-            rejects("Changed/unavailable owner must reject execution") { _ = try session.execute(call,args:f.args) }
-            rejects("Changed/unavailable owner must reject approval") { try f.session().restoreApprovalCapture(capture,call:call,args:f.args) }
-            check(f.store.state.links == [f.link],"Owner conflict preserves relationship")
+            if deletedOwner {
+                try f.store.trash(f.owner.id,registration:f.account,keepChildren:true,expectedRevision:f.store.revision)
+                rejects("Unavailable owner must reject execution") { _ = try session.execute(call,args:f.args) }
+                rejects("Unavailable owner must reject approval") { try f.session().restoreApprovalCapture(capture,call:call,args:f.args) }
+                check(f.store.state.links == [f.link],"Owner conflict preserves relationship")
+            } else {
+                // 8 December: the owner is named by ID, so renaming it since the read doesn't stop the
+                // requested removal. Saved Approve cards still need the exact read they showed.
+                var changed = f.owner; changed.title += " changed"; let renamed = try f.store.save(changed,expected:f.owner.revision)
+                rejects("A saved approval still needs its exact owner revision") { try f.session().restoreApprovalCapture(capture,call:call,args:f.args) }
+                let output = try session.execute(call,args:f.args)
+                check(output.contains("\"saved\":true") && !f.store.state.links.contains { $0.id == f.link.id },"A renamed owner still has its link removed")
+                check(f.store.state.items.first { $0.id == f.owner.id } == renamed,"The rename made since the read is kept")
+            }
         }
         do {
             let f = try Fixture(), session = try f.session(), call = try f.unlink

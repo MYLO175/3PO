@@ -74,8 +74,9 @@ import CryptoKit
         }
         return result
     }
-    /// Local read preparation precedes semantic checking. Previously issued
-    /// stale targets are rejected rather than silently rebased onto new content.
+    /// Local read preparation precedes semantic checking. A reference names its item by exact ID;
+    /// changes made to it since an earlier read (an edit in the widget, a sibling reorder, an earlier
+    /// change in the same chat) don't stop the request. Writes apply only their fields to the current item.
     func prepareExactReferences(_ call: PAFunctionCall, args: [String:Any]) throws {
         guard registration == model.inference.activeID else { throw LifeWorkspaceFailure.message("Account changed; project operation stopped.") }
         if try hasReceipt(call,args:args) { return }
@@ -92,9 +93,8 @@ import CryptoKit
         for (id,parent) in references {
             guard let item = all.first(where: { $0.id == id }),
                   restoring ? item.deletedAt != nil : item.deletedAt == nil,
-                  !parent || !item.kind.isWork,
-                  issued[id].map({ $0.revision == item.revision }) ?? true else {
-                throw LifeWorkspaceFailure.message("The exact project item is unavailable or changed. Read its current state before changing or linking it.")
+                  !parent || !item.kind.isWork else {
+                throw LifeWorkspaceFailure.message("The exact project item is unavailable. Read its current state before changing or linking it.")
             }
         }
         var prepared = Set(references.keys)
@@ -109,14 +109,11 @@ import CryptoKit
         if call.name == "create_life_items", references.isEmpty {
             prepared.formUnion(all.prefix(60).map(\.id))
         }
-        for item in all where prepared.contains(item.id) {
-            if issued[item.id] == nil { issued[item.id] = item }
-        }
+        for item in all where prepared.contains(item.id) { issued[item.id] = item }
         approvalReferenceIDs = prepared
         if call.name == "show_project_view" {
             guard let id = (args["widget"] as? String).flatMap(UUID.init(uuidString:)),
-                  let widget = model.workspace.selected.widgets.first(where: { $0.id == id && $0.kind == .projects }),
-                  issuedWidgets[id].map({ $0 == widget }) ?? true else { throw LifeWorkspaceFailure.message("The exact Projects widget is unavailable or changed.") }
+                  let widget = model.workspace.selected.widgets.first(where: { $0.id == id && $0.kind == .projects }) else { throw LifeWorkspaceFailure.message("The exact Projects widget is unavailable.") }
             issuedWidgets[id] = widget
         }
     }
@@ -172,8 +169,8 @@ import CryptoKit
         store.state.links.first { $0.id == id && $0.registration == registration && (includeTopics || $0.conversationID == nil || $0.conversationID == topic) }
     }
     private func current(_ text: String?) throws -> LifeItem {
-        guard let id = text.flatMap(UUID.init(uuidString:)), let issued = issued[id],
-              let value = store.items(registration, topic: topic, includeTopics: includeTopics).first(where: { $0.id == id }), value.revision == issued.revision else {
+        guard let id = text.flatMap(UUID.init(uuidString:)), issued[id] != nil,
+              let value = store.items(registration, topic: topic, includeTopics: includeTopics).first(where: { $0.id == id }) else {
             throw LifeWorkspaceFailure.message("Read the current exact project item before changing or linking it.")
         }
         return value
@@ -188,7 +185,7 @@ import CryptoKit
         }
         let all = store.items(registration, topic:topic, includeTopics:includeTopics,includeDeleted:true)
         var targets: [[String:Any]] = requested.sorted { $0.uuidString < $1.uuidString }.compactMap { id in
-            guard let item = issued[id], all.contains(where: { $0.id == id && $0.revision == item.revision }) else { return nil }
+            guard issued[id] != nil, let item = all.first(where: { $0.id == id }) else { return nil }
             return ["id":item.id.uuidString, "titleData":item.title, "kind":item.kind.workspaceKind.rawValue, "status":item.status.rawValue, "pathData":LifeItemQuery.path(item, in:all).map(\.title), "directContentCount":all.filter{$0.parentID == item.id && $0.deletedAt == nil}.count, "directContentsData":Array(all.filter{$0.parentID == item.id && $0.deletedAt == nil}.prefix(20)).map{["id":$0.id.uuidString,"title":$0.title,"kind":$0.kind.workspaceKind.rawValue]}]
         }
         if args.count == 1, args["authorization"] != nil, let ticket = store.undoEdit(registration) {
@@ -331,7 +328,7 @@ import CryptoKit
             return try json(["saved":true, "result":summary])
         case "show_project_view":
             guard evaluationStore == nil else { throw LifeWorkspaceFailure.message("Disposable evaluations cannot change your dashboard.") }
-            guard let id = text("widget").flatMap(UUID.init(uuidString:)), let baseline = issuedWidgets[id], var widget = model.workspace.selected.widgets.first(where: { $0.id == id && $0.kind == .projects }), widget == baseline else { throw LifeWorkspaceFailure.message("Read an unchanged Projects widget on this dashboard first. Add one through Add widget if none is available.") }
+            guard let id = text("widget").flatMap(UUID.init(uuidString:)), issuedWidgets[id] != nil, var widget = model.workspace.selected.widgets.first(where: { $0.id == id && $0.kind == .projects }) else { throw LifeWorkspaceFailure.message("Read the Projects widget on this dashboard first. Add one through Add widget if none is available.") }
             let root = try text("root").map { try current($0).id }
             if widget.configuration.projectRoots == nil { widget.configuration.projectRoots = [:] }
             widget.configuration.projectRoots?[registration] = root?.uuidString ?? ""; widget.configuration.projectView = text("view"); widget.configuration.projectOnlyUnfinished = args["unfinished"] as? Bool

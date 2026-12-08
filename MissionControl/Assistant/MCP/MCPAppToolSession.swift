@@ -115,7 +115,7 @@ import Foundation
             }
             let saved = try instruction(target)
             guard saved.text == value || saved.text == value.trimmingCharacters(in: .whitespacesAndNewlines) else { throw ActionFailure.message("The instruction save could not be verified. Read it before continuing.") }
-            instructionReads.removeValue(forKey: target)
+            instructionReads[target] = saved
             return try json(result("Updated 3PO instructions: " + target, ["target": target, "revision": saved.revision]))
         case "read_context_notes":
             guard model.contextPages.isReadable else { throw ContextPageFailure.unavailable }
@@ -185,8 +185,10 @@ import Foundation
             guard memory.put(record), memory.permittedRecords.contains(where: { $0.id == record.id && $0.text == value }) else { throw ActionFailure.message(memory.error ?? "Memory save could not be verified.") }
             return try json(result("Saved shared 3PO memory.", ["id": record.id.uuidString]))
         case "change_memory":
-            guard memory.enabled, let id = text("id").flatMap(UUID.init(uuidString:)), let prior = memories[id],
-                  memory.permittedRecords.contains(prior), prior.registration == registration, prior.supersededBy == nil, prior.sourceInvalidation == nil,
+            // The read memory is named by ID; fields changed since (organisation, review state, a
+            // group revision) don't stop the change, and a correction starts from the current record.
+            guard memory.enabled, let id = text("id").flatMap(UUID.init(uuidString:)), memories[id] != nil,
+                  let prior = memory.permittedRecords.first(where: { $0.id == id }), prior.registration == registration, prior.supersededBy == nil, prior.sourceInvalidation == nil,
                   let evidence = text("evidence"), !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ActionFailure.message("Read the current permitted memory before changing it, and supply the current human request.") }
             let operation = text("operation")!
             var resultID = id
@@ -208,6 +210,7 @@ import Foundation
             guard success else { throw ActionFailure.message(memory.error ?? "Memory change could not be saved.") }
             guard operation == "forget" ? !memory.permittedRecords.contains(where: { $0.id == id }) : memory.records.contains(where: { $0.id == resultID && (operation == "correct" ? $0.text == text("text") : operation == "resolve" ? $0.resolved != nil : $0.resolved == nil) }) else { throw ActionFailure.message("The memory outcome could not be verified.") }
             memories.removeValue(forKey: id)
+            if operation != "forget", let changed = memory.permittedRecords.first(where: { $0.id == resultID }) { memories[resultID] = changed }
             return try json(result("Saved 3PO memory change: " + operation, ["id": resultID.uuidString]))
         case "read_review_inbox":
             guard let offset = args["offset"] as? Int, (0...1_000_000).contains(offset) else { throw ActionFailure.message("Supply a nonnegative Review offset, starting at zero.") }
@@ -224,7 +227,7 @@ import Foundation
                              "coverage": "Saved Review presentation only. Suggestions are proposals, not approvals or proof of current native state. Use source reads and separate change tools for requested work."])
         case "dismiss_review_item":
             let id = text("id")!, revision = text("revision")!
-            guard reviewReads[id] == revision, try reviewRows().contains(where: { $0["id"] as? String == id && $0["revision"] as? String == revision }) else { throw ActionFailure.message("This Review item changed. Read its current version before acknowledging it.") }
+            guard reviewReads[id] == revision, try reviewRows().contains(where: { $0["id"] as? String == id && $0["revision"] as? String == revision }) else { throw ActionFailure.message("This Review item is gone or has new mail since it was read. Read its current version before acknowledging it.") }
             let inbox = model.reviewInbox
             willMutate()
             if id.hasPrefix("email:"), let card = inbox.emailCards.first(where: { "email:" + $0.id == id }) {
@@ -250,8 +253,10 @@ import Foundation
             projectNotes[id] = item
             return try json(["id": id.uuidString, "title": item.title, "revision": item.revision.uuidString, "notes": try object(item.noteCards)])
         case "change_project_note":
-            guard let id = text("id").flatMap(UUID.init(uuidString:)), let captured = projectNotes[id], text("revision") == captured.revision.uuidString,
-                  let current = model.assistant.projects.items(registration, includeTopics: true).first(where: { $0.id == id }), current == captured else { throw ActionFailure.message("Read the current project note cards before editing them.") }
+            // The note cards were read and the project is still there. Other edits to the project since
+            // the read don't stop this; only the named card (or a new one) changes on the current item.
+            guard let id = text("id").flatMap(UUID.init(uuidString:)), projectNotes[id] != nil,
+                  let current = model.assistant.projects.items(registration, includeTopics: true).first(where: { $0.id == id }) else { throw ActionFailure.message("Read the project note cards before editing them.") }
             var edited = current
             let value = text("text")!
             if let noteID = text("noteID") {
@@ -268,7 +273,7 @@ import Foundation
             willMutate()
             let saved = try model.assistant.projects.save(edited, expected: current.revision)
             guard model.assistant.projects.items(registration, includeTopics: true).contains(saved) else { throw ActionFailure.message("The project note save could not be verified.") }
-            projectNotes.removeValue(forKey: id)
+            projectNotes[id] = saved
             return try json(result("Saved project note card.", ["id": id.uuidString, "revision": saved.revision.uuidString]))
         default: throw ActionFailure.message("Unsupported external tool.")
         }
@@ -281,12 +286,10 @@ import Foundation
         }
         return model.assistant.memory.instructionPreferences(scope, registration: registration)
     }
+    /// The revision covers only the editable text that change_instructions replaces. Learned rules are
+    /// separate memory (changed with change_memory), so a learned rule changing doesn't stop a text edit.
     private func instruction(_ target: String) throws -> Instruction {
-        var value = try baseInstruction(target)
-        if target == "review" { return value }
-        let learned = instructionMemories(target)
-        if !learned.isEmpty { value.revision += ":" + (try version(learned)) }
-        return value
+        try baseInstruction(target)
     }
     private func baseInstruction(_ target: String) throws -> Instruction {
         if target == "brief" {
@@ -342,13 +345,16 @@ import Foundation
     private func reviewRows() throws -> [[String: Any]] {
         let inbox = model.reviewInbox
         var rows: [[String: Any]] = []
-        func row<T: Encodable>(_ prefix: String, _ id: String, _ value: T, title: String) throws {
+        // An email card's revision is its source version: acknowledging it must not hide mail added
+        // since the read. A regenerated summary, read flag or draft edit is not new mail. Other cards are
+        // named by identity; their other fields changing (a claimed notification) doesn't matter.
+        func row<T: Encodable>(_ prefix: String, _ id: String, _ value: T, title: String, revision: String? = nil) throws {
             let data = try object(value)
             let encoded = try json(data)
-            rows.append(["id": prefix + id, "revision": try version(value), "title": String(title.prefix(1000)),
+            rows.append(["id": prefix + id, "revision": revision ?? prefix + id, "title": String(title.prefix(1000)),
                          "data": encoded.utf8.count <= 20_000 ? data : String(encoded.prefix(10_000)), "dataTruncated": encoded.utf8.count > 20_000])
         }
-        for card in inbox.emailCards { try row("email:", card.id, card.summary, title: card.message.subject) }
+        for card in inbox.emailCards { try row("email:", card.id, card.summary, title: card.message.subject, revision: ReviewAcknowledgementRules.emailVersion(card.message, card.summary)) }
         for discovery in inbox.discoveries { try row("discovery:", discovery.id, discovery, title: discovery.message) }
         for question in inbox.questions { try row("brief:", question.id, question, title: question.question) }
         for question in inbox.learningQuestions { try row("memory:", question.id, question, title: question.text) }
