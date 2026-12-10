@@ -59,7 +59,7 @@ struct ProductionReviewConversationView:View {
                     if let summary=sourceSummary {ReviewFeedbackButton(model:model,topic:message.subject,email:.init(message:message,summary:summary),isCurrent:{model.emailSummaries.feedbackSourceCurrent(message,summary:summary,model:model)})}
                     Button("View email") {dismiss();model.select(message)}.controlSize(.small)
                 }
-                Button("Done") {dismiss()}.keyboardShortcut(.defaultAction)
+                Button("Done") {dismiss()}.help("Close this page. Anything 3PO is doing for it carries on.")
             }.padding(.horizontal,22).padding(.vertical,16)
             Divider()
             if usable {
