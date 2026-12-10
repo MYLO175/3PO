@@ -9,7 +9,7 @@ struct CalendarTimelineSegment: Identifiable {
     var lanes: Int
 }
 enum CalendarTimelineLayout {
-    static func segments(_ events: [AgendaEvent], interval: DateInterval) -> [CalendarTimelineSegment] {
+    static func segments(_ events: [AgendaEvent], interval: DateInterval, hourHeight: Double = CalendarTimelineFocus.hourHeight) -> [CalendarTimelineSegment] {
         let clipped = events.filter { !$0.allDay && $0.start < interval.end && ($0.end > interval.start || $0.end == $0.start && $0.start >= interval.start) }
             .sorted { ($0.start,$0.end,$0.id) < ($1.start,$1.end,$1.id) }
         var output: [CalendarTimelineSegment] = [], group: [CalendarTimelineSegment] = [], laneEnds: [Date] = [], groupEnd = interval.start
@@ -17,7 +17,7 @@ enum CalendarTimelineLayout {
         for event in clipped {
             let start = max(event.start,interval.start), end = min(max(event.end,start),interval.end)
             // Minimum visual height is also reserved for collision layout.
-            let visualEnd = min(interval.end,max(end,start.addingTimeInterval(CalendarTimelineFocus.minimumEventHeight/CalendarTimelineFocus.hourHeight*3600)))
+            let visualEnd = min(interval.end,max(end,start.addingTimeInterval(CalendarTimelineFocus.minimumEventHeight/hourHeight*3600)))
             if !group.isEmpty && start >= groupEnd { finish(); groupEnd = interval.start }
             let lane = laneEnds.firstIndex(where: { $0 <= start }) ?? laneEnds.count
             if lane == laneEnds.count { laneEnds.append(visualEnd) } else { laneEnds[lane] = visualEnd }
@@ -34,6 +34,14 @@ enum CalendarTimelineFocus {
     static let minimumEventHeight = 20.0
     /// The one column of hour labels, pinned beside the days.
     static let gutter = 46.0
+    /// "Fit whole day" squeezes the hours so all 24 show in the widget, down to a floor where a
+    /// one-hour event still holds its title; below that the day scrolls again. `viewport` is the widget's
+    /// timeline height, and the allowance is the day names, one all-day row and the grid's margin.
+    static let tightestHour = 22.0
+    static func hourHeight(fitsDay: Bool, viewport: Double) -> Double {
+        guard fitsDay, viewport > 0 else { return hourHeight }
+        return min(hourHeight,max(tightestHour,((viewport-70)/24*2).rounded(.down)/2))
+    }
     static func columnWidth(available: Double, days: Int) -> Double {
         max(days == 1 ? 220 : 125,(available - Double(max(0,days-1))*8)/Double(max(1,days)))
     }
@@ -54,7 +62,7 @@ enum CalendarTimelineFocus {
         return calendar.date(bySettingHour:target,minute:0,second:0,of:start) ?? start
     }
     /// Elapsed time from midnight, so repeated DST hours keep distinct offsets.
-    static func offset(_ date: Date, calendar: Calendar = .current) -> Double {
+    static func offset(_ date: Date, calendar: Calendar = .current, hourHeight: Double = CalendarTimelineFocus.hourHeight) -> Double {
         date.timeIntervalSince(calendar.startOfDay(for:date))/3600*hourHeight
     }
     static func workingHours(on day: Date, calendar: Calendar = .current) -> DateInterval {
@@ -130,23 +138,23 @@ enum CalendarAllDayRows {
 }
 
 enum CalendarTimelineMove {
-    static func destination(start: Date, day: Date, dx: Double, dy: Double, columnWidth: Double, visibleDays: Int, range: DateInterval, calendar: Calendar = .current) -> Date? {
-        guard let target = translated(start:max(start,calendar.startOfDay(for:day)),day:day,dx:dx,dy:dy,columnWidth:columnWidth,visibleDays:visibleDays,range:range,calendar:calendar), let displayed = self.start(on:target.day,y:target.y,calendar:calendar) else { return nil }
+    static func destination(start: Date, day: Date, dx: Double, dy: Double, columnWidth: Double, visibleDays: Int, range: DateInterval, calendar: Calendar = .current, hourHeight: Double = CalendarTimelineFocus.hourHeight) -> Date? {
+        guard let target = translated(start:max(start,calendar.startOfDay(for:day)),day:day,dx:dx,dy:dy,columnWidth:columnWidth,visibleDays:visibleDays,range:range,calendar:calendar,hourHeight:hourHeight), let displayed = self.start(on:target.day,y:target.y,calendar:calendar,hourHeight:hourHeight) else { return nil }
         // Overnight cards may be clipped at midnight. Move the real start by
         // the displayed segment's delta instead of shortening the event.
         return displayed.addingTimeInterval(min(0,start.timeIntervalSince(calendar.startOfDay(for:day))))
     }
-    static func translated(start: Date, day: Date, dx: Double, dy: Double, columnWidth: Double, visibleDays: Int, range: DateInterval, calendar: Calendar = .current) -> (day: Date,y: Double)? {
+    static func translated(start: Date, day: Date, dx: Double, dy: Double, columnWidth: Double, visibleDays: Int, range: DateInterval, calendar: Calendar = .current, hourHeight: Double = CalendarTimelineFocus.hourHeight) -> (day: Date,y: Double)? {
         guard dx.isFinite, dy.isFinite, columnWidth > 0, visibleDays > 0, range.contains(day), let interval = calendar.dateInterval(of:.day,for:day) else { return nil }
         let columns = visibleDays == 1 ? 0 : Int(max(-Double(visibleDays),min(Double(visibleDays),(dx/(columnWidth+8)).rounded())))
         guard let targetDay = calendar.date(byAdding:.day,value:columns,to:day), range.contains(targetDay) else { return nil }
-        let y = max(0,start.timeIntervalSince(interval.start)/3600*CalendarTimelineFocus.hourHeight + dy)
+        let y = max(0,start.timeIntervalSince(interval.start)/3600*hourHeight + dy)
         return (targetDay,y)
     }
     /// Snap elapsed timeline coordinates, preserving both occurrences of repeated DST hours.
-    static func start(on day: Date, y: Double, calendar: Calendar = .current) -> Date? {
+    static func start(on day: Date, y: Double, calendar: Calendar = .current, hourHeight: Double = CalendarTimelineFocus.hourHeight) -> Date? {
         guard y.isFinite, y >= 0, let interval = calendar.dateInterval(of:.day,for:day) else { return nil }
-        let elapsed = (y / CalendarTimelineFocus.hourHeight * 3600 / 900).rounded() * 900
+        let elapsed = (y / hourHeight * 3600 / 900).rounded() * 900
         return interval.start.addingTimeInterval(min(max(0,elapsed),interval.duration-900))
     }
 }

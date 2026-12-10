@@ -23,6 +23,7 @@ struct CalendarWidgetView: View {
     @State private var mounted = false
     @State private var timelinePosition = ScrollPosition()
     @State private var timelineWidth = 0.0
+    @State private var timelineHeight = 0.0
     @State private var weekStrip: Date?
     @State private var leadingIndex = 0
     /// The leading column when scrolling last rested; the all-day band is sized to the days from here.
@@ -52,6 +53,7 @@ struct CalendarWidgetView: View {
     /// The days share the width left beside the pinned hour gutter.
     private var daysWidth: Double { max(0,timelineWidth-CalendarTimelineFocus.gutter) }
     private var weekColumnWidth: Double { CalendarTimelineFocus.weekColumnWidth(available:max(1,daysWidth)) }
+    private var hourHeight: Double { CalendarTimelineFocus.hourHeight(fitsDay:configuration.calendarFitsDay == true,viewport:timelineHeight) }
     private var visibleColumns: Int { CalendarWeekStrip.visibleColumns(viewport:daysWidth,columnWidth:weekColumnWidth) }
     private var dateTitle: String {
         if mode == "month" { return configuration.date.formatted(.dateTime.month(.wide).year()) }
@@ -121,6 +123,9 @@ struct CalendarWidgetView: View {
             }
             Picker("View",selection:$configuration.calendarMode) {
                 Text("Agenda").tag("agenda"); Text("Day").tag("day"); Text("Week").tag("week"); Text("Month").tag("month")
+            }
+            if mode == "day" || mode == "week" {
+                Toggle("Fit whole day",isOn:Binding(get:{ configuration.calendarFitsDay == true },set:{ configuration.calendarFitsDay = $0 ? true : nil }))
             }
             Menu("Calendars") {
                 Button("Show all") { configuration.sourceExclusions = [] }
@@ -204,9 +209,9 @@ struct CalendarWidgetView: View {
         let leading = week ? CalendarWeekStrip.leading(for:configuration.date,visible:visible) : calendar.startOfDay(for:configuration.date)
         let shown = DateInterval(start:leading,end:CalendarWeekStrip.day(visible,from:leading))
         let focus = focusRequest > 0 && shown.contains(.now) ? max(calendar.dateInterval(of:.hour,for:.now)!.start.addingTimeInterval(-3600),calendar.startOfDay(for:.now)) : CalendarTimelineFocus.hour(on:leading,now:.now,events:events)
-        guard week else { timelinePosition.scrollTo(y:CalendarTimelineFocus.offset(focus)); return }
+        guard week else { timelinePosition.scrollTo(y:CalendarTimelineFocus.offset(focus,hourHeight:hourHeight)); return }
         placedLeading = leading
-        showWeek(from:leading,y:CalendarTimelineFocus.offset(focus))
+        showWeek(from:leading,y:CalendarTimelineFocus.offset(focus,hourHeight:hourHeight))
     }
     private func showWeek(from leading: Date, y: Double? = nil, animated: Bool = false) {
         var index = CalendarWeekStrip.index(of:leading,from:stripStart)
@@ -355,7 +360,7 @@ struct CalendarWidgetView: View {
     }
     private var timelineView: some View {
         GeometryReader { geometry in
-            let week = mode == "week", events = self.events, gutter = CalendarTimelineFocus.gutter
+            let week = mode == "week", events = self.events, gutter = CalendarTimelineFocus.gutter, hourHeight = self.hourHeight
             let width = week ? weekColumnWidth : CalendarTimelineFocus.columnWidth(available:max(1,geometry.size.width-gutter),days:1)
             let indices = week ? CalendarWeekStrip.rendered(leading:leadingIndex,visible:visibleColumns) : 0..<1
             let start = week ? stripStart : calendar.startOfDay(for:configuration.date)
@@ -373,12 +378,12 @@ struct CalendarWidgetView: View {
                 LazyVStack(alignment:.leading,spacing:0,pinnedViews:[.sectionHeaders]) {
                     Section {
                         HStack(alignment:.top,spacing:0) {
-                            CalendarHourGutter(day:week ? calendar.startOfDay(for:.now) : start,showsNow:week ? (leadingIndex-1...leadingIndex+visibleColumns).contains(today) : calendar.isDateInToday(start))
+                            CalendarHourGutter(day:week ? calendar.startOfDay(for:.now) : start,hourHeight:hourHeight,showsNow:week ? (leadingIndex-1...leadingIndex+visibleColumns).contains(today) : calendar.isDateInToday(start))
                                 .frame(width:gutter).background(CalendarPinnedSurface()).calendarPinnedLeading()
                             HStack(alignment:.top,spacing:8) {
                                 ForEach(columns) { column in
                                     let timed = column.events.filter { !$0.allDay }
-                                    CalendarDayTimeline(events:timed,day:column.day,colors:colors(timed),movable:Set(timed.filter(canDrag).map(\.id)),columnWidth:width,visibleDays:week ? 7 : 1,range:range,widgetID:widgetID,coordinateSpace:timelineSpace,activeDragID:dragCapture?.event.id,select:select,beginDrag:beginDrag,move:move)
+                                    CalendarDayTimeline(events:timed,day:column.day,colors:colors(timed),movable:Set(timed.filter(canDrag).map(\.id)),columnWidth:width,hourHeight:hourHeight,visibleDays:week ? 7 : 1,range:range,widgetID:widgetID,coordinateSpace:timelineSpace,activeDragID:dragCapture?.event.id,select:select,beginDrag:beginDrag,move:move)
                                         .equatable().frame(width:width)
                                         .zIndex(column.events.contains(where:{ $0.id == dragCapture?.event.id }) ? 1 : 0)
                                 }
@@ -389,11 +394,20 @@ struct CalendarWidgetView: View {
                             CalendarHeaderCorner(rows:rows).frame(width:gutter).background(CalendarPinnedSurface()).calendarPinnedLeading()
                             HStack(alignment:.top,spacing:8) {
                                 ForEach(columns) { column in
-                                    let pieces = allDayPieces(column,lanes:lanes,leading:week ? leadingIndex : 0,start:start)
+                                    let pieces = allDayPieces(column,lanes:lanes,start:start)
                                     CalendarDayHeader(day:column.day,today:calendar.isDateInToday(column.day),pieces:pieces,colors:colors(pieces.map(\.event)),rows:rows,barRows:barRows,width:width,select:select,showAll:{ configuration.date = column.day; configuration.calendarMode = "agenda" })
                                         .equatable().frame(width:width,alignment:.leading)
                                 }
                             }.padding(.leading,inset)
+                                // Titles sit in their own layer, at the start of the part of each bar that is on screen,
+                                // and glide along as days scroll past, so a long event's name is never off the edge.
+                                .overlay(alignment:.topLeading) {
+                                    if rows > 0 {
+                                        let shown = week ? leadingIndex..<leadingIndex+visibleColumns : 0..<1
+                                        CalendarAllDayTitles(titles:allDayTitles(columns,lanes:lanes,barRows:barRows,shown:shown,start:start),colors:colors(events.filter(\.allDay)),width:width)
+                                            .animation(motion.animation(.smooth(duration:0.3)),value:leadingIndex)
+                                    }
+                                }
                         }.padding(.top,2).padding(.bottom,6).frame(maxWidth:.infinity,alignment:.leading)
                             .background(CalendarPinnedSurface())
                             .overlay(alignment:.bottom) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height:1) }
@@ -414,22 +428,36 @@ struct CalendarWidgetView: View {
             // tile they don't stand out as slabs.
             .background(CalendarPinnedSurface()).clipShape(RoundedRectangle(cornerRadius:10,style:.continuous))
         }
-        .onGeometryChange(for:Double.self) { $0.size.width } action: { timelineWidth = $0 }
-        .task(id:"\(mode):\(focusRequest):\(placement):\(timelineWidth > 0)") { await Task.yield(); placeTimeline() }
+        .onGeometryChange(for:CGSize.self) { $0.size } action: { timelineWidth = $0.width; timelineHeight = $0.height }
+        .task(id:"\(mode):\(focusRequest):\(placement):\(timelineWidth > 0):\(configuration.calendarFitsDay == true)") { await Task.yield(); placeTimeline() }
         // For scrolling that reports no phases (a plain mouse wheel): settle once the strip has stopped crossing days.
         .task(id:leadingIndex) { try? await Task.sleep(for:.milliseconds(500)); if !Task.isCancelled, !scrolling { settleWeek() } }
         .onChange(of:configuration.date) { _,date in if date == writtenDate { writtenDate = nil } else { placement += 1 } }
         .onChange(of:timelineWidth) { old,_ in if old > 0, mode == "week", let placedLeading { showWeek(from:placedLeading) } }
     }
-    /// A day's share of each all-day event: which row it keeps, whether the bar starts or ends here,
-    /// and whether this day carries the title (its first day, or the leading day when it began earlier).
-    private func allDayPieces(_ column: CalendarTimelineColumn, lanes: [String:Int], leading: Int, start: Date) -> [CalendarAllDayPiece] {
+    /// A day's share of each all-day event: which row it keeps and whether the bar starts or ends here.
+    private func allDayPieces(_ column: CalendarTimelineColumn, lanes: [String:Int], start: Date) -> [CalendarAllDayPiece] {
         let next = CalendarWeekStrip.day(column.id+1,from:start)
         return column.events.filter(\.allDay).map { event in
-            let starts = event.start >= column.day, ends = event.end <= next
-            let span = ends ? 1 : min(31,max(1,CalendarWeekStrip.index(of:event.end.addingTimeInterval(-1),from:column.day)+1))
-            return CalendarAllDayPiece(event:event,lane:lanes[event.id] ?? 0,starts:starts,ends:ends,titled:starts || column.id == leading,span:span)
+            CalendarAllDayPiece(event:event,lane:lanes[event.id] ?? 0,starts:event.start >= column.day,ends:event.end <= next)
         }
+    }
+    /// One title per all-day event near the screen, spanning the days of it that are on screen
+    /// (all of its built days when none are), so the name starts where the bar can be seen.
+    private func allDayTitles(_ columns: [CalendarTimelineColumn], lanes: [String:Int], barRows: Int, shown: Range<Int>, start: Date) -> [CalendarAllDayTitle] {
+        guard let first = columns.first?.id, let last = columns.last?.id else { return [] }
+        var seen: Set<String> = [], titles: [CalendarAllDayTitle] = []
+        for column in columns {
+            for event in column.events where event.allDay && !seen.contains(event.id) {
+                seen.insert(event.id)
+                guard let lane = lanes[event.id], lane < barRows else { continue }
+                let from = max(first,CalendarWeekStrip.index(of:event.start,from:start)), to = min(last,max(from,CalendarWeekStrip.index(of:max(event.start,event.end.addingTimeInterval(-1)),from:start)))
+                let visible = max(from,shown.lowerBound)...max(max(from,shown.lowerBound),min(to,shown.upperBound-1))
+                let onScreen = from < shown.upperBound && to >= shown.lowerBound
+                titles.append(CalendarAllDayTitle(id:event.id,calendarID:event.calendarID,title:event.title,lane:lane,from:onScreen ? visible.lowerBound : from,to:onScreen ? visible.upperBound : to))
+            }
+        }
+        return titles
     }
 }
 private struct CalendarEventSelection: Identifiable {
@@ -448,7 +476,7 @@ private struct CalendarEventDragCapture {
 /// leaves unchanged days alone instead of rebuilding every column each time it crosses one.
 private struct CalendarDayTimeline: View, Equatable {
     var events: [AgendaEvent]; var day: Date; var colors: [String:Color]; var movable: Set<String>
-    var columnWidth: Double; var visibleDays: Int; var range: DateInterval
+    var columnWidth: Double; var hourHeight: Double; var visibleDays: Int; var range: DateInterval
     /// Compared but not shown: the action closures capture it.
     var widgetID: UUID?
     var coordinateSpace: String
@@ -457,17 +485,21 @@ private struct CalendarDayTimeline: View, Equatable {
     var beginDrag: (AgendaEvent)->Void
     var move: (AgendaEvent,Date?)->Void
     static func == (a: Self, b: Self) -> Bool {
-        a.events == b.events && a.day == b.day && a.colors == b.colors && a.movable == b.movable && a.columnWidth == b.columnWidth && a.visibleDays == b.visibleDays
+        a.events == b.events && a.day == b.day && a.colors == b.colors && a.movable == b.movable && a.columnWidth == b.columnWidth && a.hourHeight == b.hourHeight && a.visibleDays == b.visibleDays
             && a.range == b.range && a.widgetID == b.widgetID && a.coordinateSpace == b.coordinateSpace && a.activeDragID == b.activeDragID
     }
     private var interval: DateInterval { Calendar.current.dateInterval(of:.day,for:day)! }
-    private let hourHeight = CalendarTimelineFocus.hourHeight
     private func previewStart(_ event: AgendaEvent, _ dx: Double, _ dy: Double) -> Date? {
-        CalendarTimelineMove.destination(start:event.start,day:day,dx:dx,dy:dy,columnWidth:columnWidth,visibleDays:visibleDays,range:range)
+        CalendarTimelineMove.destination(start:event.start,day:day,dx:dx,dy:dy,columnWidth:columnWidth,visibleDays:visibleDays,range:range,hourHeight:hourHeight)
     }
     var body: some View {
         let interval = self.interval, hours = Int(interval.duration/3600)
         ZStack(alignment:.topLeading) {
+            // Saturday and Sunday are a shade apart, as in Calendar; weekdays tint their working hours.
+            if Calendar.current.isDateInWeekend(day) { Rectangle().fill(Color.primary.opacity(0.035)).padding(.horizontal,-4) } else {
+                let work = CalendarTimelineFocus.workingHours(on:day)
+                Rectangle().fill(Color.accentColor.opacity(0.04)).padding(.horizontal,-4).frame(height:work.duration/3600*hourHeight).offset(y:work.start.timeIntervalSince(interval.start)/3600*hourHeight)
+            }
             // Lines run through the gaps between days, so the grid reads as one sheet.
             CalendarHourLines(hours:hours,hourHeight:hourHeight).stroke(Color.primary.opacity(0.08),lineWidth:1).padding(.horizontal,-4)
             // The now line sits under the cards; the event under way is opaque, so the line never strikes through its title.
@@ -485,7 +517,7 @@ private struct CalendarDayTimeline: View, Equatable {
                 TimelineView(.periodic(from:interval.start,by:60)) { context in
                 let status = CalendarEventStatus.resolver(events,interval:interval,now:context.date)
                 ZStack(alignment:.topLeading) {
-                    ForEach(CalendarTimelineLayout.segments(events,interval:interval)) { segment in
+                    ForEach(CalendarTimelineLayout.segments(events,interval:interval,hourHeight:hourHeight)) { segment in
                         let height = max(CalendarTimelineFocus.minimumEventHeight,segment.end.timeIntervalSince(segment.start)/3600*hourHeight)
                         CalendarTimedEventCard(event:segment.event,color:colors[segment.event.calendarID] ?? .accentColor,height:height,status:status(segment.event),movable:movable.contains(segment.event.id),coordinateSpace:coordinateSpace,select:{ select(segment.event) },beginDrag:{ beginDrag(segment.event) },previewStart:{ dx,dy in previewStart(segment.event,dx,dy) },move:{ dx,dy in move(segment.event,previewStart(segment.event,dx,dy)) })
                             .frame(width:max(1,geo.size.width/CGFloat(segment.lanes)-2),height:max(1,height-1))
@@ -513,9 +545,9 @@ private struct CalendarHourLines: Shape {
 }
 /// One column of hour labels for every day, each centred on its line, with the current time in red.
 private struct CalendarHourGutter: View {
-    var day: Date; var showsNow: Bool
+    var day: Date; var hourHeight: Double; var showsNow: Bool
     var body: some View {
-        let interval = Calendar.current.dateInterval(of:.day,for:day)!, hourHeight = CalendarTimelineFocus.hourHeight, hours = Int(interval.duration/3600)
+        let interval = Calendar.current.dateInterval(of:.day,for:day)!, hours = Int(interval.duration/3600)
         // "09:00" fits; a twelve-hour clock shows "9 AM" like Calendar.
         let short = interval.start.formatted(.dateTime.hour().minute()).count > 5
         // One tick a minute moves the red time and hides an hour label it would sit on.
@@ -579,14 +611,34 @@ private struct CalendarDaySnap: ScrollTargetBehavior {
 }
 private struct CalendarAllDayPiece: Equatable, Identifiable {
     var event: AgendaEvent; var lane: Int
-    var starts: Bool; var ends: Bool; var titled: Bool
-    /// Days from this one to the event's last, so a title may run along the bar.
-    var span: Int
+    var starts: Bool; var ends: Bool
     var id: String { event.id }
 }
-/// Lets a bar's title run into the next days while rows past the band stay hidden.
+/// Lets a bar reach into the gap beside its day while rows past the band stay hidden.
 private struct CalendarBandClip: Shape {
     func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx:-4000,dy:0)) }
+}
+/// An all-day event's name and the day columns (strip indices) it may run across.
+private struct CalendarAllDayTitle: Equatable, Identifiable {
+    var id: String; var calendarID: String; var title: String
+    var lane: Int; var from: Int; var to: Int
+}
+/// The names over the all-day bars. Positions are in the strip's own coordinates, so a title
+/// keeps its identity and moves smoothly when the days it runs across change.
+private struct CalendarAllDayTitles: View, Equatable {
+    var titles: [CalendarAllDayTitle]; var colors: [String:Color]; var width: Double
+    @Environment(\.workspacePalette) private var palette
+    static func == (a: Self, b: Self) -> Bool { a.titles == b.titles && a.colors == b.colors && a.width == b.width }
+    var body: some View {
+        let step = CalendarAllDayRows.rowHeight+CalendarAllDayRows.spacing
+        ZStack(alignment:.topLeading) {
+            ForEach(titles) { title in
+                Text(title.title).font(.system(size:11,weight:.semibold)).foregroundStyle((colors[title.calendarID] ?? .accentColor).mix(with:palette[.text],by:0.4)).lineLimit(1)
+                    .frame(width:max(1,Double(title.to-title.from+1)*(width+8)-8-16),height:CalendarAllDayRows.rowHeight,alignment:.leading)
+                    .offset(x:Double(title.from)*(width+8)+10,y:CalendarDayHeader.labelHeight+6+Double(title.lane)*step)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
 }
 /// A day's name and its all-day events above the grid; compared by its data, like the grid.
 private struct CalendarDayHeader: View, Equatable {
@@ -634,12 +686,7 @@ private struct CalendarDayHeader: View, Equatable {
         let tint = colors[piece.event.calendarID] ?? .accentColor
         let shape = UnevenRoundedRectangle(topLeadingRadius:piece.starts ? 5 : 0,bottomLeadingRadius:piece.starts ? 5 : 0,bottomTrailingRadius:piece.ends ? 5 : 0,topTrailingRadius:piece.ends ? 5 : 0,style:.continuous)
         return Button { select(piece.event) } label: {
-            shape.fill(tint.opacity(0.24)).overlay(alignment:.leading) {
-                if piece.titled {
-                    Text(piece.event.title).font(.system(size:11,weight:.semibold)).foregroundStyle(tint.mix(with:palette[.text],by:0.4)).lineLimit(1)
-                        .frame(width:max(1,Double(piece.span)*(width+8)-22),alignment:.leading).padding(.leading,7).allowsHitTesting(false)
-                }
-            }.contentShape(Rectangle())
+            shape.fill(tint.opacity(0.24)).contentShape(Rectangle())
         }.buttonStyle(.plain).help(piece.event.title).accessibilityLabel("All day, " + piece.event.title)
     }
 }
