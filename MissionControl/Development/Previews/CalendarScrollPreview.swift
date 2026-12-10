@@ -21,7 +21,7 @@ struct CalendarScrollPreview: View {
                 // The dashboard tile shows the widget's right-click menu; the preview stands in for it.
                 .widgetMenuHost()
                 .workspaceSurface(palette)
-        }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { narrow = startsNarrow; configuration.calendarMode = startsMode; if startsFitted { configuration.calendarHoursShown = 24 } }
+        }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { Self.seedReminders(model); narrow = startsNarrow; configuration.calendarMode = startsMode; if startsFitted { configuration.calendarHoursShown = 24 } }
     }
     /// `--snapshot`: the week view (wide and narrow) and the day view drawn offscreen, light and dark, written to /tmp; then quits.
     @MainActor static func render(_ model: DashboardModel) async {
@@ -41,6 +41,17 @@ struct CalendarScrollPreview: View {
                 window.close()
             }
         }
+    }
+    /// Made-up dated reminders: date-only and timed. Ticking one saves in memory only; nothing reaches Reminders.
+    @MainActor static func seedReminders(_ model: DashboardModel) {
+        let calendar = Calendar.current, today = calendar.startOfDay(for:.now)
+        let list = SourceOption(id:"fictional-reminders",title:"Personal",account:"Preview",writable:true,color:SourceRGB(red:0.98,green:0.62,blue:0.15))
+        func item(_ title: String,_ days: Int,_ hour: Int?) -> TaskItem {
+            let day = calendar.date(byAdding:.day,value:days,to:today)!
+            return TaskItem(id:"preview-" + title,listID:list.id,title:title,due:hour.map { calendar.date(bySettingHour:$0,minute:30,second:0,of:day)! } ?? day,hasTime:hour != nil,sourceLabel:list.title,writable:true,recurring:false)
+        }
+        model.previewReminderCompletion = { _ in try await Task.sleep(for:.milliseconds(250)) }
+        model.reminderData = ReminderSnapshot(sources:[list],reminders:[item("Return library books",0,nil),item("Email tutor",1,nil),item("Collect parcel",1,16),item("Call home",-1,20),item("Buy printer paper",2,12)])
     }
     static func snapshot(_ range: DateInterval) -> CalendarSnapshot {
         let calendar = Calendar.current

@@ -116,6 +116,24 @@ enum CalendarWeekStrip {
     static func comfortable(_ leading: Int, visible: Int) -> Bool { leading >= 2*block && leading+visible <= days-2*block }
 }
 
+/// Dated reminders join the Day and Week views as stand-in events, so they share the all-day rows and
+/// the hour grid; the views draw them with a tick circle instead of an event's bar. One without a time
+/// is an all-day item on its due day; one with a time sits at that time with no length.
+enum CalendarReminderEvents {
+    static let prefix = "reminder:"
+    static func isReminder(_ event: AgendaEvent) -> Bool { event.id.hasPrefix(prefix) }
+    static func events(_ reminders: [TaskItem], in range: DateInterval, calendar: Calendar = .current) -> [AgendaEvent] {
+        reminders.sorted { $0.id < $1.id }.compactMap { item in
+            guard let due = item.due else { return nil }
+            let start = item.hasTime ? due : calendar.startOfDay(for:due)
+            let end = item.hasTime ? due : calendar.date(byAdding:.day,value:1,to:start)!
+            guard start < range.end, end >= range.start else { return nil }
+            return AgendaEvent(id:prefix+item.id,calendarID:item.listID,title:item.title,start:start,end:end,allDay:!item.hasTime,location:"",sourceLabel:item.sourceLabel)
+        }
+    }
+}
+enum CalendarTick: Equatable { case open, completing, locked }
+
 /// All-day events keep one row across every day they span, like Calendar, so a multi-day
 /// event reads as one bar. Rows are worked out over all loaded events, so they stay put while scrolling.
 enum CalendarAllDayRows {

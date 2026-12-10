@@ -181,6 +181,8 @@ struct WidgetConfiguration: Codable, Equatable {
     var calendarMode: String = "agenda"
     /// How many hours Day and Week fit in the widget at a time (24 is the whole day, no scrolling); nil is the standard hour height.
     var calendarHoursShown: Int? = nil
+    /// Day and Week also show dated reminders; nil is on.
+    var calendarShowsReminders: Bool? = nil
     var reminderGrouping: String = "lists"
     var reminderCollapsedLists:[String:[String]]? = nil
     var conversationID: UUID? = nil

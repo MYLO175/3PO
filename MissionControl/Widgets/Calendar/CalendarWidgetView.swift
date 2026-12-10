@@ -66,8 +66,22 @@ struct CalendarWidgetView: View {
     private var events: [AgendaEvent] {
         snapshot.events.filter { !configuration.sourceExclusions.contains($0.calendarID) }.map { event in
             pendingMove?.id == event.id ? pendingMove! : event
-        }
+        } + CalendarReminderEvents.events(Array(reminders.values),in:range)
     }
+    /// Dated reminders shown in Day and Week, by their stand-in event's ID. They follow the lists chosen in
+    /// Settings → Sources; a ticked one leaves at once.
+    private var reminders: [String:TaskItem] {
+        guard mode == "day" || mode == "week", !layout.compact, configuration.calendarShowsReminders != false else { return [:] }
+        let shown = model.visibleReminders.filter { $0.due != nil && !model.completedReminderIDs.contains($0.id) }
+        return Dictionary(shown.map { (CalendarReminderEvents.prefix+$0.id,$0) },uniquingKeysWith:{ first,_ in first })
+    }
+    private func ticks(_ events: [AgendaEvent]) -> [String:CalendarTick] {
+        let reminders = self.reminders, read = ProcessInfo.processInfo.arguments.contains("--sample")
+        return Dictionary(events.compactMap { event in
+            reminders[event.id].map { (event.id,model.completingReminderIDs.contains($0.id) ? .completing : $0.writable && !read ? .open : .locked) }
+        },uniquingKeysWith:{ first,_ in first })
+    }
+    private func complete(_ event: AgendaEvent) { if let item = reminders[event.id] { model.complete(item) } }
     var body: some View {
         Group {
             if layout.compact { glance } else { full }
@@ -82,7 +96,7 @@ struct CalendarWidgetView: View {
             .onChange(of:configuration.sourceExclusions) { dragCapture=nil }
             .task(id:"\(range.start.timeIntervalSince1970):\(range.end.timeIntervalSince1970):\(model.widgetCalendars.revision)") { await load() }
             .onChange(of:configuration.date) { showDatePicker = false; dragCapture=nil }
-            .sheet(item:$selectedEvent) { NativeItemEditor(model:model,target:.event($0.event)) }
+            .sheet(item:$selectedEvent) { NativeItemEditor(model:model,target:$0.reminder.map { .reminder($0) } ?? .event($0.event)) }
             .alert("Calendar move",isPresented:Binding(get:{ moveError != nil },set:{ if !$0 { moveError=nil } })) {
                 Button("OK",role:.cancel) { moveError=nil }
             } message: { Text(moveError ?? "") }
@@ -125,6 +139,7 @@ struct CalendarWidgetView: View {
                 Text("Agenda").tag("agenda"); Text("Day").tag("day"); Text("Week").tag("week"); Text("Month").tag("month")
             }
             if mode == "day" || mode == "week" {
+                Toggle("Show reminders",isOn:Binding(get:{ configuration.calendarShowsReminders != false },set:{ configuration.calendarShowsReminders = $0 ? nil : false }))
                 Picker("Hours shown",selection:$configuration.calendarHoursShown) {
                     Text("Standard").tag(Int?.none)
                     ForEach(CalendarTimelineFocus.hoursShownChoices,id:\.self) { hours in Text(hours == 24 ? "Whole day" : "\(hours) hours").tag(Int?.some(hours)) }
@@ -254,9 +269,12 @@ struct CalendarWidgetView: View {
     private func colors(_ events: [AgendaEvent]) -> [String:Color] {
         Dictionary(events.map { ($0.calendarID,color($0)) },uniquingKeysWith:{ first,_ in first })
     }
-    private func color(_ event: AgendaEvent) -> Color { DashboardView(model:model).sourceColor(event.calendarID,explicit:snapshot.sources.first { $0.id == event.calendarID }?.color) }
+    private func color(_ event: AgendaEvent) -> Color {
+        let source = snapshot.sources.first { $0.id == event.calendarID } ?? (CalendarReminderEvents.isReminder(event) ? model.reminderData.sources.first { $0.id == event.calendarID } : nil)
+        return DashboardView(model:model).sourceColor(event.calendarID,explicit:source?.color)
+    }
     private func dayEvents(_ date: Date) -> [AgendaEvent] { events.filter { DateRules.overlaps($0,day:date) } }
-    private func select(_ event: AgendaEvent) { guard pendingMove == nil else { return }; selectedEvent = CalendarEventSelection(event:event) }
+    private func select(_ event: AgendaEvent) { guard pendingMove == nil else { return }; selectedEvent = CalendarEventSelection(event:event,reminder:reminders[event.id]) }
     private func canDrag(_ event: AgendaEvent) -> Bool {
         !model.writing && !model.assistant.busy && pendingMove == nil && !event.allDay && !ProcessInfo.processInfo.arguments.contains("--sample") && snapshot.sources.contains(where:{ $0.id == event.calendarID && $0.writable })
     }
@@ -389,7 +407,7 @@ struct CalendarWidgetView: View {
                             HStack(alignment:.top,spacing:8) {
                                 ForEach(columns) { column in
                                     let timed = column.events.filter { !$0.allDay }
-                                    CalendarDayTimeline(events:timed,day:column.day,colors:colors(timed),movable:Set(timed.filter(canDrag).map(\.id)),columnWidth:width,hourHeight:hourHeight,visibleDays:week ? 7 : 1,range:range,widgetID:widgetID,coordinateSpace:timelineSpace,activeDragID:dragCapture?.event.id,select:select,beginDrag:beginDrag,move:move)
+                                    CalendarDayTimeline(events:timed,day:column.day,colors:colors(timed),movable:Set(timed.filter(canDrag).map(\.id)),ticks:ticks(timed),columnWidth:width,hourHeight:hourHeight,visibleDays:week ? 7 : 1,range:range,widgetID:widgetID,coordinateSpace:timelineSpace,activeDragID:dragCapture?.event.id,select:select,complete:complete,beginDrag:beginDrag,move:move)
                                         .equatable().frame(width:width)
                                         .zIndex(column.events.contains(where:{ $0.id == dragCapture?.event.id }) ? 1 : 0)
                                 }
@@ -401,7 +419,7 @@ struct CalendarWidgetView: View {
                             HStack(alignment:.top,spacing:8) {
                                 ForEach(columns) { column in
                                     let pieces = allDayPieces(column,lanes:lanes,start:start)
-                                    CalendarDayHeader(day:column.day,today:calendar.isDateInToday(column.day),pieces:pieces,colors:colors(pieces.map(\.event)),rows:rows,barRows:barRows,width:width,select:select,showAll:{ configuration.date = column.day; configuration.calendarMode = "agenda" })
+                                    CalendarDayHeader(day:column.day,today:calendar.isDateInToday(column.day),pieces:pieces,colors:colors(pieces.map(\.event)),ticks:ticks(pieces.map(\.event)),rows:rows,barRows:barRows,width:width,select:select,complete:complete,showAll:{ configuration.date = column.day; configuration.calendarMode = "agenda" })
                                         .equatable().frame(width:width,alignment:.leading)
                                 }
                             }.padding(.leading,inset)
@@ -460,7 +478,7 @@ struct CalendarWidgetView: View {
                 let from = max(first,CalendarWeekStrip.index(of:event.start,from:start)), to = min(last,max(from,CalendarWeekStrip.index(of:max(event.start,event.end.addingTimeInterval(-1)),from:start)))
                 let visible = max(from,shown.lowerBound)...max(max(from,shown.lowerBound),min(to,shown.upperBound-1))
                 let onScreen = from < shown.upperBound && to >= shown.lowerBound
-                titles.append(CalendarAllDayTitle(id:event.id,calendarID:event.calendarID,title:event.title,lane:lane,from:onScreen ? visible.lowerBound : from,to:onScreen ? visible.upperBound : to))
+                titles.append(CalendarAllDayTitle(id:event.id,calendarID:event.calendarID,title:event.title,reminder:CalendarReminderEvents.isReminder(event),lane:lane,from:onScreen ? visible.lowerBound : from,to:onScreen ? visible.upperBound : to))
             }
         }
         return titles
@@ -469,6 +487,18 @@ struct CalendarWidgetView: View {
 private struct CalendarEventSelection: Identifiable {
     let id = UUID()
     var event: AgendaEvent
+    /// Set when the item clicked is a reminder's stand-in.
+    var reminder: TaskItem? = nil
+}
+/// A reminder's circle: click to complete it, as in the Reminders widget.
+private struct CalendarReminderTick: View {
+    var state: CalendarTick; var color: Color; var action: ()->Void
+    var body: some View {
+        Button(action:action) {
+            Image(systemName:state == .completing ? "checkmark.circle.fill" : state == .locked ? "lock.circle" : "circle").font(.system(size:12,weight:.medium)).foregroundStyle(color)
+                .frame(width:16,height:18).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(state != .open).help(state == .locked ? "This reminder can't be completed here" : "Complete reminder").accessibilityLabel("Complete reminder")
+    }
 }
 private struct CalendarTimelineColumn: Identifiable {
     var id: Int; var day: Date; var events: [AgendaEvent]
@@ -482,16 +512,19 @@ private struct CalendarEventDragCapture {
 /// leaves unchanged days alone instead of rebuilding every column each time it crosses one.
 private struct CalendarDayTimeline: View, Equatable {
     var events: [AgendaEvent]; var day: Date; var colors: [String:Color]; var movable: Set<String>
+    /// Reminders among the events, and whether each can be ticked.
+    var ticks: [String:CalendarTick]
     var columnWidth: Double; var hourHeight: Double; var visibleDays: Int; var range: DateInterval
     /// Compared but not shown: the action closures capture it.
     var widgetID: UUID?
     var coordinateSpace: String
     var activeDragID: String?
     var select: (AgendaEvent)->Void
+    var complete: (AgendaEvent)->Void
     var beginDrag: (AgendaEvent)->Void
     var move: (AgendaEvent,Date?)->Void
     static func == (a: Self, b: Self) -> Bool {
-        a.events == b.events && a.day == b.day && a.colors == b.colors && a.movable == b.movable && a.columnWidth == b.columnWidth && a.hourHeight == b.hourHeight && a.visibleDays == b.visibleDays
+        a.events == b.events && a.day == b.day && a.colors == b.colors && a.movable == b.movable && a.ticks == b.ticks && a.columnWidth == b.columnWidth && a.hourHeight == b.hourHeight && a.visibleDays == b.visibleDays
             && a.range == b.range && a.widgetID == b.widgetID && a.coordinateSpace == b.coordinateSpace && a.activeDragID == b.activeDragID
     }
     private var interval: DateInterval { Calendar.current.dateInterval(of:.day,for:day)! }
@@ -521,11 +554,11 @@ private struct CalendarDayTimeline: View, Equatable {
             }
             GeometryReader { geo in
                 TimelineView(.periodic(from:interval.start,by:60)) { context in
-                let status = CalendarEventStatus.resolver(events,interval:interval,now:context.date)
+                let status = CalendarEventStatus.resolver(events.filter { ticks[$0.id] == nil },interval:interval,now:context.date)
                 ZStack(alignment:.topLeading) {
                     ForEach(CalendarTimelineLayout.segments(events,interval:interval,hourHeight:hourHeight)) { segment in
                         let height = max(CalendarTimelineFocus.minimumEventHeight,segment.end.timeIntervalSince(segment.start)/3600*hourHeight)
-                        CalendarTimedEventCard(event:segment.event,color:colors[segment.event.calendarID] ?? .accentColor,height:height,status:status(segment.event),movable:movable.contains(segment.event.id),coordinateSpace:coordinateSpace,select:{ select(segment.event) },beginDrag:{ beginDrag(segment.event) },previewStart:{ dx,dy in previewStart(segment.event,dx,dy) },move:{ dx,dy in move(segment.event,previewStart(segment.event,dx,dy)) })
+                        CalendarTimedEventCard(event:segment.event,color:colors[segment.event.calendarID] ?? .accentColor,height:height,status:ticks[segment.event.id] == nil ? status(segment.event) : .normal,tick:ticks[segment.event.id],movable:movable.contains(segment.event.id),coordinateSpace:coordinateSpace,select:{ select(segment.event) },complete:{ complete(segment.event) },beginDrag:{ beginDrag(segment.event) },previewStart:{ dx,dy in previewStart(segment.event,dx,dy) },move:{ dx,dy in move(segment.event,previewStart(segment.event,dx,dy)) })
                             .frame(width:max(1,geo.size.width/CGFloat(segment.lanes)-2),height:max(1,height-1))
                             .offset(x:CGFloat(segment.lane)*geo.size.width/CGFloat(segment.lanes),y:segment.start.timeIntervalSince(interval.start)/3600*hourHeight+0.5)
                             .zIndex(segment.id == activeDragID ? 1 : 0)
@@ -564,7 +597,7 @@ private struct CalendarHourGutter: View {
                     let date = interval.start.addingTimeInterval(Double(hour)*3600)
                     Text(short ? date.formatted(.dateTime.hour()) : date.formatted(.dateTime.hour().minute())).font(.system(size:10.5,weight:.medium).monospacedDigit()).foregroundStyle(.secondary)
                         .lineLimit(1).fixedSize().frame(height:14).offset(y:Double(hour)*hourHeight-7)
-                        .opacity(showsNow && abs(elapsed-Double(hour)*3600) < 17*60 ? 0 : 1)
+                        .opacity(showsNow && abs(elapsed/3600-Double(hour))*hourHeight < 15 ? 0 : 1)
                         .help(date.formatted(date:.omitted,time:.shortened) + " " + (Calendar.current.timeZone.abbreviation(for:date) ?? ""))
                 }
                 if showsNow {
@@ -627,6 +660,8 @@ private struct CalendarBandClip: Shape {
 /// An all-day event's name and the day columns (strip indices) it may run across.
 private struct CalendarAllDayTitle: Equatable, Identifiable {
     var id: String; var calendarID: String; var title: String
+    /// A reminder's name starts after its circle.
+    var reminder: Bool
     var lane: Int; var from: Int; var to: Int
 }
 /// The names over the all-day bars. Positions are in the strip's own coordinates, so a title
@@ -640,8 +675,8 @@ private struct CalendarAllDayTitles: View, Equatable {
         ZStack(alignment:.topLeading) {
             ForEach(titles) { title in
                 Text(title.title).font(.system(size:11,weight:.semibold)).foregroundStyle((colors[title.calendarID] ?? .accentColor).mix(with:palette[.text],by:0.4)).lineLimit(1)
-                    .frame(width:max(1,Double(title.to-title.from+1)*(width+8)-8-16),height:CalendarAllDayRows.rowHeight,alignment:.leading)
-                    .offset(x:Double(title.from)*(width+8)+10,y:CalendarDayHeader.labelHeight+6+Double(title.lane)*step)
+                    .frame(width:max(1,Double(title.to-title.from+1)*(width+8)-8-(title.reminder ? 28 : 16)),height:CalendarAllDayRows.rowHeight,alignment:.leading)
+                    .offset(x:Double(title.from)*(width+8)+(title.reminder ? 23 : 10),y:CalendarDayHeader.labelHeight+6+Double(title.lane)*step)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -649,15 +684,16 @@ private struct CalendarAllDayTitles: View, Equatable {
 /// A day's name and its all-day events above the grid; compared by its data, like the grid.
 private struct CalendarDayHeader: View, Equatable {
     static let labelHeight = 24.0
-    var day: Date; var today: Bool; var pieces: [CalendarAllDayPiece]; var colors: [String:Color]
+    var day: Date; var today: Bool; var pieces: [CalendarAllDayPiece]; var colors: [String:Color]; var ticks: [String:CalendarTick]
     /// Rows in the band (0 when no day on screen has an all-day event) and how many of them hold bars.
     var rows: Int; var barRows: Int
     var width: Double
     var select: (AgendaEvent)->Void
+    var complete: (AgendaEvent)->Void
     var showAll: ()->Void
     @Environment(\.workspacePalette) private var palette
     static func == (a: Self, b: Self) -> Bool {
-        a.day == b.day && a.today == b.today && a.pieces == b.pieces && a.colors == b.colors && a.rows == b.rows && a.barRows == b.barRows && a.width == b.width
+        a.day == b.day && a.today == b.today && a.pieces == b.pieces && a.colors == b.colors && a.ticks == b.ticks && a.rows == b.rows && a.barRows == b.barRows && a.width == b.width
     }
     var body: some View {
         let weekend = Calendar.current.isDateInWeekend(day), first = Calendar.current.component(.day,from:day) == 1
@@ -691,9 +727,14 @@ private struct CalendarDayHeader: View, Equatable {
     private func bar(_ piece: CalendarAllDayPiece) -> some View {
         let tint = colors[piece.event.calendarID] ?? .accentColor
         let shape = UnevenRoundedRectangle(topLeadingRadius:piece.starts ? 5 : 0,bottomLeadingRadius:piece.starts ? 5 : 0,bottomTrailingRadius:piece.ends ? 5 : 0,topTrailingRadius:piece.ends ? 5 : 0,style:.continuous)
-        return Button { select(piece.event) } label: {
-            shape.fill(tint.opacity(0.24)).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(piece.event.title).accessibilityLabel("All day, " + piece.event.title)
+        let tick = ticks[piece.event.id]
+        // A reminder is a quiet grey row with its circle, as in Calendar; an event is a bar in its calendar's colour.
+        return ZStack(alignment:.leading) {
+            Button { select(piece.event) } label: {
+                shape.fill(tick == nil ? AnyShapeStyle(tint.opacity(0.24)) : AnyShapeStyle(Color.primary.opacity(0.07))).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(piece.event.title).accessibilityLabel((tick == nil ? "All day, " : "Reminder, ") + piece.event.title)
+            if let tick { CalendarReminderTick(state:tick,color:tint) { complete(piece.event) }.padding(.leading,4) }
+        }
     }
 }
 
@@ -720,10 +761,13 @@ private struct CalendarTimedEventCard: View {
     var color: Color
     var height: Double
     var status: CalendarEventStatus = .normal
+    /// Set for a reminder: drawn as one row with its circle.
+    var tick: CalendarTick? = nil
     @Environment(\.workspacePalette) private var palette
     var movable: Bool
     var coordinateSpace: String
     var select: ()->Void
+    var complete: ()->Void = {}
     var beginDrag: ()->Void
     var previewStart: (Double,Double)->Date?
     var move: (Double,Double)->Void
@@ -747,7 +791,14 @@ private struct CalendarTimedEventCard: View {
         // The calendar's colour, nudged towards the text colour so it reads on its own tint in light and dark.
         let ink = color.mix(with:palette[.text],by:0.4), soft = ink.opacity(0.78)
         return Group {
-            if height < 30 {
+            if let tick {
+                HStack(alignment:.center,spacing:4) {
+                    CalendarReminderTick(state:tick,color:color,action:complete)
+                    Text(event.title).font(.system(size:12,weight:.semibold)).foregroundStyle(ink).lineLimit(1)
+                    Text(time).font(.system(size:10.5,weight:.medium)).foregroundStyle(soft).lineLimit(1).layoutPriority(-1)
+                    Spacer(minLength:0)
+                }.padding(.leading,-6)
+            } else if height < 30 {
                 // The title wins in a narrow column; the time only shows when both fit.
                 ViewThatFits(in:.horizontal) {
                     HStack(alignment:.firstTextBaseline,spacing:5) {
@@ -774,11 +825,11 @@ private struct CalendarTimedEventCard: View {
         .background {
             ZStack(alignment:.top) {
                 if current != nil { palette[.widget] }
-                color.opacity(moving ? 0.34 : 0.22)
+                if tick == nil { color.opacity(moving ? 0.34 : 0.22) } else { Color.primary.opacity(0.07) }
                 if let current { color.opacity(0.2).frame(height:height*current).frame(maxHeight:.infinity,alignment:.top) }
             }
         }
-        .overlay(alignment:.leading) { Capsule().fill(color).frame(width:3).padding(.vertical,3).padding(.leading,3) }
+        .overlay(alignment:.leading) { if tick == nil { Capsule().fill(color).frame(width:3).padding(.vertical,3).padding(.leading,3) } }
         .clipShape(shape)
         .overlay { if moving { shape.stroke(color,lineWidth:1.5) } else if status == .next { shape.strokeBorder(color,lineWidth:1.5) } }
         .opacity(status == .past && !moving ? 0.5 : 1)

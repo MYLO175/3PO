@@ -36,6 +36,12 @@ import Foundation
         assert(CalendarTimelineFocus.hourHeight(hoursShown:16,viewport:300) == CalendarTimelineFocus.tightestHour && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:3000) == CalendarTimelineFocus.roomiestHour)
         assert(CalendarTimelineMove.start(on:range.start,y:9.14*fitted,calendar:calendar,hourHeight:fitted) == CalendarTimelineMove.start(on:range.start,y:9.14*CalendarTimelineFocus.hourHeight,calendar:calendar))
         assert(CalendarTimelineFocus.offset(range.start.addingTimeInterval(2*3600),calendar:calendar,hourHeight:fitted) == 2*fitted)
+        // Reminders as stand-in events: undated ones are left out, a date-only one is all-day on its due day, a timed one has no length.
+        func reminder(_ id:String,_ due:Date?,_ timed:Bool)->TaskItem { .init(id:id,listID:"list",title:id,due:due,hasTime:timed,sourceLabel:"List",writable:true,recurring:false) }
+        let standIns = CalendarReminderEvents.events([reminder("timed",start,true),reminder("someday",nil,false),reminder("dayonly",range.start.addingTimeInterval(3600),false),reminder("far",day(2027,1,1).start,false)],in:range,calendar:calendar)
+        assert(standIns.map(\.id) == ["reminder:dayonly","reminder:timed"] && standIns.allSatisfy(CalendarReminderEvents.isReminder) && !CalendarReminderEvents.isReminder(a))
+        assert(standIns[0].allDay && standIns[0].start == range.start && standIns[0].end == range.end && !standIns[1].allDay && standIns[1].start == start && standIns[1].end == start)
+        assert(CalendarTimelineLayout.segments(standIns,interval:range).map(\.id) == ["reminder:timed"] && CalendarAllDayRows.lanes(standIns) == ["reminder:dayonly":0])
         // All-day rows: a multi-day event keeps its row, a later one reuses a freed row, and the band counts rows, not events.
         func allDay(_ id:String,_ from:DateInterval,_ days:Int)->AgendaEvent { .init(id:id,calendarID:"test",title:id,start:from.start,end:calendar.date(byAdding:.day,value:days,to:from.start)!,allDay:true,location:"",sourceLabel:"Test") }
         let trip = allDay("trip",day(2026,10,1),4), plants = allDay("plants",day(2026,10,3),1), later = allDay("later",day(2026,10,5),1)
