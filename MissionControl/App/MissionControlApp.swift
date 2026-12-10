@@ -105,6 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if ProcessInfo.processInfo.arguments.contains("--preview-design") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await DesignPreview.render(dashboard); NSApp.terminate(nil) } }
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-calendar-scroll") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
+            DispatchQueue.main.async { Task { await CalendarScrollPreview.render(dashboard); NSApp.terminate(nil) } }
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-widget-sizes") && ProcessInfo.processInfo.arguments.contains("--sample") && ProcessInfo.processInfo.arguments.contains("--snapshot") {
             DispatchQueue.main.async { Task { await WidgetSizesPreview.render(dashboard); NSApp.terminate(nil) } }
         }

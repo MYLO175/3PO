@@ -18,6 +18,20 @@ import Foundation
         assert(repeated.count == 2 && repeated[1].start.timeIntervalSince(repeated[0].start) == 3600)
         assert(CalendarTimelineFocus.columnWidth(available:700,days:7) == 125)
         assert(CalendarTimelineFocus.columnWidth(available:900,days:1) == 900)
+        // Week columns fill the width with whole days: seven when they fit, fewer in a narrow widget.
+        assert(CalendarTimelineFocus.weekColumnWidth(available:1200)*7+48 == 1200)
+        let narrowWeek = CalendarTimelineFocus.weekColumnWidth(available:392)
+        assert(CalendarWeekStrip.visibleColumns(viewport:392,columnWidth:narrowWeek) == 3 && abs(narrowWeek*3+16-392) < 0.001)
+        assert(CalendarTimelineFocus.weekColumnWidth(available:60) == 60)
+        // All-day rows: a multi-day event keeps its row, a later one reuses a freed row, and the band counts rows, not events.
+        func allDay(_ id:String,_ from:DateInterval,_ days:Int)->AgendaEvent { .init(id:id,calendarID:"test",title:id,start:from.start,end:calendar.date(byAdding:.day,value:days,to:from.start)!,allDay:true,location:"",sourceLabel:"Test") }
+        let trip = allDay("trip",day(2026,10,1),4), plants = allDay("plants",day(2026,10,3),1), later = allDay("later",day(2026,10,5),1)
+        let rowsByID = CalendarAllDayRows.lanes([later,plants,trip,a])
+        assert(rowsByID == ["trip":0,"plants":1,"later":0])
+        assert(CalendarAllDayRows.needed(rowsByID,events:[trip,plants,later],interval:day(2026,10,2)) == 1)
+        assert(CalendarAllDayRows.needed(rowsByID,events:[trip,plants,later],interval:day(2026,10,3)) == 2)
+        assert(CalendarAllDayRows.needed(rowsByID,events:[trip,plants,later],interval:day(2026,10,6)) == 0)
+        assert(CalendarAllDayRows.shown(3) == 3 && CalendarAllDayRows.shown(4) == 2 && CalendarAllDayRows.height(rows:0) == 0 && CalendarAllDayRows.height(rows:2) == 43)
         assert(CalendarTimelineFocus.columnWidth(available:1200,days:7)*7+48 == 1200)
         let early = range.start.addingTimeInterval(3*3600), afternoon = range.start.addingTimeInterval(15*3600)
         assert(calendar.component(.hour,from:CalendarTimelineFocus.hour(on:range.start,now:early,events:[],calendar:calendar)) == 8)
