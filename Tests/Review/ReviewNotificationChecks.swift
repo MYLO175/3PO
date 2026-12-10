@@ -129,5 +129,28 @@ import Foundation
         precondition(chat.unansweredQuestion([], since: opened) == nil)
         precondition(chat.questionReminderDelay >= 30, "Closing the pill on purpose doesn't buzz at once")
         print("PASS chat attention: question/failure/partial/uncertain only in ordinary chat, only when unseen, plain one-line text, exact exchange userInfo and pill-close detection; fictional values only.")
+
+        // Settings → Notifications: one switch per kind; an untouched switch follows the one that covered it before.
+        let suite = "missioncontrol-notification-checks-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(NotificationKind.allCases.allSatisfy { NotificationPreferences.enabled($0, defaults: defaults) }, "Everything is on until turned off")
+        precondition(NotificationPreferences.sound(defaults: defaults))
+        defaults.set(false, forKey: NotificationKind.reviewItems.key)
+        precondition(!NotificationPreferences.enabled(.reviewItems, defaults: defaults) && !NotificationPreferences.enabled(.reviewQuestions, defaults: defaults), "Questions follow the old Review switch")
+        precondition(NotificationPreferences.enabled(.brief, defaults: defaults) && NotificationPreferences.enabled(.chatQuestions, defaults: defaults), "Other kinds are untouched")
+        NotificationPreferences.set(.reviewQuestions, true, defaults: defaults)
+        precondition(NotificationPreferences.enabled(.reviewQuestions, defaults: defaults) && !NotificationPreferences.enabled(.reviewItems, defaults: defaults), "Its own switch wins once set")
+        defaults.set(false, forKey: NotificationPreferences.legacyChatKey)
+        precondition(!NotificationPreferences.enabled(.chatQuestions, defaults: defaults) && !NotificationPreferences.enabled(.chatProblems, defaults: defaults), "Both chat kinds follow the old chat switch")
+        NotificationPreferences.set(.chatProblems, true, defaults: defaults)
+        precondition(NotificationPreferences.enabled(.chatProblems, defaults: defaults) && !NotificationPreferences.enabled(.chatQuestions, defaults: defaults))
+        NotificationPreferences.set(.brief, false, defaults: defaults)
+        precondition(!NotificationPreferences.enabled(.brief, defaults: defaults) && NotificationPreferences.anyEnabled(defaults: defaults))
+        precondition(NotificationPreferences.legacyChatKey == chat.defaultsKey, "The split chat switches inherit the 8 December key")
+        let reviewCard = ReviewNotificationRules.suggestion(recordID: "r", registration: "a", title: "T", sender: nil, explanation: "E"), questionCard = ReviewNotificationRules.question(recordID: "q", registration: "a", question: "Q?")
+        precondition(reviewCard.category == ReviewNotificationRules.cardCategory && questionCard.category == ReviewNotificationRules.cardCategory, "Review cards and questions carry Dismiss")
+        precondition(ReviewNotificationRules.brief(day: "2026-12-10", registration: "a", prose: "Hello").category == nil, "The brief has no Dismiss")
+        print("PASS notification switches: per-kind defaults, inherited older switches, own switch wins, Dismiss category on Review cards and questions only.")
     }
 }

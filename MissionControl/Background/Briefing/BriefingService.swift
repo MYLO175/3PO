@@ -507,9 +507,9 @@ import EventKit
         do {try save();if !answered {questionUndoID=question.id;questionUndoDate = .now};return true} catch {state=before;self.error="The question could not be saved; it remains waiting.";return false}
     }
     private func notifyQuestion(_ question:BriefingQuestion,model:DashboardModel) async {
-        guard model.heartbeat.enabled,model.heartbeat.notificationsEnabled,!Task.isCancelled,pendingQuestions(model).contains(where:{$0.id == question.id}),let index=state.reviewQuestions?.firstIndex(where:{$0.id == question.id && $0.notificationClaimed != true}) else {return}
+        guard model.heartbeat.enabled,NotificationPreferences.enabled(.reviewQuestions),!Task.isCancelled,pendingQuestions(model).contains(where:{$0.id == question.id}),let index=state.reviewQuestions?.firstIndex(where:{$0.id == question.id && $0.notificationClaimed != true}) else {return}
         let center=UNUserNotificationCenter.current(),settings=await center.notificationSettings()
-        guard !Task.isCancelled,model.heartbeat.notificationsEnabled,pendingQuestions(model).contains(where:{$0.id == question.id}),settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {return}
+        guard !Task.isCancelled,NotificationPreferences.enabled(.reviewQuestions),pendingQuestions(model).contains(where:{$0.id == question.id}),settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {return}
         let before=state;state.reviewQuestions?[index].notificationClaimed=true
         do {try save()} catch {state=before;return}
         let content=UNMutableNotificationContent(ReviewNotificationRules.question(recordID:question.id,registration:question.snapshot.registration,question:question.question))
@@ -626,6 +626,7 @@ import EventKit
     private func notify(_ record:DailyBriefing,model:DashboardModel) async {
         let center = UNUserNotificationCenter.current(), settings = await UNUserNotificationCenter.current().notificationSettings()
         guard !Task.isCancelled,usable(record,model:model) else { notificationStatus="Briefing saved as a dated record; changed context prevented its notification.";return }
+        guard NotificationPreferences.enabled(.brief) else { notificationStatus="Briefing saved. Its notification is turned off in Settings.";return }
         let day=record.day
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { notificationStatus = "Briefing saved. Notifications are not authorised."; return }
         let previous = state
