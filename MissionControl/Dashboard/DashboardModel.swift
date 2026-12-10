@@ -754,7 +754,7 @@ struct CalendarRemovalReviewSession:Identifiable {
     func complete(_ reminder: TaskItem) {
         guard !sample, !writing else { return }
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") { completeInPreview(reminder); return }
+        if ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") || ProcessInfo.processInfo.arguments.contains("--preview-calendar-scroll") { completeInPreview(reminder); return }
         #endif
         let owner = nativeCollectionScope
         writing = true; writeError = nil

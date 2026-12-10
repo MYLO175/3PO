@@ -6,6 +6,7 @@ struct CalendarScrollPreview: View {
     @Bindable var model: DashboardModel
     var startsNarrow = false
     var startsMode = "week"
+    var startsFitted = false
     @Environment(\.colorScheme) private var scheme
     private var palette: WorkspacePalette { .resolved(raw:"",mode:scheme == .dark ? "dark" : "light",theme:"",accent:"") }
     @State private var configuration = WidgetConfiguration(calendarMode:"week")
@@ -17,14 +18,16 @@ struct CalendarScrollPreview: View {
                 .frame(maxWidth:narrow ? 470 : .infinity)
                 // The dashboard's tiles hide scroll bars; without this the preview's grid stops short of the edge.
                 .scrollIndicators(.never)
+                // The dashboard tile shows the widget's right-click menu; the preview stands in for it.
+                .widgetMenuHost()
                 .workspaceSurface(palette)
-        }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { narrow = startsNarrow; configuration.calendarMode = startsMode }
+        }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { Self.seedReminders(model); narrow = startsNarrow; configuration.calendarMode = startsMode; if startsFitted { configuration.calendarHoursShown = 24 } }
     }
     /// `--snapshot`: the week view (wide and narrow) and the day view drawn offscreen, light and dark, written to /tmp; then quits.
     @MainActor static func render(_ model: DashboardModel) async {
         for mode in ["light","dark"] {
-            for (name,narrow,view) in [("week-wide",false,"week"),("week-narrow",true,"week"),("day",true,"day")] {
-                let hosting = NSHostingView(rootView:CalendarScrollPreview(model:model,startsNarrow:narrow,startsMode:view))
+            for (name,narrow,view) in [("week-wide",false,"week"),("week-narrow",true,"week"),("day",true,"day"),("week-fitted",false,"week")] {
+                let hosting = NSHostingView(rootView:CalendarScrollPreview(model:model,startsNarrow:narrow,startsMode:view,startsFitted:name == "week-fitted"))
                 let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1180,height:760),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
                 window.isReleasedWhenClosed = false; window.contentView = hosting
                 window.appearance = NSAppearance(named:mode == "dark" ? .darkAqua : .aqua)
@@ -38,6 +41,17 @@ struct CalendarScrollPreview: View {
                 window.close()
             }
         }
+    }
+    /// Made-up dated reminders: date-only and timed. Ticking one saves in memory only; nothing reaches Reminders.
+    @MainActor static func seedReminders(_ model: DashboardModel) {
+        let calendar = Calendar.current, today = calendar.startOfDay(for:.now)
+        let list = SourceOption(id:"fictional-reminders",title:"Personal",account:"Preview",writable:true,color:SourceRGB(red:0.98,green:0.62,blue:0.15))
+        func item(_ title: String,_ days: Int,_ hour: Int?) -> TaskItem {
+            let day = calendar.date(byAdding:.day,value:days,to:today)!
+            return TaskItem(id:"preview-" + title,listID:list.id,title:title,due:hour.map { calendar.date(bySettingHour:$0,minute:30,second:0,of:day)! } ?? day,hasTime:hour != nil,sourceLabel:list.title,writable:true,recurring:false)
+        }
+        model.previewReminderCompletion = { _ in try await Task.sleep(for:.milliseconds(250)) }
+        model.reminderData = ReminderSnapshot(sources:[list],reminders:[item("Return library books",0,nil),item("Email tutor",1,nil),item("Collect parcel",1,16),item("Call home",-1,20),item("Buy printer paper",2,12)])
     }
     static func snapshot(_ range: DateInterval) -> CalendarSnapshot {
         let calendar = Calendar.current
@@ -61,6 +75,7 @@ struct CalendarScrollPreview: View {
             if weekday == 7 { add(11,0,90,"Brunch " + date,1); add(12,30,120,"Graduands' lunch with the Warden",2,place:"Dining hall") }
             if weekday == 5 { add(0,0,0,"Field trip",2,allDay:true,days:4) }
             if weekday == 7 { add(0,0,0,"Water plants",1,allDay:true) }
+            if weekday == 6 { add(0,0,0,"Parents visiting",1,allDay:true,days:4) }
             if calendar.component(.day,from:day) == 1 { add(0,0,0,"Month start",allDay:true) }
             day = calendar.date(byAdding:.day,value:1,to:day)!
         }

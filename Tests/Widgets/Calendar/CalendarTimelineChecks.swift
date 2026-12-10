@@ -23,6 +23,25 @@ import Foundation
         let narrowWeek = CalendarTimelineFocus.weekColumnWidth(available:392)
         assert(CalendarWeekStrip.visibleColumns(viewport:392,columnWidth:narrowWeek) == 3 && abs(narrowWeek*3+16-392) < 0.001)
         assert(CalendarTimelineFocus.weekColumnWidth(available:60) == 60)
+        // Hours shown: unset keeps the standard hour; a choice sizes the hours so that many fit, within the floor and ceiling.
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:nil,viewport:700) == CalendarTimelineFocus.hourHeight)
+        let fitted = CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:700)
+        assert(fitted == 26 && fitted*24+70 <= 700)
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:12,viewport:700) == 52.5 && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:700) == 78.5)
+        // The whole day always fits, header and margin included, even in a short widget or under a tall all-day band.
+        for (viewport,header) in [(300.0,60.0),(700,106),(451,32)] {
+            let hour = CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:viewport,header:header)
+            assert(hour*24+header+CalendarTimelineFocus.gridMargin <= viewport)
+        }
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:16,viewport:300) == CalendarTimelineFocus.tightestHour && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:3000) == CalendarTimelineFocus.roomiestHour)
+        assert(CalendarTimelineMove.start(on:range.start,y:9.14*fitted,calendar:calendar,hourHeight:fitted) == CalendarTimelineMove.start(on:range.start,y:9.14*CalendarTimelineFocus.hourHeight,calendar:calendar))
+        assert(CalendarTimelineFocus.offset(range.start.addingTimeInterval(2*3600),calendar:calendar,hourHeight:fitted) == 2*fitted)
+        // Reminders as stand-in events: undated ones are left out, a date-only one is all-day on its due day, a timed one has no length.
+        func reminder(_ id:String,_ due:Date?,_ timed:Bool)->TaskItem { .init(id:id,listID:"list",title:id,due:due,hasTime:timed,sourceLabel:"List",writable:true,recurring:false) }
+        let standIns = CalendarReminderEvents.events([reminder("timed",start,true),reminder("someday",nil,false),reminder("dayonly",range.start.addingTimeInterval(3600),false),reminder("far",day(2027,1,1).start,false)],in:range,calendar:calendar)
+        assert(standIns.map(\.id) == ["reminder:dayonly","reminder:timed"] && standIns.allSatisfy(CalendarReminderEvents.isReminder) && !CalendarReminderEvents.isReminder(a))
+        assert(standIns[0].allDay && standIns[0].start == range.start && standIns[0].end == range.end && !standIns[1].allDay && standIns[1].start == start && standIns[1].end == start)
+        assert(CalendarTimelineLayout.segments(standIns,interval:range).map(\.id) == ["reminder:timed"] && CalendarAllDayRows.lanes(standIns) == ["reminder:dayonly":0])
         // All-day rows: a multi-day event keeps its row, a later one reuses a freed row, and the band counts rows, not events.
         func allDay(_ id:String,_ from:DateInterval,_ days:Int)->AgendaEvent { .init(id:id,calendarID:"test",title:id,start:from.start,end:calendar.date(byAdding:.day,value:days,to:from.start)!,allDay:true,location:"",sourceLabel:"Test") }
         let trip = allDay("trip",day(2026,10,1),4), plants = allDay("plants",day(2026,10,3),1), later = allDay("later",day(2026,10,5),1)
