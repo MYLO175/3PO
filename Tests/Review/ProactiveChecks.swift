@@ -525,6 +525,24 @@ import CoreFoundation
         let legacyAdvice=try JSONDecoder().decode(PADiscovery.self,from:JSONSerialization.data(withJSONObject:legacyObject))
         precondition(legacyAdvice.contextPageDependencies == nil && legacyAdvice.reviewPolicy == nil && legacyAdvice.message == pageAdvice.message)
         precondition(pageAdvice.contextPageDependencies == pageVersions,"Prepared advice keeps exact stored provenance without rebuilding pages")
+        // Editing a prepared action by hand (10 December): dates in a suggestion's own formats.
+        do {
+            let zone=TimeZone(identifier:"Europe/London")!
+            var calendar=Calendar(identifier:.gregorian);calendar.timeZone=zone
+            let afternoon=calendar.date(from:DateComponents(year:2026,month:12,day:18,hour:15,minute:30,second:42))!
+            precondition(ReviewActionEditRules.day(afternoon,zone:zone) == "2026-12-18" && ReviewActionEditRules.stamp(afternoon,zone:zone) == "2026-12-18T15:30:00Z","A day, or a time to the minute with its offset")
+            let summer=calendar.date(from:DateComponents(year:2026,month:7,day:3,hour:9))!
+            precondition(ReviewActionEditRules.stamp(summer,zone:zone) == "2026-07-03T09:00:00+01:00")
+            let timed=ReviewActionEditRules.proposedDate(afternoon,hasTime:true,replacing:.init(start:"2026-12-16T10:00:00Z",end:"2026-12-16T11:30:00Z",hasTime:true,timeZoneID:zone.identifier),zone:zone)
+            precondition(timed.rejection() == nil && timed.valid && timed.start == "2026-12-18T15:30:00Z" && timed.end == "2026-12-18T17:00:00Z","A moved event keeps its length")
+            let days=ReviewActionEditRules.proposedDate(afternoon,hasTime:false,replacing:.init(start:"2026-12-16",end:"2026-12-17",hasTime:false,timeZoneID:zone.identifier),zone:zone)
+            precondition(days.rejection() == nil && days.valid && days.start == "2026-12-18" && days.end == "2026-12-19" && !days.hasTime)
+            let switched=ReviewActionEditRules.proposedDate(afternoon,hasTime:false,replacing:.init(start:"2026-12-16T10:00:00Z",end:"2026-12-16T11:30:00Z",hasTime:true,timeZoneID:zone.identifier),zone:zone)
+            precondition(switched.start == "2026-12-18" && switched.end == nil && switched.rejection() == nil,"Switching between a day and a time drops the old end")
+            precondition(ReviewActionEditRules.proposedDate(afternoon,hasTime:true,replacing:nil,zone:zone).end == nil)
+            precondition(ReviewActionEditRules.cleanTitle("  Dentist  ") == "Dentist" && ReviewActionEditRules.cleanTitle(" \n") == nil && ReviewActionEditRules.cleanTitle(String(repeating:"x",count:161)) == nil)
+            print("PASS manual action edit: day and timed formats, kept event length, switched date kind, title bounds.")
+        }
         print("PASS automatic page capture: purpose payload, no directory/unreferenced prose, data-only equality, persisted advice/policy receipts and legacy prepared projection")
         print("PASS typed review transport, safe field diagnostics, 32000-byte boundary and proactive rules: grounded aliases/quotes, prohibited kinds, account dedup/dismissal, daily budget, pause/cooldown/persistence and conservative current-thread latest-suggestion review references.")
     }

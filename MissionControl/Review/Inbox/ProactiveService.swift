@@ -152,6 +152,16 @@ struct ProactiveReviewContext {
         let previous=state;state.records[index].reviewState="pending";state.records[index].reviewedAt = .now
         do {try save()} catch {state=previous;throw error}
     }
+    /// The human's own edit of a suggested date change before approving it (10 December): the same
+    /// suggestion and exact target, with the date they chose. Nothing is saved to Calendar or Reminders.
+    func amendDateChange(_ id:String,newDate:String,hasTime:Bool,model:DashboardModel)throws->PADiscovery {
+        guard canReview(id,model:model),let index=state.records.firstIndex(where:{$0.id == id && $0.registration == model.inference.activeID}),var change=state.records[index].proposedChange else {throw ActionFailure.message("This suggestion changed or a save is already recorded, so its date was not edited.")}
+        change.newDate=newDate;change.hasTime=hasTime;change.timeZoneID=TimeZone.current.identifier
+        guard change.date() != nil else {throw ActionFailure.message("Choose a valid date.")}
+        let previous=state;state.records[index].proposedChange=change
+        do {try save()} catch {state=previous;throw error}
+        return state.records[index]
+    }
     func abortReview(_ id:String,registration:String)throws {
         guard let index=state.records.firstIndex(where:{$0.id == id && $0.registration == registration && $0.reviewState == "pending"}) else {return}
         let previous=state;state.records[index].reviewState=nil;state.records[index].reviewedAt=nil

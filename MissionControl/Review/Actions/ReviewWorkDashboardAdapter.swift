@@ -296,7 +296,7 @@ struct ReviewPreparedRow:Identifiable {
             guard !ProcessInfo.processInfo.arguments.contains("--preview-review-inbox") else {throw ActionFailure.message("Clipboard writes are disabled in this fictional preview.")}
             #endif
             guard valid() else {throw ActionFailure.message("This reply-copy request stopped.")}
-            NSPasteboard.general.clearContents();guard NSPasteboard.general.setString(draft,forType:.string),NSPasteboard.general.string(forType:.string) == draft else {throw ActionFailure.message("The clipboard copy could not be confirmed.")}
+            let text=EmailReplyOptionRules.plain(draft);NSPasteboard.general.clearContents();guard NSPasteboard.general.setString(text,forType:.string),NSPasteboard.general.string(forType:.string) == text else {throw ActionFailure.message("The clipboard copy could not be confirmed.")}
             return .init(phase:.saved,message:"Copied reply draft; no email sent",location:"clipboard")
         } else if let request=payload.nativeRequest,let captured=payload.nativeFields {
             let session=try await eventKit.creationSession(request)

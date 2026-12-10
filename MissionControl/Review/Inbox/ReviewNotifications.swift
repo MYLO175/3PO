@@ -7,6 +7,8 @@ struct ReviewNotificationContent: Equatable {
     var body: String
     var threadIdentifier: String
     var userInfo: [String: String]
+    /// The notification's buttons: Review cards and questions offer Dismiss.
+    var category: String? = nil
 }
 
 /// What a clicked notification refers to: the exact saved record and the account it belongs to.
@@ -34,6 +36,9 @@ enum ReviewNotificationRules {
     static let registrationKey = "missioncontrol.notification.registration"
     static let reviewThread = "missioncontrol-review"
     static let briefThread = "missioncontrol-brief"
+    /// A Review card or question notification, which carries a Dismiss button.
+    static let cardCategory = "missioncontrol.review.card"
+    static let dismissAction = "missioncontrol.review.dismiss"
     static let bodyLimit = 120
     static let titleLimit = 80
     static let questionLimit = 160
@@ -45,19 +50,19 @@ enum ReviewNotificationRules {
         let text = oneLine(PAProse.display(explanation), limit: .max)
         let body = shorten(name.isEmpty ? text : text.isEmpty ? name : name + " · " + text, limit: bodyLimit)
         return .init(title: shownTitle.isEmpty ? "Review suggestion" : shownTitle, body: body, threadIdentifier: reviewThread,
-                     userInfo: info(.suggestion, recordID: recordID, registration: registration))
+                     userInfo: info(.suggestion, recordID: recordID, registration: registration), category: cardCategory)
     }
 
     /// A Review question shows the question itself.
     static func question(recordID: String, registration: String, question: String) -> ReviewNotificationContent {
         .init(title: "3PO has a question", body: oneLine(PAProse.display(question), limit: questionLimit), threadIdentifier: reviewThread,
-              userInfo: info(.question, recordID: recordID, registration: registration))
+              userInfo: info(.question, recordID: recordID, registration: registration), category: cardCategory)
     }
 
     /// The morning brief: its opening line, or a plain fallback.
     static func brief(day: String, registration: String, prose: String) -> ReviewNotificationContent {
         let line = oneLine(PAProse.display(prose), limit: bodyLimit)
-        return .init(title: "Your morning briefing is ready", body: line.isEmpty ? "Open 3PO to read it." : line, threadIdentifier: briefThread,
+        return .init(title: "Today’s brief is ready", body: line.isEmpty ? "Open 3PO to read it." : line, threadIdentifier: briefThread,
                      userInfo: info(.brief, recordID: day, registration: registration))
     }
 

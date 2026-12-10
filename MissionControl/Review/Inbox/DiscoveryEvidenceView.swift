@@ -43,14 +43,18 @@ struct DiscoveryEvidenceView:View {
 /// The full sender address and date stay in the tooltip and the evidence sheet.
 struct ReviewSourceLine:View {
     var details:ReviewSourceDetails
+    /// A narrow card keeps to who and when; the account and any bare address stay in the tooltip.
+    var short=false
     var body:some View {
-        Text(Self.text(details)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        Text(Self.text(details,short:short)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             .help(details.channel + " · " + details.location + " · " + details.sender + " · " + details.dateLabel + " " + details.date.formatted(date:.abbreviated,time:.shortened))
     }
-    static func text(_ details:ReviewSourceDetails,now:Date = .now)->String {
+    static func text(_ details:ReviewSourceDetails,short:Bool=false,now:Date = .now)->String {
         let sameYear=Calendar.current.isDate(details.date,equalTo:now,toGranularity:.year)
         let date=details.date.formatted(sameYear ? .dateTime.day().month(.abbreviated).hour().minute() : .dateTime.day().month(.abbreviated).year().hour().minute())
-        return [senderName(details.sender),details.kind == "whatsapp" ? details.location+" on WhatsApp" : details.location,date].filter{!$0.isEmpty}.joined(separator:" · ")
+        let name=senderName(details.sender)
+        if short {return [name.contains("@") ? "" : name,date].filter{!$0.isEmpty}.joined(separator:" · ")}
+        return [name,details.kind == "whatsapp" ? details.location+" on WhatsApp" : details.location,date].filter{!$0.isEmpty}.joined(separator:" · ")
     }
     /// "Name <address>" shows as Name; a bare address stays as it is.
     static func senderName(_ sender:String)->String {

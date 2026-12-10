@@ -7,6 +7,7 @@ import AppKit
 /// `init(saved:)` also reads the names saved before the tidy.
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
+    case notifications = "Notifications"
     case appearance = "Appearance"
     case ai = "AI"
     case chat = "Chat"
@@ -21,7 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     /// Sidebar groups, top to bottom; a group without a title has no heading.
     static let groups: [(title: String?, pages: [SettingsPage])] = [
-        (nil, [.general, .appearance]),
+        (nil, [.general, .notifications, .appearance]),
         ("Assistant", [.ai, .chat, .heartbeat, .memory]),
         ("Connections", [.sources, .integrations]),
         (nil, [.usage, .help]),
@@ -45,7 +46,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .general: "Starting 3PO, and how it tells you when something needs you."
+        case .general: "Starting 3PO and keeping it running."
+        case .notifications: "What 3PO tells you about when you aren’t looking, and how."
         case .appearance: "Colours, light or dark, widgets, type and motion."
         case .ai: "Which AI 3PO uses, and the model for each kind of work."
         case .chat: "Your assistant’s name and instructions, quick ask, and what chat may look up."
@@ -61,6 +63,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape.fill"
+        case .notifications: "bell.badge.fill"
         case .appearance: "paintpalette.fill"
         case .ai: "sparkles"
         case .chat: "bubble.left.and.bubble.right.fill"
@@ -77,6 +80,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general, .help: .gray
         case .appearance: .indigo
+        case .notifications: .cyan
         case .ai: .purple
         case .chat: .blue
         case .heartbeat: .red
@@ -193,6 +197,7 @@ struct SettingsView: View {
         Form {
             switch page {
             case .general: general
+            case .notifications: NotificationSettingsRows(model: model)
             case .appearance: AppearanceSettings()
             case .ai: AIProviderSettings(model: model)
             case .chat:
@@ -222,9 +227,6 @@ struct SettingsView: View {
             }
             Text("Closing the dashboard keeps the menu bar app running. Choose Quit to stop it.").font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.orange) }
-        }
-        Section("Notifications") {
-            NotificationSettingsRows(model: model)
         }
     }
 

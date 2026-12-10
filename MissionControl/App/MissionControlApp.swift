@@ -7,14 +7,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
     }
-    /// A click opens 3PO on the exact Review card (or just Review if it has gone), or a chat
-    /// notification's exchange in the quick-ask pill. No AI, source read or approval.
+    /// A click opens 3PO on the exact Review card and its page (or just Review if it has gone), or
+    /// a chat notification's exchange in the quick-ask pill; a Review notification's Dismiss button
+    /// dismisses that card without bringing 3PO forward. No AI, source read or approval.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let chat = ChatAttentionRules.target(from: info)
         let target = chat == nil ? ReviewNotificationRules.target(from: info) : nil
         let opened = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let dismissed = response.actionIdentifier == ReviewNotificationRules.dismissAction
         completionHandler()
+        if dismissed, chat == nil {
+            Task { @MainActor in NotificationCoordinator.shared.dismiss(target) }
+            return
+        }
         guard opened else { return }
         Task { @MainActor in
             if let chat { NotificationCoordinator.shared.openChat(chat) } else { NotificationCoordinator.shared.open(target) }

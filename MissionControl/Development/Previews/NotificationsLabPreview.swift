@@ -28,7 +28,7 @@ struct NotificationsLabPreview: View {
                         Label { Text(text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "circle.fill").font(.system(size: 5)) }
                     }
                 }
-                Section("Notifications") { NotificationSettingsRows(model: model) }
+                NotificationSettingsRows(model: model)
                 Section("Samples (fictional)") {
                     HStack {
                         Button("Send a sample suggestion") { send(store.samples[0]) }

@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UserNotifications
 import SwiftData
 import SwiftUI
 import AppKit
@@ -821,7 +822,7 @@ import EventKit
         var favourSummary=summary(favour,"Jordan offered a call or a meeting this weekend, but no time is fixed. It relates to your Fabrikam reference, so you may need to pick a time.")
         favourSummary.personalRelevance = .init(reason:"Jordan is your college reference for the Fabrikam application.",evidence:"Fictional preview",memories:[],workspace:[],preferences:[])
         var testSummary=summary(test,"The extension moves your coding test deadline to Friday 13 November at 23:59. The time zone is not stated.")
-        testSummary.needsReply=true;testSummary.replyDraft="Thanks for the extension. I’ll complete the test by 13 November. Could you confirm which time zone the deadline uses?\n\nBest,\n[Your name]";testSummary.replyDraftCheckedBody="fictional-body"
+        testSummary.needsReply=true;testSummary.replyDraft="[[Accept the new date]]\nThanks for the extension. I’ll complete the test by Friday 13 November. Could you confirm which time zone the deadline uses?\n\nBest,\nSam\n\n[[Ask for more time]]\nThanks for the extension. Friday is still tight alongside my exams. Would Monday 16 November be possible?\n\nBest,\nSam";testSummary.replyDraftCheckedBody="fictional-body"
         let movedSummary=summary(moved,"Orion report deadline moved.",attention:false)
         try model.emailSummaries.seedAdviceFixture([taskSummary,favourSummary,testSummary,movedSummary])
         let reminder=TaskItem(id:"fictional-orion",listID:"fictional-studies",title:"Submit Orion prototype report",due:now.addingTimeInterval(2*86400),hasTime:false,sourceLabel:"Fictional Studies",writable:true,recurring:false,modified:now)
@@ -1296,6 +1297,31 @@ extension EventKitService {
         guard store.calendarItem(withIdentifier:fixture.item.itemID) == nil else {throw IntegrationError.verification}
     }
 }
+/// Card preview only: posts the first card's real notification (the banner with Dismiss), so a
+/// click opening the item's page and the Dismiss button can be tried. Never asks macOS for permission.
+struct ReviewNotificationSample:View {
+    var model:DashboardModel
+    @State private var status:String?
+    var body:some View {
+        HStack(spacing:10) {
+            Button("Send a sample Review notification") {send()}
+            Text(status ?? "Click the banner to open that item’s page, or press its Dismiss.").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
+    }
+    private func send() {
+        let inbox=model.reviewInbox
+        guard let record=inbox.items.lazy.compactMap({$0.discoveries.first}).first ?? inbox.standaloneDiscoveries.first else {status="No card left to notify about. Undo a dismissal first.";return}
+        let value=model.reviewNotificationContent(record)
+        Task {
+            await NotificationCoordinator.shared.refreshAuthorization()
+            guard NotificationCoordinator.shared.allowed else {status="Not sent: press ⌘, then Notifications → Allow Notifications, and try again.";return}
+            do {
+                try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:"missioncontrol-preview-"+record.id+"-"+UUID().uuidString,content:UNMutableNotificationContent(value),trigger:nil))
+                status="Sent “"+value.title+"”. Hover the banner for Dismiss, or click it."
+            } catch {status="macOS refused the notification: "+error.localizedDescription}
+        }
+    }
+}
 struct ReviewInboxPreview:View {
     var model:DashboardModel
     @State private var ready=false
@@ -1304,6 +1330,8 @@ struct ReviewInboxPreview:View {
     private let cardsPreview=ReviewInboxEvaluation.cardsPreview
     /// The card fixture can also be seen at the dashboard's smaller tile sizes.
     @State private var previewLayout=WidgetLayout.large
+    /// Full size at about a third of the dashboard's width.
+    @State private var thirdWidth=false
     static func glanceSize(_ layout:WidgetLayout)->CGSize? {
         switch layout {case .small:.init(width:210,height:170);case .medium:.init(width:430,height:170);case .tall:.init(width:210,height:390);case .large:nil}
     }
@@ -1311,10 +1339,14 @@ struct ReviewInboxPreview:View {
         VStack {Text("Fictional review inbox · disposable storage · no Apple writes").font(.caption);if ready {
             if ProcessInfo.processInfo.arguments.contains("--navigation-preview") {WorkspaceView(model:model)} else if cardsPreview {
                 Picker("Size",selection:$previewLayout) {Text("Full").tag(WidgetLayout.large);Text("Medium").tag(WidgetLayout.medium);Text("Tall").tag(WidgetLayout.tall);Text("Small").tag(WidgetLayout.small)}.pickerStyle(.segmented).fixedSize()
+                if previewLayout == .large {Toggle("A third of the dashboard’s width",isOn:$thirdWidth).toggleStyle(.checkbox).font(.caption)}
                 // Hosted like a dashboard tile, so right-clicks pick the card's or the widget's menu as in the app.
                 if let size=Self.glanceSize(previewLayout) {
                     PATasksView(model:model).environment(\.widgetLayout,previewLayout).padding(14).frame(width:size.width,height:size.height).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:16)).widgetMenuHost().frame(maxHeight:.infinity,alignment:.top)
+                } else if thirdWidth {
+                    PATasksView(model:model).padding(14).frame(width:400).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:16)).widgetMenuHost()
                 } else {PATasksView(model:model).widgetMenuHost()}
+                ReviewNotificationSample(model:model)
             } else {PATasksView(model:model)}
             if ProcessInfo.processInfo.arguments.contains("--pill-feedback-preview") {Button("Show completion message") {model.showFeedback("Completed: Claim my refund")}}
             if model.briefings.undoQuestionDate(model.inference.activeID) != nil {Button("Undo question dismissal") {model.briefings.undoQuestion(model.inference.activeID)}};if model.proactive.canUndo {Button("Undo dismissed fixture") {model.proactive.undo(model)}};if model.emailSummaries.canUndoDismiss {Button("Undo email dismissal") {model.emailSummaries.undoDismiss(model)}}
@@ -1351,6 +1383,7 @@ struct ReviewInboxPreview:View {
         }
         await capture(PATasksView(model:model),"inbox",NSSize(width:860,height:1150))
         await capture(PATasksView(model:model),"narrow",NSSize(width:520,height:900))
+        await capture(PATasksView(model:model).padding(14),"third",NSSize(width:400,height:900))
         for (layout,name) in [(WidgetLayout.medium,"medium"),(.tall,"tall"),(.small,"small")] {
             if let size=glanceSize(layout) {await capture(PATasksView(model:model).environment(\.widgetLayout,layout).padding(14),"glance-"+name,NSSize(width:size.width,height:size.height))}
         }
@@ -1375,6 +1408,44 @@ struct ReviewInboxPreview:View {
             if let id=model.reviewPresentation?.id {await capture(ProductionReviewConversationView(model:model,conversationID:id),"replied",NSSize(width:700,height:720))}
             model.reviewPresentation=nil
         }
+        // Editing by hand, through the same function the page's Edit uses: a new event's name and
+        // time, a project task's new due date and a reminder's new date, each then re-read from the plan.
+        func plannedActions(_ id:UUID)->[(ReviewWorkAction,ReviewPreparedPayload)] {
+            (model.reviewWork.plan(owner,conversation:id)?.actions ?? []).compactMap{action in (try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)).map{(action,$0)}}
+        }
+        let editDay=Calendar.current.date(bySettingHour:15,minute:30,second:0,of:Calendar.current.date(byAdding:.day,value:9,to:.now) ?? .now) ?? .now
+        for (mail,name) in [("cards-task","edited-event"),("cards-test","edited-task")] {
+            guard let message=model.mailData.messages.first(where:{$0.id == mail}) else {report.append("manual edit \(name): fixture missing");continue}
+            model.openReviewSource(message)
+            guard let id=model.reviewPresentation?.id else {report.append("manual edit \(name): no page");continue}
+            await capture(ProductionReviewConversationView(model:model,conversationID:id),name+"-before",NSSize(width:700,height:520))
+            if let (action,payload)=plannedActions(id).first(where:{model.reviewActionEditFields($0.1) != nil}),let fields=model.reviewActionEditFields(payload) {
+                do {
+                    try await model.editReviewAction(conversationID:id,actionID:action.id,title:fields.titleEditable ? "Edited by hand" : fields.title,date:editDay,hasTime:fields.timeChoice)
+                    let after=plannedActions(id)
+                    let found=after.first{$0.1.proposal.proposedDate?.start == (fields.timeChoice ? ReviewActionEditRules.stamp(editDay) : ReviewActionEditRules.day(editDay)) || $0.1.proposal.proposedProjectChange?.newDue == ReviewActionEditRules.day(editDay)}
+                    report.append("manual edit \(name): saved \(found != nil), old action gone \(!after.contains{$0.0.id == action.id}), title \(found?.0.title ?? "-"), approval accepted \(found.map{model.acceptedPreparedApproval($0.1)} ?? false), actions \(after.count)")
+                } catch {report.append("manual edit \(name): failed: \(error.localizedDescription)")}
+            } else {report.append("manual edit \(name): nothing editable in \(plannedActions(id).count) actions")}
+            await capture(ProductionReviewConversationView(model:model,conversationID:id),name,NSSize(width:700,height:520))
+            model.reviewPresentation=nil
+        }
+        if let record=model.reviewInbox.standaloneDiscoveries.first(where:{$0.proposedChange != nil}) {
+            model.openReviewConversation(model.reviewRecords(model.reviewSource(record)).isEmpty ? [record] : model.reviewRecords(model.reviewSource(record)))
+            if let id=model.reviewPresentation?.id {
+                await capture(ProductionReviewConversationView(model:model,conversationID:id),"edited-reminder-before",NSSize(width:700,height:520))
+                if let (action,payload)=plannedActions(id).first(where:{$0.1.nativeBaseline != nil && model.reviewActionEditFields($0.1) != nil}),let fields=model.reviewActionEditFields(payload) {
+                    do {
+                        try await model.editReviewAction(conversationID:id,actionID:action.id,title:fields.title,date:editDay,hasTime:fields.hasTime)
+                        let after=plannedActions(id).first{$0.0.id == action.id}
+                        let expected=fields.hasTime ? ReviewActionEditRules.stamp(editDay) : ReviewActionEditRules.day(editDay)
+                        report.append("manual edit reminder change: same suggestion \(after != nil), new date stored \(after?.1.proposal.proposedChange?.newDate == expected), approval accepted \(after.map{model.acceptedPreparedApproval($0.1)} ?? false)")
+                    } catch {report.append("manual edit reminder change: failed: \(error.localizedDescription)")}
+                } else {report.append("manual edit reminder change: nothing editable (already done or reserved) in \(plannedActions(id).count) actions")}
+                await capture(ProductionReviewConversationView(model:model,conversationID:id),"edited-reminder",NSSize(width:700,height:520))
+                model.reviewPresentation=nil
+            } else {report.append("manual edit reminder change: no page")}
+        } else {report.append("manual edit reminder change: no fixture with a date change")}
         try? report.joined(separator:"\n").write(to:EvaluationOutput.url("/tmp/missioncontrol-review-cards.txt"),atomically:true,encoding:.utf8)
     }
     /// The inbox inside the real widget menu host: a right-click on each card must leave the

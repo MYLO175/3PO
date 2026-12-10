@@ -58,6 +58,9 @@ struct ReviewFocusRequest: Identifiable, Equatable {
         let arguments = ProcessInfo.processInfo.arguments
         guard !arguments.contains(where: { $0.hasPrefix("--validate") || $0.hasPrefix("--evaluation") || $0.hasPrefix("--render") || $0 == "--snapshot" }) else { return }
         chatPostingAllowed = true
+        // Buttons a notification may carry. Registering them asks macOS for nothing.
+        let dismiss = UNNotificationAction(identifier: ReviewNotificationRules.dismissAction, title: "Dismiss", options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: ReviewNotificationRules.cardCategory, actions: [dismiss], intentIdentifiers: [], options: [])])
         DispatchQueue.main.async { [self] in
             guard !badgeStarted else { return }
             badgeStarted = true
@@ -96,9 +99,10 @@ struct ReviewFocusRequest: Identifiable, Equatable {
         }
     }
 
-    /// The notification switch. Turning it on asks macOS once if it has never been asked.
-    func setNotifications(_ enabled: Bool, model: DashboardModel) {
-        model.heartbeat.notificationsEnabled = enabled
+    /// A notification switch. Turning one on asks macOS once if it has never been asked.
+    func set(_ kind: NotificationKind, _ enabled: Bool, model: DashboardModel) {
+        // Review items keep the heartbeat's own saved switch, so its settings restore still covers it.
+        if kind == .reviewItems { model.heartbeat.notificationsEnabled = enabled } else { NotificationPreferences.set(kind, enabled) }
         guard enabled else { return }
         Task {
             if authorization == nil { await refreshAuthorization() }
@@ -140,13 +144,17 @@ struct ReviewFocusRequest: Identifiable, Equatable {
 
     private struct ChatAlert { var conversation: UUID; var fires: Date? }
 
-    var chatNotificationsEnabled: Bool { UserDefaults.standard.object(forKey: ChatAttentionRules.defaultsKey) as? Bool ?? true }
+    /// A question has its own switch; failed, partial and unconfirmed requests share the other.
+    func chatNotificationsEnabled(_ kind: ChatAttentionKind?) -> Bool {
+        guard let kind else { return false }
+        return NotificationPreferences.enabled(kind == .question ? .chatQuestions : .chatProblems)
+    }
 
     /// A chat reply finished. One that asks a question, failed, only partly happened or couldn't be
     /// confirmed notifies at once when the human can't see it (pill closed, 3PO not in front).
     func chatFinished(_ outcome: AssistantTurnOutcome) {
         let kind = ChatAttentionRules.kind(phase: outcome.phase, mode: outcome.mode)
-        guard ChatAttentionRules.notifiesOnFinish(kind, enabled: chatNotificationsEnabled, pillVisible: pillVisible(), appActive: appActive()), let kind,
+        guard ChatAttentionRules.notifiesOnFinish(kind, enabled: chatNotificationsEnabled(kind), pillVisible: pillVisible(), appActive: appActive()), let kind,
               chatAlerts[outcome.responseTurnID] == nil else { return }
         let target = ChatAttentionTarget(registration: outcome.registration, conversationID: outcome.conversationID, humanTurnID: outcome.humanTurnID, responseTurnID: outcome.responseTurnID)
         postChat(ChatAttentionRules.content(kind, target: target, question: outcome.question, reply: outcome.message, errors: outcome.errors), target: target, delay: nil)
@@ -154,7 +162,7 @@ struct ReviewFocusRequest: Identifiable, Equatable {
 
     /// The pill closed. If its last reply is a question nobody has answered, remind shortly afterwards.
     func quickAskHidden(since: Date) {
-        guard chatNotificationsEnabled, let model, !model.assistant.busy, let feed = model.assistant.feed, feed.accountID == model.inference.activeID else { return }
+        guard chatNotificationsEnabled(.question), let model, !model.assistant.busy, let feed = model.assistant.feed, feed.accountID == model.inference.activeID else { return }
         let turns = feed.turns.map { ChatAttentionTurn(id: $0.id, role: $0.role, created: $0.created, content: $0.content, choices: $0.choices ?? []) }
         guard let (human, response) = ChatAttentionRules.unansweredQuestion(turns, since: since), chatAlerts[response.id] == nil else { return }
         let target = ChatAttentionTarget(registration: feed.accountID, conversationID: feed.id, humanTurnID: human.id, responseTurnID: response.id)
@@ -225,7 +233,8 @@ struct ReviewFocusRequest: Identifiable, Equatable {
 
     // MARK: Clicks
 
-    /// Brings 3PO forward on Review and the exact card. No AI, source read or approval.
+    /// Brings 3PO forward on Review and the exact card, and opens that item's page.
+    /// No AI, source read or approval.
     func open(_ target: ReviewNotificationTarget?) {
         guard let model else { return }
         let route = ReviewNotificationRules.route(target, activeRegistration: model.inference.activeID) { self.cardID(for: $0, model: model) }
@@ -236,7 +245,40 @@ struct ReviewFocusRequest: Identifiable, Equatable {
         }
         if let openWindow { openWindow(id: "dashboard") }
         else { NSApp.windows.first { $0.canBecomeMain && !$0.isFloatingPanel }?.makeKeyAndOrderFront(nil) }
-        if case .focusCard(let card) = route { focus = .init(registration: model.inference.activeID, cardID: card) }
+        if case .focusCard(let card) = route {
+            focus = .init(registration: model.inference.activeID, cardID: card)
+            if let target, !labActive { openPage(target, model: model) }
+        }
+    }
+
+    /// The item's own page (the Review sheet), as its Open button shows it. A question has no
+    /// page: its card is brought into view instead.
+    private func openPage(_ target: ReviewNotificationTarget, model: DashboardModel) {
+        guard target.kind == .suggestion, target.registration == model.inference.activeID else { return }
+        let inbox = model.reviewInbox
+        if let item = inbox.items.first(where: { $0.discoveries.contains { $0.id == target.recordID } }) {
+            model.reviewMatters.markSeen(item.group.matterID)
+            model.openReviewSource(item.exploreCard.message)
+        } else if let record = inbox.standaloneDiscoveries.first(where: { $0.id == target.recordID }) {
+            let current = model.reviewRecords(model.reviewSource(record))
+            model.openReviewConversation(current.isEmpty ? [record] : current)
+        }
+    }
+
+    /// The notification's Dismiss button: the same reversible dismissal as the card's own, for the
+    /// account that is active now. 3PO stays in the background; Undo is in Review as usual.
+    func dismiss(_ target: ReviewNotificationTarget?) {
+        guard let model, let target, target.registration == model.inference.activeID, !model.storageOwnershipBlocked, !model.writing else { return }
+        let inbox = model.reviewInbox
+        switch target.kind {
+        case .question:
+            if let question = inbox.questions.first(where: { $0.id == target.recordID }) { _ = model.briefings.resolveQuestion(question, model: model, answered: false) }
+        case .suggestion:
+            if let item = inbox.items.first(where: { $0.discoveries.contains { $0.id == target.recordID } }) { model.dismissReviewItem(item) }
+            else if let record = inbox.standaloneDiscoveries.first(where: { $0.id == target.recordID }) { model.proactive.dismiss(record, model: model) }
+        case .brief:
+            break
+        }
     }
 
     private var labActive: Bool {
@@ -286,7 +328,8 @@ extension UNMutableNotificationContent {
         body = value.body
         threadIdentifier = value.threadIdentifier
         userInfo = value.userInfo
-        sound = .default
+        if let category = value.category { categoryIdentifier = category }
+        sound = NotificationPreferences.sound() ? .default : nil
     }
 }
 
@@ -299,57 +342,78 @@ struct NotificationWindowCommands: Commands {
     }
 }
 
-/// The notification and Dock switches, with the real macOS permission state beside them.
+/// Settings → Notifications (10 December): one switch per thing 3PO can notify about, the real
+/// macOS permission state, and how notifications arrive.
 struct NotificationSettingsRows: View {
     @Bindable var model: DashboardModel
     @Bindable private var coordinator = NotificationCoordinator.shared
-    @AppStorage(ChatAttentionRules.defaultsKey) private var chatAlerts = true
+    @AppStorage(NotificationPreferences.soundKey) private var sound = true
+    /// Bumped when a switch saved outside the observed model changes, so the page re-reads it.
+    @State private var revision = 0
 
     private var state: (text: String, symbol: String, colour: Color) {
         switch coordinator.authorization {
         case nil: return ("Checking with macOS…", "ellipsis.circle", .secondary)
-        case .denied?: return ("Turned off in System Settings", "bell.slash", .orange)
-        case .notDetermined?: return ("Not allowed yet", "bell.badge", .secondary)
-        default: return coordinator.bannersOff ? ("Allowed, but banners are off in System Settings", "bell", .orange) : ("Allowed", "checkmark.circle.fill", .green)
+        case .denied?: return ("Turned off for 3PO in System Settings", "bell.slash", .orange)
+        case .notDetermined?: return ("macOS hasn’t been asked yet", "bell.badge", .secondary)
+        default: return coordinator.bannersOff ? ("Allowed, but banners are off in System Settings", "bell", .orange) : ("Allowed by macOS", "checkmark.circle.fill", .green)
         }
     }
 
-    private var anyOn: Bool { model.heartbeat.notificationsEnabled || chatAlerts }
+    private func isOn(_ kind: NotificationKind) -> Bool {
+        _ = revision
+        return kind == .reviewItems ? model.heartbeat.notificationsEnabled : NotificationPreferences.enabled(kind)
+    }
+
+    private var anyOn: Bool { NotificationKind.allCases.contains(where: isOn) }
+
+    private func row(_ kind: NotificationKind) -> some View {
+        Toggle(isOn: Binding(get: { isOn(kind) }, set: { coordinator.set(kind, $0, model: model); revision += 1 })) {
+            Text(kind.title)
+            Text(kind.detail)
+        }
+    }
 
     var body: some View {
         Group {
-            Toggle(isOn: Binding(get: { model.heartbeat.notificationsEnabled }, set: { coordinator.setNotifications($0, model: model) })) {
-                Text("Notify when review items are ready")
-                Label(state.text, systemImage: state.symbol).foregroundStyle(state.colour)
-            }
-            Toggle(isOn: Binding(get: { chatAlerts }, set: { on in
-                chatAlerts = on
-                guard on else { return }
-                Task {
-                    if coordinator.authorization == nil { await coordinator.refreshAuthorization() }
-                    if coordinator.authorization == .notDetermined { coordinator.requestPermission() }
-                }
-            })) {
-                Text("Notify when chat needs your answer or couldn’t finish")
-                Text("Only when you can’t see the reply, for example after closing quick ask.")
-            }
-            if anyOn, coordinator.authorization == .denied || (coordinator.allowed && coordinator.bannersOff) {
+            Section {
                 HStack {
-                    Text("Notifications are switched off for 3PO in macOS.").font(.caption).foregroundStyle(.secondary)
+                    Label(state.text, systemImage: state.symbol).foregroundStyle(state.colour)
                     Spacer()
-                    Button("Open Notifications Settings…") { coordinator.openSystemSettings() }.controlSize(.small)
+                    if anyOn, coordinator.authorization == .denied || (coordinator.allowed && coordinator.bannersOff) {
+                        Button("Open Notifications Settings…") { coordinator.openSystemSettings() }.controlSize(.small)
+                    } else if anyOn, coordinator.authorization == .notDetermined {
+                        Button("Allow Notifications…") { coordinator.requestPermission() }.controlSize(.small).disabled(coordinator.requesting)
+                    }
                 }
-            } else if anyOn, coordinator.authorization == .notDetermined {
-                HStack {
-                    Text("macOS will ask once whether 3PO may notify you.").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Allow Notifications…") { coordinator.requestPermission() }.controlSize(.small).disabled(coordinator.requesting)
+                if let error = coordinator.requestError { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+            }
+            Section("Review inbox") {
+                row(.reviewItems)
+                row(.reviewQuestions)
+            }
+            Section("Chat") {
+                row(.chatQuestions)
+                row(.chatProblems)
+            }
+            Section("Today’s brief") {
+                row(.brief)
+            }
+            Section("How they arrive") {
+                Toggle("Play a sound", isOn: $sound)
+                Toggle(isOn: $coordinator.dockBadgeEnabled) {
+                    Text("Show the Review count on the Dock icon")
+                    Text(dockCountLine).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let error = coordinator.requestError { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
-            Toggle("Show the Review count on the Dock icon", isOn: $coordinator.dockBadgeEnabled)
         }
         .task { await coordinator.refreshAuthorization() }
+    }
+    /// Says what the count is now, so a missing badge can be told apart from an empty inbox.
+    private var dockCountLine: String {
+        let count = model.reviewInboxPendingCount
+        let now = count == 0 ? "Nothing is waiting in Review now." : "\(count) waiting in Review now: questions, items and suggestions."
+        return now + " If the Dock shows no number, turn on Badge app icon for 3PO in System Settings → Notifications."
     }
 }
 

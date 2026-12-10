@@ -30,7 +30,7 @@ struct ReviewItemEmails: View {
             HStack(spacing: 8) {
                 Button("View email") { model.reviewMatters.markSeen(item.group.matterID); model.select(email.message) }
                 if let card = email.card, card.message.id != item.exploreCard.message.id, !card.discoveries.isEmpty {
-                    Button("Explore actions") { model.openReviewSource(card.message) }
+                    Button("Open") { model.openReviewSource(card.message) }
                 }
                 Spacer()
                 if item.group.matterID != nil, item.group.emailCount > 1 {
