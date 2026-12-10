@@ -179,8 +179,8 @@ struct WidgetConfiguration: Codable, Equatable {
     var sourceExclusions: Set<String> = []
     var date: Date = .now
     var calendarMode: String = "agenda"
-    /// Day and Week squeeze the hours so the whole day shows without scrolling; nil is off.
-    var calendarFitsDay: Bool? = nil
+    /// How many hours Day and Week fit in the widget at a time (24 is the whole day, no scrolling); nil is the standard hour height.
+    var calendarHoursShown: Int? = nil
     var reminderGrouping: String = "lists"
     var reminderCollapsedLists:[String:[String]]? = nil
     var conversationID: UUID? = nil

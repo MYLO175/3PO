@@ -21,7 +21,7 @@ struct CalendarScrollPreview: View {
                 // The dashboard tile shows the widget's right-click menu; the preview stands in for it.
                 .widgetMenuHost()
                 .workspaceSurface(palette)
-        }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { narrow = startsNarrow; configuration.calendarMode = startsMode; if startsFitted { configuration.calendarFitsDay = true } }
+        }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { narrow = startsNarrow; configuration.calendarMode = startsMode; if startsFitted { configuration.calendarHoursShown = 24 } }
     }
     /// `--snapshot`: the week view (wide and narrow) and the day view drawn offscreen, light and dark, written to /tmp; then quits.
     @MainActor static func render(_ model: DashboardModel) async {

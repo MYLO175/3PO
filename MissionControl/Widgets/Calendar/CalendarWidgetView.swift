@@ -53,7 +53,7 @@ struct CalendarWidgetView: View {
     /// The days share the width left beside the pinned hour gutter.
     private var daysWidth: Double { max(0,timelineWidth-CalendarTimelineFocus.gutter) }
     private var weekColumnWidth: Double { CalendarTimelineFocus.weekColumnWidth(available:max(1,daysWidth)) }
-    private var hourHeight: Double { CalendarTimelineFocus.hourHeight(fitsDay:configuration.calendarFitsDay == true,viewport:timelineHeight) }
+    private var hourHeight: Double { CalendarTimelineFocus.hourHeight(hoursShown:configuration.calendarHoursShown,viewport:timelineHeight) }
     private var visibleColumns: Int { CalendarWeekStrip.visibleColumns(viewport:daysWidth,columnWidth:weekColumnWidth) }
     private var dateTitle: String {
         if mode == "month" { return configuration.date.formatted(.dateTime.month(.wide).year()) }
@@ -125,7 +125,10 @@ struct CalendarWidgetView: View {
                 Text("Agenda").tag("agenda"); Text("Day").tag("day"); Text("Week").tag("week"); Text("Month").tag("month")
             }
             if mode == "day" || mode == "week" {
-                Toggle("Fit whole day",isOn:Binding(get:{ configuration.calendarFitsDay == true },set:{ configuration.calendarFitsDay = $0 ? true : nil }))
+                Picker("Hours shown",selection:$configuration.calendarHoursShown) {
+                    Text("Standard").tag(Int?.none)
+                    ForEach(CalendarTimelineFocus.hoursShownChoices,id:\.self) { hours in Text(hours == 24 ? "Whole day" : "\(hours) hours").tag(Int?.some(hours)) }
+                }
             }
             Menu("Calendars") {
                 Button("Show all") { configuration.sourceExclusions = [] }
@@ -429,7 +432,7 @@ struct CalendarWidgetView: View {
             .background(CalendarPinnedSurface()).clipShape(RoundedRectangle(cornerRadius:10,style:.continuous))
         }
         .onGeometryChange(for:CGSize.self) { $0.size } action: { timelineWidth = $0.width; timelineHeight = $0.height }
-        .task(id:"\(mode):\(focusRequest):\(placement):\(timelineWidth > 0):\(configuration.calendarFitsDay == true)") { await Task.yield(); placeTimeline() }
+        .task(id:"\(mode):\(focusRequest):\(placement):\(timelineWidth > 0):\(configuration.calendarHoursShown ?? 0)") { await Task.yield(); placeTimeline() }
         // For scrolling that reports no phases (a plain mouse wheel): settle once the strip has stopped crossing days.
         .task(id:leadingIndex) { try? await Task.sleep(for:.milliseconds(500)); if !Task.isCancelled, !scrolling { settleWeek() } }
         .onChange(of:configuration.date) { _,date in if date == writtenDate { writtenDate = nil } else { placement += 1 } }

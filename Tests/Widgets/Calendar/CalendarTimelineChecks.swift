@@ -23,11 +23,12 @@ import Foundation
         let narrowWeek = CalendarTimelineFocus.weekColumnWidth(available:392)
         assert(CalendarWeekStrip.visibleColumns(viewport:392,columnWidth:narrowWeek) == 3 && abs(narrowWeek*3+16-392) < 0.001)
         assert(CalendarTimelineFocus.weekColumnWidth(available:60) == 60)
-        // Fit whole day: off keeps the usual hour; on squeezes 24 hours into the widget, never below the floor or above the usual hour.
-        assert(CalendarTimelineFocus.hourHeight(fitsDay:false,viewport:700) == CalendarTimelineFocus.hourHeight)
-        let fitted = CalendarTimelineFocus.hourHeight(fitsDay:true,viewport:700)
+        // Hours shown: unset keeps the standard hour; a choice sizes the hours so that many fit, within the floor and ceiling.
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:nil,viewport:700) == CalendarTimelineFocus.hourHeight)
+        let fitted = CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:700)
         assert(fitted == 26 && fitted*24+70 <= 700)
-        assert(CalendarTimelineFocus.hourHeight(fitsDay:true,viewport:300) == CalendarTimelineFocus.tightestHour && CalendarTimelineFocus.hourHeight(fitsDay:true,viewport:3000) == CalendarTimelineFocus.hourHeight)
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:12,viewport:700) == 52.5 && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:700) == 78.5)
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:300) == CalendarTimelineFocus.tightestHour && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:3000) == CalendarTimelineFocus.roomiestHour)
         assert(CalendarTimelineMove.start(on:range.start,y:9.14*fitted,calendar:calendar,hourHeight:fitted) == CalendarTimelineMove.start(on:range.start,y:9.14*CalendarTimelineFocus.hourHeight,calendar:calendar))
         assert(CalendarTimelineFocus.offset(range.start.addingTimeInterval(2*3600),calendar:calendar,hourHeight:fitted) == 2*fitted)
         // All-day rows: a multi-day event keeps its row, a later one reuses a freed row, and the band counts rows, not events.
