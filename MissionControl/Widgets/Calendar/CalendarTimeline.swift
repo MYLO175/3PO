@@ -32,8 +32,15 @@ enum CalendarTimelineLayout {
 enum CalendarTimelineFocus {
     static let hourHeight = 52.0
     static let minimumEventHeight = 20.0
+    /// The one column of hour labels, pinned beside the days.
+    static let gutter = 46.0
     static func columnWidth(available: Double, days: Int) -> Double {
         max(days == 1 ? 220 : 125,(available - Double(max(0,days-1))*8)/Double(max(1,days)))
+    }
+    /// Week columns always fill the width exactly: as many whole days as fit (seven at most), never a cut-off one.
+    static func weekColumnWidth(available: Double) -> Double {
+        let count = min(7,max(1,Int(((available+8)/(110+8)).rounded(.down))))
+        return max(1,(available-Double(count-1)*8)/Double(count))
     }
     static func hour(on day: Date, now: Date, events: [AgendaEvent], calendar: Calendar = .current) -> Date {
         let start = calendar.startOfDay(for:day)
@@ -92,6 +99,34 @@ enum CalendarWeekStrip {
         return DateInterval(start:day(max(0,(current-1)*block),from:start,calendar:calendar),end:day(min(days,(current+2)*block),from:start,calendar:calendar))
     }
     static func comfortable(_ leading: Int, visible: Int) -> Bool { leading >= 2*block && leading+visible <= days-2*block }
+}
+
+/// All-day events keep one row across every day they span, like Calendar, so a multi-day
+/// event reads as one bar. Rows are worked out over all loaded events, so they stay put while scrolling.
+enum CalendarAllDayRows {
+    static let most = 3
+    static let rowHeight = 20.0
+    static let spacing = 3.0
+    static func lanes(_ events: [AgendaEvent]) -> [String:Int] {
+        let sorted = events.filter(\.allDay).sorted { ($0.start,$1.end,$0.id) < ($1.start,$0.end,$1.id) }
+        var ends: [Date] = [], lanes: [String:Int] = [:]
+        for event in sorted {
+            let lane = ends.firstIndex { $0 <= event.start } ?? ends.count
+            if lane == ends.count { ends.append(event.end) } else { ends[lane] = event.end }
+            lanes[event.id] = lane
+        }
+        return lanes
+    }
+    /// Rows the days in `interval` need: the lowest row any of their events sits in.
+    static func needed(_ lanes: [String:Int], events: [AgendaEvent], interval: DateInterval) -> Int {
+        events.reduce(0) { most,event in
+            guard event.allDay, DateRules.overlaps(event,interval:interval), let lane = lanes[event.id] else { return most }
+            return max(most,lane+1)
+        }
+    }
+    /// With more rows than fit, the last one becomes "+N more".
+    static func shown(_ needed: Int) -> Int { needed > most ? most-1 : needed }
+    static func height(rows: Int) -> Double { rows == 0 ? 0 : Double(rows)*rowHeight + Double(rows-1)*spacing }
 }
 
 enum CalendarTimelineMove {
