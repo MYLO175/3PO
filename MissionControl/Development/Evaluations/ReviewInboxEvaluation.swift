@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UserNotifications
 import SwiftData
 import SwiftUI
 import AppKit
@@ -1296,6 +1297,31 @@ extension EventKitService {
         guard store.calendarItem(withIdentifier:fixture.item.itemID) == nil else {throw IntegrationError.verification}
     }
 }
+/// Card preview only: posts the first card's real notification (the banner with Dismiss), so a
+/// click opening the item's page and the Dismiss button can be tried. Never asks macOS for permission.
+struct ReviewNotificationSample:View {
+    var model:DashboardModel
+    @State private var status:String?
+    var body:some View {
+        HStack(spacing:10) {
+            Button("Send a sample Review notification") {send()}
+            Text(status ?? "Click the banner to open that item’s page, or press its Dismiss.").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
+    }
+    private func send() {
+        let inbox=model.reviewInbox
+        guard let record=inbox.items.lazy.compactMap({$0.discoveries.first}).first ?? inbox.standaloneDiscoveries.first else {status="No card left to notify about. Undo a dismissal first.";return}
+        let value=model.reviewNotificationContent(record)
+        Task {
+            await NotificationCoordinator.shared.refreshAuthorization()
+            guard NotificationCoordinator.shared.allowed else {status="Not sent: press ⌘, then Notifications → Allow Notifications, and try again.";return}
+            do {
+                try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:"missioncontrol-preview-"+record.id+"-"+UUID().uuidString,content:UNMutableNotificationContent(value),trigger:nil))
+                status="Sent “"+value.title+"”. Hover the banner for Dismiss, or click it."
+            } catch {status="macOS refused the notification: "+error.localizedDescription}
+        }
+    }
+}
 struct ReviewInboxPreview:View {
     var model:DashboardModel
     @State private var ready=false
@@ -1304,6 +1330,8 @@ struct ReviewInboxPreview:View {
     private let cardsPreview=ReviewInboxEvaluation.cardsPreview
     /// The card fixture can also be seen at the dashboard's smaller tile sizes.
     @State private var previewLayout=WidgetLayout.large
+    /// Full size at about a third of the dashboard's width.
+    @State private var thirdWidth=false
     static func glanceSize(_ layout:WidgetLayout)->CGSize? {
         switch layout {case .small:.init(width:210,height:170);case .medium:.init(width:430,height:170);case .tall:.init(width:210,height:390);case .large:nil}
     }
@@ -1311,10 +1339,14 @@ struct ReviewInboxPreview:View {
         VStack {Text("Fictional review inbox · disposable storage · no Apple writes").font(.caption);if ready {
             if ProcessInfo.processInfo.arguments.contains("--navigation-preview") {WorkspaceView(model:model)} else if cardsPreview {
                 Picker("Size",selection:$previewLayout) {Text("Full").tag(WidgetLayout.large);Text("Medium").tag(WidgetLayout.medium);Text("Tall").tag(WidgetLayout.tall);Text("Small").tag(WidgetLayout.small)}.pickerStyle(.segmented).fixedSize()
+                if previewLayout == .large {Toggle("A third of the dashboard’s width",isOn:$thirdWidth).toggleStyle(.checkbox).font(.caption)}
                 // Hosted like a dashboard tile, so right-clicks pick the card's or the widget's menu as in the app.
                 if let size=Self.glanceSize(previewLayout) {
                     PATasksView(model:model).environment(\.widgetLayout,previewLayout).padding(14).frame(width:size.width,height:size.height).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:16)).widgetMenuHost().frame(maxHeight:.infinity,alignment:.top)
+                } else if thirdWidth {
+                    PATasksView(model:model).padding(14).frame(width:400).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:16)).widgetMenuHost()
                 } else {PATasksView(model:model).widgetMenuHost()}
+                ReviewNotificationSample(model:model)
             } else {PATasksView(model:model)}
             if ProcessInfo.processInfo.arguments.contains("--pill-feedback-preview") {Button("Show completion message") {model.showFeedback("Completed: Claim my refund")}}
             if model.briefings.undoQuestionDate(model.inference.activeID) != nil {Button("Undo question dismissal") {model.briefings.undoQuestion(model.inference.activeID)}};if model.proactive.canUndo {Button("Undo dismissed fixture") {model.proactive.undo(model)}};if model.emailSummaries.canUndoDismiss {Button("Undo email dismissal") {model.emailSummaries.undoDismiss(model)}}
@@ -1351,6 +1383,7 @@ struct ReviewInboxPreview:View {
         }
         await capture(PATasksView(model:model),"inbox",NSSize(width:860,height:1150))
         await capture(PATasksView(model:model),"narrow",NSSize(width:520,height:900))
+        await capture(PATasksView(model:model).padding(14),"third",NSSize(width:400,height:900))
         for (layout,name) in [(WidgetLayout.medium,"medium"),(.tall,"tall"),(.small,"small")] {
             if let size=glanceSize(layout) {await capture(PATasksView(model:model).environment(\.widgetLayout,layout).padding(14),"glance-"+name,NSSize(width:size.width,height:size.height))}
         }

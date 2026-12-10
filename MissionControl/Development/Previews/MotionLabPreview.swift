@@ -94,7 +94,7 @@ struct MotionLabPreview: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ReviewActionRowView(row: Self.labAction, verb: "Add reminder", removal: false, saved: actionSaved, working: actionSaving, reserved: actionSaving) { approve() }
                 }.padding(14).frame(width: 360).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-                Text("The same row the Explore sheet uses. The real sheet opens from a card’s Explore actions; its own Approve runs the Review queue, which this preview blocks.").font(.caption).foregroundStyle(.secondary).frame(width: 360, alignment: .leading)
+                Text("The same row an item’s page uses. The real page opens from a card’s Open; its Approve runs the Review queue, which this preview blocks.").font(.caption).foregroundStyle(.secondary).frame(width: 360, alignment: .leading)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

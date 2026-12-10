@@ -142,8 +142,8 @@ struct PATasksView: View {
         let explore=discoveryExplore(item)
         VStack(alignment:.leading,spacing:6) {
             Text(discoveryCardTitle(item,details:details)).font(.callout.weight(.semibold)).lineLimit(2)
-            if let details {ReviewSourceLine(details:details)}
-            Text(PAProse.display(item.message)).font(.callout).lineLimit(2)
+            if let details {ReviewSourceLine(details:details,short:narrowCards)}
+            Text(PAProse.display(item.message)).font(.callout).lineLimit(narrowCards ? 3 : 2)
             if let change=item.proposedChange {
                 Label(dateLabel(change.target.start ?? change.target.due,hasTime:change.target.hasTime,fallback:"No date") + " → " + dateLabel(change.date(),hasTime:change.hasTime,fallback:change.newDate),systemImage:"calendar.badge.clock").font(.caption).foregroundStyle(.secondary)
             }
@@ -180,6 +180,9 @@ struct PATasksView: View {
     }
     @State private var showingRelevance=false
     @Environment(\.widgetLayout) private var layout
+    /// About a third of the dashboard or less: cards keep Open, Dismiss and the explanation, and
+    /// the source line drops to who and when.
+    @State private var narrowCards=false
     /// Everything waiting, one line each: questions open their answer, emails their message, suggestions their evidence.
     /// The second line is the full card's info line, never a status label.
     private func glanceItems(_ inbox:ReviewInboxProjection)->[ReviewGlanceItem] {
@@ -221,7 +224,7 @@ struct PATasksView: View {
     }
     var body: some View {
         let inbox=model.reviewInbox
-        return Group { if layout.compact {glance(inbox)} else {full(inbox)} }
+        return Group { if layout.compact {glance(inbox)} else {full(inbox).onGeometryChange(for:Bool.self) {$0.size.width < ReviewCardRules.narrowWidth} action:{narrowCards=$0}} }
         .animation(motion.animation(.smooth(duration:0.28)),value:dismissalKey)
         .widgetMenu("Review inbox",status:reviewStatus) { menuItems }
         .sheet(isPresented:$showingRelevance) {ReviewPolicyView(model:model)}
@@ -317,11 +320,11 @@ struct PATasksView: View {
                         VStack(alignment:.leading,spacing:6) {
                             Text(item.title).font(.callout.weight(.semibold)).lineLimit(2).help(item.group.emailCount > 1 ? message.subject : "")
                             HStack(spacing:6) {
-                                ReviewSourceLine(details:.email(message))
+                                ReviewSourceLine(details:.email(message),short:narrowCards)
                                 if item.group.emailCount > 1 {Text("· \(item.group.emailCount) emails").font(.caption).foregroundStyle(.secondary).fixedSize()}
                                 if item.group.updated {Text("Updated").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor).fixedSize()}
                             }
-                            Text(PAProse.display(item.explanation)).font(.callout).lineLimit(2)
+                            Text(PAProse.display(item.explanation)).font(.callout).lineLimit(narrowCards ? 3 : 2)
                             if summary.replyDraftEdited == true,summary.replyDraftCheckedBody != summary.bodyFingerprint {Text("Your saved reply draft is kept, but the email changed. Open the item to check it.").font(.caption).foregroundStyle(.orange)}
                             if proposals.contains(where:{$0.reviewState == "pending" || model.reviewCreationClaim($0).map({$0.receipt == nil}) == true}) {
                                 Label("A save needs checking",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)
@@ -452,4 +455,9 @@ struct ReviewHistoryView:View {
             }.padding(.top,8)
         }.padding(12)
     }
+}
+
+enum ReviewCardRules {
+    /// Below this a card's source line shows only who and when.
+    static let narrowWidth:CGFloat=520
 }
