@@ -37,14 +37,17 @@ enum CalendarTimelineFocus {
     /// Like Calendar's "show N hours at a time": the hours are sized so that many fit the widget, 24
     /// being the whole day with no scrolling. nil keeps the standard hour. The floor is where a one-hour
     /// event still holds its title (below it the day scrolls again); the ceiling stops a tall widget
-    /// showing a few huge hours. `viewport` is the widget's timeline height, and the allowance is the
-    /// day names, one all-day row and the grid's margin.
+    /// showing a few huge hours. The whole day is the exception: it always fits exactly, however short the
+    /// widget, so it never scrolls. `viewport` is the widget's timeline height and `header` the pinned
+    /// day names and all-day band above the grid (by default, room for one all-day row).
     static let tightestHour = 22.0
     static let roomiestHour = 96.0
+    static let gridMargin = 10.0
     static let hoursShownChoices = [8,12,16,24]
-    static func hourHeight(hoursShown: Int?, viewport: Double) -> Double {
+    static func hourHeight(hoursShown: Int?, viewport: Double, header: Double = 60) -> Double {
         guard let hoursShown, hoursShown > 0, viewport > 0 else { return hourHeight }
-        return min(roomiestHour,max(tightestHour,((viewport-70)/Double(hoursShown)*2).rounded(.down)/2))
+        let fitted = ((viewport-header-gridMargin)/Double(hoursShown)*2).rounded(.down)/2
+        return hoursShown >= 24 ? min(roomiestHour,max(4,fitted)) : min(roomiestHour,max(tightestHour,fitted))
     }
     static func columnWidth(available: Double, days: Int) -> Double {
         max(days == 1 ? 220 : 125,(available - Double(max(0,days-1))*8)/Double(max(1,days)))

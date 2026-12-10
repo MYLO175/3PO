@@ -363,7 +363,7 @@ struct CalendarWidgetView: View {
     }
     private var timelineView: some View {
         GeometryReader { geometry in
-            let week = mode == "week", events = self.events, gutter = CalendarTimelineFocus.gutter, hourHeight = self.hourHeight
+            let week = mode == "week", events = self.events, gutter = CalendarTimelineFocus.gutter
             let width = week ? weekColumnWidth : CalendarTimelineFocus.columnWidth(available:max(1,geometry.size.width-gutter),days:1)
             let indices = week ? CalendarWeekStrip.rendered(leading:leadingIndex,visible:visibleColumns) : 0..<1
             let start = week ? stripStart : calendar.startOfDay(for:configuration.date)
@@ -375,6 +375,9 @@ struct CalendarWidgetView: View {
             let passing = DateInterval(start:CalendarWeekStrip.day(leadingIndex,from:start),end:CalendarWeekStrip.day(leadingIndex+visibleColumns+1,from:start))
             let needed = max(CalendarAllDayRows.needed(lanes,events:events,interval:rested),week && (scrolling || leadingIndex != bandLeading) ? CalendarAllDayRows.needed(lanes,events:events,interval:passing) : 0)
             let rows = min(CalendarAllDayRows.most,needed), barRows = CalendarAllDayRows.shown(needed)
+            // Measured against the header as it is now, so "Whole day" fits exactly whatever the all-day band holds.
+            let header = CalendarDayHeader.labelHeight+8+(rows > 0 ? 6+CalendarAllDayRows.height(rows:rows) : 0)
+            let hourHeight = CalendarTimelineFocus.hourHeight(hoursShown:configuration.calendarHoursShown,viewport:geometry.size.height,header:header)
             let inset = Double(indices.lowerBound)*(width+8)
             let today = CalendarWeekStrip.index(of:.now,from:start)
             ScrollView(week ? [.horizontal,.vertical] : .vertical) {
@@ -391,7 +394,7 @@ struct CalendarWidgetView: View {
                                         .zIndex(column.events.contains(where:{ $0.id == dragCapture?.event.id }) ? 1 : 0)
                                 }
                             }.coordinateSpace(name:timelineSpace).padding(.leading,inset)
-                        }.padding(.bottom,10)
+                        }.padding(.bottom,CalendarTimelineFocus.gridMargin)
                     } header: {
                         HStack(alignment:.top,spacing:0) {
                             CalendarHeaderCorner(rows:rows).frame(width:gutter).background(CalendarPinnedSurface()).calendarPinnedLeading()

@@ -28,7 +28,12 @@ import Foundation
         let fitted = CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:700)
         assert(fitted == 26 && fitted*24+70 <= 700)
         assert(CalendarTimelineFocus.hourHeight(hoursShown:12,viewport:700) == 52.5 && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:700) == 78.5)
-        assert(CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:300) == CalendarTimelineFocus.tightestHour && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:3000) == CalendarTimelineFocus.roomiestHour)
+        // The whole day always fits, header and margin included, even in a short widget or under a tall all-day band.
+        for (viewport,header) in [(300.0,60.0),(700,106),(451,32)] {
+            let hour = CalendarTimelineFocus.hourHeight(hoursShown:24,viewport:viewport,header:header)
+            assert(hour*24+header+CalendarTimelineFocus.gridMargin <= viewport)
+        }
+        assert(CalendarTimelineFocus.hourHeight(hoursShown:16,viewport:300) == CalendarTimelineFocus.tightestHour && CalendarTimelineFocus.hourHeight(hoursShown:8,viewport:3000) == CalendarTimelineFocus.roomiestHour)
         assert(CalendarTimelineMove.start(on:range.start,y:9.14*fitted,calendar:calendar,hourHeight:fitted) == CalendarTimelineMove.start(on:range.start,y:9.14*CalendarTimelineFocus.hourHeight,calendar:calendar))
         assert(CalendarTimelineFocus.offset(range.start.addingTimeInterval(2*3600),calendar:calendar,hourHeight:fitted) == 2*fitted)
         // All-day rows: a multi-day event keeps its row, a later one reuses a freed row, and the band counts rows, not events.
