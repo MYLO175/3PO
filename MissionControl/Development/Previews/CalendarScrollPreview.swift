@@ -18,6 +18,8 @@ struct CalendarScrollPreview: View {
                 .frame(maxWidth:narrow ? 470 : .infinity)
                 // The dashboard's tiles hide scroll bars; without this the preview's grid stops short of the edge.
                 .scrollIndicators(.never)
+                // The dashboard tile shows the widget's right-click menu; the preview stands in for it.
+                .widgetMenuHost()
                 .workspaceSurface(palette)
         }.padding(16).environment(\.workspacePalette,palette).foregroundStyle(palette[.text]).tint(palette[.accent]).background(palette[.canvas]).onAppear { narrow = startsNarrow; configuration.calendarMode = startsMode; if startsFitted { configuration.calendarFitsDay = true } }
     }
