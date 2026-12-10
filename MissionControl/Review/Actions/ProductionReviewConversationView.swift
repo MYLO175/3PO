@@ -13,6 +13,12 @@ struct ProductionReviewConversationView:View {
     /// Saving the draft rewrote the whole Review work record on every key; it now saves after a short pause
     /// (as the chat's drafts do) and when the sheet closes.
     @State private var draftSave:Task<Void,Never>?
+    /// The reply option just copied ("row id:option index"), shown as Copied for a moment.
+    @State private var copied:String?
+    /// The row whose evidence popover is open (right-click → Source evidence).
+    @State private var evidenceRow:String?
+    /// A Calendar removal waiting for its confirmation: removal has no Undo in 3PO.
+    @State private var confirmingRemoval:ReviewPreparedRow?
     @FocusState private var composerFocused:Bool
     private var conversation:AssistantConversation? {model.assistant.conversation(conversationID)}
     /// No saved suggestion for this source: the sheet is a plain conversation about it.
@@ -22,7 +28,15 @@ struct ProductionReviewConversationView:View {
     private var displayedRows:[ReviewPreparedRow] {rowGroups.compactMap {group in
         group.first(where:isSaved) ?? group.first(where:isReserved) ?? group.first(where:{selected.contains($0.id)}) ?? group.first
     }}
-    private var selectedActions:[ReviewWorkAction] {displayedRows.filter{selected.contains($0.id) && !isSaved($0) && !isReserved($0)}.compactMap(\.action)}
+    private func payload(_ row:ReviewPreparedRow)->ReviewPreparedPayload? {row.action.flatMap{try? JSONDecoder().decode(ReviewPreparedPayload.self,from:$0.payload)}}
+    /// Reply drafts show as copyable options; everything else is an action with its own button.
+    private var replyRows:[ReviewPreparedRow] {displayedRows.filter{payload($0)?.localDraft != nil}}
+    private var actionRows:[ReviewPreparedRow] {displayedRows.filter{payload($0)?.localDraft == nil}}
+    private var sourceMessage:MailMessage? {
+        guard let conversation,conversation.reviewSourceKind ?? "mail" == "mail",let id=conversation.reviewMessageID else {return nil}
+        return model.mailData.messages.first{$0.id == id && (conversation.reviewAccountID == nil || $0.accountID == conversation.reviewAccountID)}
+    }
+    private var sourceSummary:EmailSummary? {sourceMessage.flatMap{message in model.emailSummaries.records.first{$0.id == message.id && $0.registration == model.inference.activeID}}}
     private var turns:[AssistantTurn] {conversation?.turns.filter{$0.role == "user" || ($0.deliveryID == nil && $0.role == "assistant")} ?? []}
     private var opening:String {
         if let id=conversation?.reviewMessageID,let summary=model.emailSummaries.records.first(where:{$0.id == id && $0.registration == model.inference.activeID}) {return summary.summary}
@@ -33,33 +47,44 @@ struct ProductionReviewConversationView:View {
         let oldRows=rows.filter{row in model.proactive.state.records.first{$0.id == row.id}.map(model.reviewDiscoveryCompleted) == true}.map(\.id)
         return approvalIDs.union(oldRows).count+jobs.filter{$0.mode == .conversation}.reduce(0){$0+($1.conversationActionCount ?? 0)}
     }
-    /// A reply sent here or a completed action turns No actions into Done.
-    private var engaged:Bool {!jobs.isEmpty || completedCount > 0 || turns.contains{$0.role == "user"}}
     var body:some View {
         VStack(spacing:0) {
             HStack(alignment:.top,spacing:14) {
-                Image(systemName:"bubble.left.and.text.bubble.right").font(.title2).foregroundStyle(palette[.accent]).padding(.top,3)
-                VStack(alignment:.leading,spacing:5) {Text(conversation?.title ?? "Review suggestion").font(.title3.weight(.semibold)).lineLimit(2);Text("Discuss a plan with 3PO").font(.caption).foregroundStyle(.secondary)}
+                VStack(alignment:.leading,spacing:5) {
+                    Text(conversation?.title ?? "Review item").font(.title3.weight(.semibold)).lineLimit(2)
+                    if let sourceMessage {ReviewSourceLine(details:.email(sourceMessage))}
+                }
                 Spacer(minLength:8)
-                Button(ReviewSelectionRules.approvalTitle(selectedActions.count,engaged:quickChat || engaged)) {finish()}.disabled(preparing || !model.reviewWork.readable)
-            }.padding(22)
+                if let message=sourceMessage {
+                    if let summary=sourceSummary {ReviewFeedbackButton(model:model,topic:message.subject,email:.init(message:message,summary:summary),isCurrent:{model.emailSummaries.feedbackSourceCurrent(message,summary:summary,model:model)})}
+                    Button("View email") {dismiss();model.select(message)}.controlSize(.small)
+                }
+                Button("Done") {dismiss()}.keyboardShortcut(.defaultAction)
+            }.padding(.horizontal,22).padding(.vertical,16)
             Divider()
             if usable {
                 ScrollViewReader {scroll in
                     ScrollView {
                         VStack(alignment:.leading,spacing:16) {
                             Text(PAProse.display(opening)).font(.callout).lineSpacing(4).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
-                            if completedCount > 0 {Label("\(completedCount) action\(completedCount == 1 ? "" : "s") completed",systemImage:"checkmark.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(palette[.accent])}
+                                .contextMenu {
+                                    if let evidence=sourceSummary?.evidence,!evidence.isEmpty {Button("Source evidence") {evidenceRow="summary"}}
+                                    if let message=sourceMessage {Button("View email") {dismiss();model.select(message)}}
+                                }
+                                .popover(isPresented:showsEvidence("summary"),arrowEdge:.bottom) {evidencePanel(sourceSummary?.evidence ?? "")}
+                            if completedCount > displayedRows.filter(isSaved).count {Label("\(completedCount) action\(completedCount == 1 ? "" : "s") completed",systemImage:"checkmark.circle.fill").font(.callout.weight(.semibold)).foregroundStyle(palette[.accent])}
                             if preparing {HStack {ProgressView().controlSize(.small);Text("Preparing saved actions…").font(.caption).foregroundStyle(.secondary)}}
                             if quickChat,turns.isEmpty,completedCount == 0 {Text("3PO has no suggested actions for this. Ask it to do something, such as adding a reminder, planning a task or drafting a reply.").font(.caption).foregroundStyle(.secondary)}
-                            if !rows.isEmpty {
-                                Text(completedCount > 0 ? "Saved actions and remaining suggestions" : "Would you like me to take these actions?").font(.headline)
-                                ForEach(displayedRows) {row in preparedRow(row)}
-                                if rows.contains(where:{$0.action != nil && !isSaved($0)}) {
-                                    HStack(spacing:12) {
-                                        Text("Select actions to approve, or ask for a change below.").font(.caption).foregroundStyle(.secondary)
-                                        Spacer(minLength:8)
-                                        Text("\(selectedActions.count) selected").font(.caption).foregroundStyle(.secondary)
+                            if !replyRows.isEmpty {
+                                Text(replyRows.contains{isSaved($0)} ? "Replies · copied" : "Replies").font(.caption).foregroundStyle(.secondary)
+                                ForEach(replyRows) {row in replyOptions(row)}
+                            }
+                            if !actionRows.isEmpty {
+                                Text("Actions").font(.caption).foregroundStyle(.secondary).padding(.top,replyRows.isEmpty ? 0 : 2)
+                                VStack(spacing:0) {
+                                    ForEach(Array(actionRows.enumerated()),id:\.element.id) {index,row in
+                                        if index > 0 {Divider().opacity(0.5)}
+                                        actionRow(row)
                                     }
                                 }
                             }
@@ -71,7 +96,7 @@ struct ProductionReviewConversationView:View {
                                     AssistantLearnedRuleView(model:model,turn:turn)
                                     if let errors=turn.unresolvedToolErrors,!errors.isEmpty {Label(errors.reduce(into:[String]()){if !$0.contains($1) {$0.append($1)}}.joined(separator:" · "),systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)}
                                     if turn.completed,turn.id == turns.last?.id,let choices=turn.choices {
-                                        HStack {ForEach(choices,id:\.self) {choice in Button(choice) {send(choice,actions:selectedActions)}}}.controlSize(.small)
+                                        HStack {ForEach(choices,id:\.self) {choice in Button(choice) {send(choice)}}}.controlSize(.small)
                                     }
                                 }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(palette[.accent].opacity(turn.role == "user" ? 0.12 : 0.05),in:RoundedRectangle(cornerRadius:12))
                             }
@@ -142,6 +167,10 @@ struct ProductionReviewConversationView:View {
         }
         .onChange(of:model.reviewWork.plan(model.inference.activeID,conversation:conversationID)?.revision) {if let plan=model.reviewWork.plan(model.inference.activeID,conversation:conversationID) {load(plan)}}
         .onExitCommand {dismiss()}
+        .confirmationDialog("Remove this Calendar occurrence?",isPresented:Binding(get:{confirmingRemoval != nil},set:{if !$0 {confirmingRemoval=nil}}),presenting:confirmingRemoval) {row in
+            Button("Remove",role:.destructive) {approve(row)}
+            Button("Cancel",role:.cancel) {}
+        } message:{row in Text(PAProse.display(row.title)+"\nRemoval cannot be undone in 3PO.")}
     }
     private func isSaved(_ row:ReviewPreparedRow)->Bool {
         model.proactive.state.records.first{$0.id == row.id}.map(model.reviewDiscoveryCompleted) == true || jobs.contains{$0.actions.contains{$0.id == row.id && $0.phase == .saved}}
@@ -149,8 +178,61 @@ struct ProductionReviewConversationView:View {
     private func isReserved(_ row:ReviewPreparedRow)->Bool {
         model.reviewWork.reserved(row.id,registration:model.inference.activeID)
     }
-    private func preparedRow(_ row:ReviewPreparedRow)->some View {
-        ReviewPreparedRowView(row:row,saved:isSaved(row),reserved:isReserved(row),selection:row.action == nil ? nil : Binding(get:{selected.contains(row.id)},set:{if $0 {selected.insert(row.id)} else {selected.remove(row.id)};model.reviewWork.selectPlan(selected,registration:model.inference.activeID,conversation:conversationID)}))
+    private func showsEvidence(_ id:String)->Binding<Bool> {
+        Binding(get:{evidenceRow == id},set:{if !$0,evidenceRow == id {evidenceRow=nil}})
+    }
+    /// Evidence stays out of the way: right-click a reply, an action or the summary to see it.
+    private func evidencePanel(_ text:String)->some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("Source evidence").font(.headline)
+            Text(PAProse.display(text)).font(.callout).textSelection(.enabled)
+        }.padding(16).frame(width:420,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+    }
+    private func working(_ row:ReviewPreparedRow)->Bool {jobs.contains{$0.pending && $0.actions.contains{$0.id == row.id}}}
+    /// One reply draft, shown as its options side by side, each with its own Copy.
+    private func replyOptions(_ row:ReviewPreparedRow)->some View {
+        let options=EmailReplyOptionRules.options(payload(row)?.localDraft ?? "")
+        return LazyVGrid(columns:[GridItem(.adaptive(minimum:options.count > 1 ? 280 : 500),spacing:12,alignment:.top)],alignment:.leading,spacing:12) {
+            ForEach(options) {option in
+                let key=row.id+":"+String(option.id)
+                VStack(alignment:.leading,spacing:8) {
+                    HStack(spacing:8) {
+                        Text(option.heading(of:options.count)).font(.callout.weight(.medium)).lineLimit(1)
+                        Spacer(minLength:4)
+                        Button {copy(option,key:key)} label:{Label(copied == key ? "Copied" : "Copy",systemImage:copied == key ? "checkmark" : "doc.on.doc")}
+                            .controlSize(.small).foregroundStyle(copied == key ? Color.green : palette[.text])
+                            .help("Copy this reply to paste into Mail. Nothing is sent.")
+                    }
+                    Text(PAProse.display(option.text)).font(.callout).foregroundStyle(palette[.text].opacity(0.75)).lineSpacing(2).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                }.padding(13).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                .background(palette[.widget],in:RoundedRectangle(cornerRadius:11)).overlay(RoundedRectangle(cornerRadius:11).stroke(palette[.border].opacity(0.45)))
+            }
+        }
+        .contextMenu {if payload(row)?.proposal.evidence.isEmpty == false {Button("Source evidence") {evidenceRow=row.id}}}
+        .popover(isPresented:showsEvidence(row.id),arrowEdge:.bottom) {evidencePanel(payload(row)?.proposal.evidence ?? "")}
+    }
+    private func copy(_ option:EmailReplyOption,key:String) {
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(option.text,forType:.string) else {return}
+        copied=key
+        Task {@MainActor in
+            try? await Task.sleep(for:.seconds(1.6))
+            if copied == key {copied=nil}
+        }
+    }
+    private func actionRow(_ row:ReviewPreparedRow)->some View {
+        let payload=payload(row)
+        return ReviewActionRowView(row:row,verb:ReviewActionVerb.label(payload),removal:payload?.nativeOperation == "remove",saved:isSaved(row),working:working(row),reserved:isReserved(row)) {
+            if payload?.nativeOperation == "remove" {confirmingRemoval=row} else {approve(row)}
+        }
+        .contextMenu {if payload?.proposal.evidence.isEmpty == false {Button("Source evidence") {evidenceRow=row.id}}}
+        .popover(isPresented:showsEvidence(row.id),arrowEdge:.bottom) {evidencePanel(payload?.proposal.evidence ?? "")}
+    }
+    /// The button on a row is the human's approval of that one displayed action; it runs through
+    /// the same Review job, receipts and Undo as before, and the page stays open.
+    private func approve(_ row:ReviewPreparedRow) {
+        guard let action=row.action,!preparing,model.reviewWork.readable,!isSaved(row),!isReserved(row) else {return}
+        _=model.submitReview("yes",conversationID:conversationID,actions:[action],focus:[],selectionActive:true)
     }
     private func jobRow(_ job:ReviewWorkJob)->some View {
         VStack(alignment:.leading,spacing:8) {
@@ -177,48 +259,68 @@ struct ProductionReviewConversationView:View {
         rowGroups=DashboardModel.reviewRowGroups(rows)
         selected=ReviewSelectionRules.initial(plan)
     }
-    private func finish() {
-        let actions=selectedActions
-        guard !preparing,model.reviewWork.readable else {return}
-        if actions.isEmpty {dismiss();return}
-        if model.submitReview("yes",conversationID:conversationID,actions:actions,focus:[],selectionActive:true) {dismiss()}
-    }
-    private func sendDraft() {send(draft,actions:selectedActions)}
-    private func send(_ text:String,actions:[ReviewWorkAction],control:Bool=false) {
-        let approval=["yes","yes please","yep","go ahead","do that","ok","okay","add these","approve","👍"].contains(text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().trimmingCharacters(in:CharacterSet(charactersIn:".! ")))
-        if approval,actions.isEmpty,!rows.isEmpty {model.reviewWork.error="Select an action first, or ask 3PO for a different plan.";return}
-        if model.submitReview(text,conversationID:conversationID,actions:actions,focus:[],humanControl:control,selectionActive:!rows.isEmpty) {draft=""}
+    private func sendDraft() {send(draft)}
+    /// Typed replies go to the conversation as they are; actions are approved with their own buttons.
+    private func send(_ text:String) {
+        if model.submitReview(text,conversationID:conversationID,actions:[],focus:[]) {draft=""}
     }
 }
 
-/// One prepared action in the Explore sheet. Once its save completes the row turns green in place with a
-/// tick, matching an accepted suggestion in chat.
-struct ReviewPreparedRowView:View {
+/// The verb on an action's button, from what was captured for it.
+enum ReviewActionVerb {
+    static func label(_ payload:ReviewPreparedPayload?)->String {
+        guard let payload else {return "Do it"}
+        if payload.nativeOperation == "remove" {return "Remove"}
+        if payload.nativeOperation == "change" || payload.projectBaseline != nil {return "Change date"}
+        if let request=payload.nativeRequest {return request.kind == .event ? "Add event" : "Add reminder"}
+        if let project=payload.project {return project.kind == .task ? "Add task" : "Create project"}
+        return "Do it"
+    }
+    static func done(_ verb:String)->String {
+        switch verb {
+        case "Remove": "Removed"
+        case "Change date": "Changed"
+        case "Create project": "Created"
+        default: "Added"
+        }
+    }
+}
+
+/// One prepared action on a Review item's page: what it would do, and one button that does it.
+/// Once its save completes the row turns green in place with a tick, matching an accepted
+/// suggestion in chat.
+struct ReviewActionRowView:View {
     var row:ReviewPreparedRow
+    var verb:String
+    var removal:Bool
     var saved:Bool
+    var working:Bool
     var reserved:Bool
-    /// Nil when the suggestion has no concrete action to approve.
-    var selection:Binding<Bool>?
+    var act:()->Void
     @Environment(\.workspacePalette) private var palette
     private var motion=MotionPreference()
-    init(row:ReviewPreparedRow,saved:Bool,reserved:Bool,selection:Binding<Bool>?) {self.row=row;self.saved=saved;self.reserved=reserved;self.selection=selection}
+    init(row:ReviewPreparedRow,verb:String,removal:Bool,saved:Bool,working:Bool,reserved:Bool,act:@escaping ()->Void) {self.row=row;self.verb=verb;self.removal=removal;self.saved=saved;self.working=working;self.reserved=reserved;self.act=act}
+    /// The first line of the prepared detail is the date or deadline; the explanation after it
+    /// repeats the summary above, so the row keeps to that first line.
+    private var detail:String {
+        let first=PAProse.display(row.detail).split(whereSeparator:\.isNewline).first.map(String.init) ?? ""
+        return [row.destination,first].filter{!$0.isEmpty}.joined(separator:" · ")
+    }
     var body:some View {
-        HStack(alignment:.top,spacing:10) {
-            if saved {Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.green).transition(.scale(scale:0.5).combined(with:.opacity))}
-            else if let selection {Toggle("",isOn:selection).labelsHidden().toggleStyle(.checkbox).disabled(reserved).transition(.opacity)}
-            else {Image(systemName:"questionmark.circle").foregroundStyle(.secondary)}
-            VStack(alignment:.leading,spacing:5) {
-                Text(PAProse.display(row.title)).font(.callout.weight(.medium))
-                if !row.destination.isEmpty {Text(row.destination).font(.caption.weight(.medium)).foregroundStyle(palette[.accent])}
-                Text(PAProse.display(row.detail)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        HStack(alignment:.center,spacing:12) {
+            VStack(alignment:.leading,spacing:3) {
+                Text(PAProse.display(row.title)).font(.callout.weight(.medium)).lineLimit(2)
+                if !detail.isEmpty {Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)}
                 if let error=row.error,!saved {Text(error).font(.caption).foregroundStyle(.orange)}
-                if let action=row.action,let payload=try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload),!payload.proposal.evidence.isEmpty {
-                    DisclosureGroup("Source evidence") {Text(PAProse.display(payload.proposal.evidence)).font(.caption).textSelection(.enabled)}.font(.caption)
-                }
             }
-            Spacer(minLength:0)
-            if saved {Text("Completed").font(.caption).foregroundStyle(Color.green).transition(.opacity)}
-        }.padding(13).background(saved ? Color.green.opacity(0.1) : palette[.widget],in:RoundedRectangle(cornerRadius:11)).overlay(RoundedRectangle(cornerRadius:11).stroke(saved ? Color.green.opacity(0.45) : palette[.border].opacity(0.45)))
+            Spacer(minLength:8)
+            if saved {Label(ReviewActionVerb.done(verb),systemImage:"checkmark.circle.fill").font(.callout.weight(.medium)).foregroundStyle(Color.green).transition(.scale(scale:0.8).combined(with:.opacity))}
+            else if working {HStack(spacing:6) {ProgressView().controlSize(.small);Text("Working…").font(.caption).foregroundStyle(.secondary)}}
+            else if reserved {Text("See below").font(.caption).foregroundStyle(.orange).help("This action was tried and needs checking. Its request is shown below.")}
+            else if row.action != nil {Button(verb,role:removal ? .destructive : nil,action:act)}
+        }.padding(.vertical,10).padding(.horizontal,saved ? 10 : 0).frame(maxWidth:.infinity,alignment:.leading)
+        .background(saved ? Color.green.opacity(0.1) : Color.clear,in:RoundedRectangle(cornerRadius:9))
+        .contentShape(Rectangle())
         .animation(motion.animation(.smooth(duration:0.3)),value:saved)
     }
 }

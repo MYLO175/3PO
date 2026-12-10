@@ -90,13 +90,9 @@ struct MotionLabPreview: View {
                 Text("Medium Review tile").font(.subheadline.weight(.semibold))
                 PATasksView(model: model).environment(\.widgetLayout, .medium).padding(14)
                     .frame(width: 360, height: 170).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-                Text("Explore action").font(.subheadline.weight(.semibold)).padding(.top, 8)
+                Text("Review action").font(.subheadline.weight(.semibold)).padding(.top, 8)
                 VStack(alignment: .leading, spacing: 12) {
-                    ReviewPreparedRowView(row: Self.labAction, saved: actionSaved, reserved: actionSaving, selection: $actionChecked)
-                    HStack {
-                        Spacer()
-                        Button(actionSaved ? "Done" : actionChecked ? "Approve 1 action" : "No actions") { approve() }.disabled(actionSaving || actionSaved)
-                    }
+                    ReviewActionRowView(row: Self.labAction, verb: "Add reminder", removal: false, saved: actionSaved, working: actionSaving, reserved: actionSaving) { approve() }
                 }.padding(14).frame(width: 360).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
                 Text("The same row the Explore sheet uses. The real sheet opens from a card’s Explore actions; its own Approve runs the Review queue, which this preview blocks.").font(.caption).foregroundStyle(.secondary).frame(width: 360, alignment: .leading)
             }
@@ -104,7 +100,7 @@ struct MotionLabPreview: View {
     }
 
     private func approve() {
-        guard actionChecked, !actionSaving else { return }
+        guard !actionSaving, !actionSaved else { return }
         actionSaving = true
         Task {
             // Stands in for the save; then the row shows its completed state.

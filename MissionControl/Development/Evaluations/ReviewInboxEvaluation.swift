@@ -821,7 +821,7 @@ import EventKit
         var favourSummary=summary(favour,"Jordan offered a call or a meeting this weekend, but no time is fixed. It relates to your Fabrikam reference, so you may need to pick a time.")
         favourSummary.personalRelevance = .init(reason:"Jordan is your college reference for the Fabrikam application.",evidence:"Fictional preview",memories:[],workspace:[],preferences:[])
         var testSummary=summary(test,"The extension moves your coding test deadline to Friday 13 November at 23:59. The time zone is not stated.")
-        testSummary.needsReply=true;testSummary.replyDraft="Thanks for the extension. I’ll complete the test by 13 November. Could you confirm which time zone the deadline uses?\n\nBest,\n[Your name]";testSummary.replyDraftCheckedBody="fictional-body"
+        testSummary.needsReply=true;testSummary.replyDraft="[[Accept the new date]]\nThanks for the extension. I’ll complete the test by Friday 13 November. Could you confirm which time zone the deadline uses?\n\nBest,\nSam\n\n[[Ask for more time]]\nThanks for the extension. Friday is still tight alongside my exams. Would Monday 16 November be possible?\n\nBest,\nSam";testSummary.replyDraftCheckedBody="fictional-body"
         let movedSummary=summary(moved,"Orion report deadline moved.",attention:false)
         try model.emailSummaries.seedAdviceFixture([taskSummary,favourSummary,testSummary,movedSummary])
         let reminder=TaskItem(id:"fictional-orion",listID:"fictional-studies",title:"Submit Orion prototype report",due:now.addingTimeInterval(2*86400),hasTime:false,sourceLabel:"Fictional Studies",writable:true,recurring:false,modified:now)

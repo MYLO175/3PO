@@ -269,5 +269,21 @@ import Foundation
         let oldPersonal=try JSONDecoder().decode(EmailPersonalRelevance.self,from:Data(#"{"reason":"Relevant","evidence":"Exact quote","memories":[],"workspace":[],"preferences":[]}"#.utf8))
         let oldReceipt=try JSONDecoder().decode(EmailReviewContextReceipt.self,from:Data(#"{"policy":{"registration":"registration-a","revision":"p1"},"preferences":[],"discoveryRevision":null}"#.utf8))
         precondition(oldPersonal.contextPageDependencies == nil && oldReceipt.contextPageDependencies == nil,"Optional additive receipts keep existing saved cards decodable")
+        // Reply options (10 December): a draft is one reply unless it holds [[label]] lines.
+        let replies=EmailReplyOptionRules.self
+        let single=replies.options("Dear Sam,\n\nThanks. [Confirm the time].\n\nBest,\nAlex\n")
+        precondition(single.count == 1 && single[0].label.isEmpty && single[0].text.hasPrefix("Dear Sam") && single[0].heading(of:1) == "Reply","An unlabelled draft is one reply; bracketed placeholders are not labels")
+        let two=replies.options("[[Meet today]]\nDear Sam,\nI can meet at 2.\n\nBest,\nAlex\n\n  [[ Send a report ]]  \nDear Sam,\nI’ll send a report by Monday.\n\nBest,\nAlex")
+        precondition(two.map(\.label) == ["Meet today","Send a report"] && two[0].text == "Dear Sam,\nI can meet at 2.\n\nBest,\nAlex" && two[1].text.hasSuffix("Alex"),"Each label starts a complete reply")
+        precondition(two[0].heading(of:2) == "A · Meet today" && two[1].heading(of:2) == "B · Send a report")
+        precondition(replies.options("Before.\n[[One]]\nFirst").map(\.text) == ["Before.","First"],"Text before the first label is kept as its own reply")
+        precondition(replies.options("[[One]]\n\n[[Two]]\nSecond").map(\.label) == ["Two"],"A label with nothing under it is not an option")
+        let four=replies.options("[[1]]\na\n[[2]]\nb\n[[3]]\nc\n[[4]]\nd")
+        precondition(four.count == 3 && four[2].text == "c\n[[4]]\nd","At most three options; nothing past them is lost")
+        precondition(replies.options("See [[this]] inline and\n[[\(String(repeating:"x",count:41))]]\nmore").count == 1,"Inline brackets and over-long labels are ordinary text")
+        precondition(replies.options("  \n ").isEmpty)
+        precondition(replies.plain("[[Yes]]\nI’ll come.\n[[No]]\nI can’t.") == "A · Yes\n\nI’ll come.\n\n———\n\nB · No\n\nI can’t." && replies.plain(" One reply. ") == "One reply.","Copying the whole draft never copies the markers")
+        precondition(EmailSummary.assessmentInstructions.contains("[[Meet today]]") && EmailReplyDraftRules.instructions.contains("[[Meet today]]"),"Both draft routes describe the option format")
+        print("PASS reply options: single and labelled drafts, kept text, three-option limit, plain whole-draft copy.")
     }
 }

@@ -98,12 +98,12 @@ struct PATasksView: View {
         for item in values {last[item.registration+":"+model.reviewSource(item).key]=item.id}
         return Set(last.values)
     }
-    /// Explore always opens the source's Review conversation. Without a saved suggestion it
-    /// works as a quick chat about that source; the sparkles mark 3PO's own suggestions.
+    /// Open shows the item's page: what is going on, reply options, 3PO's suggested actions and a
+    /// conversation about that source. The sparkles mark items where 3PO has prepared something.
     @ViewBuilder private func exploreButton(suggested:Bool,completed:Int,open:@escaping ()->Void)->some View {
         Button(action:open) {
-            if suggested {Label("Explore actions",systemImage:"sparkles")} else {Text("Explore actions")}
-        }.help(suggested ? "See 3PO’s suggested actions, or ask it to do something else" : "Ask 3PO to do something with this")
+            if suggested {Label("Open",systemImage:"sparkles")} else {Text("Open")}
+        }.help(suggested ? "See what’s going on, with 3PO’s suggested replies and actions" : "See what’s going on, or ask 3PO to do something with this")
         if completed > 0 {Label("\(completed) done",systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(.secondary).help("\(completed) action\(completed == 1 ? "" : "s") completed")}
     }
     private func discoveryExplore(_ item:PADiscovery)->(related:[PADiscovery],suggested:Bool,completed:Int) {
@@ -143,7 +143,7 @@ struct PATasksView: View {
         VStack(alignment:.leading,spacing:6) {
             Text(discoveryCardTitle(item,details:details)).font(.callout.weight(.semibold)).lineLimit(2)
             if let details {ReviewSourceLine(details:details)}
-            Text(PAProse.display(item.message)).font(.callout)
+            Text(PAProse.display(item.message)).font(.callout).lineLimit(2)
             if let change=item.proposedChange {
                 Label(dateLabel(change.target.start ?? change.target.due,hasTime:change.target.hasTime,fallback:"No date") + " → " + dateLabel(change.date(),hasTime:change.hasTime,fallback:change.newDate),systemImage:"calendar.badge.clock").font(.caption).foregroundStyle(.secondary)
             }
@@ -157,9 +157,7 @@ struct PATasksView: View {
                 Label("Save needs checking; it will not be repeated",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)
             }
             HStack(spacing:8) {
-                if showsActionEntry {exploreButton(suggested:explore.suggested,completed:explore.completed) {model.openReviewConversation(explore.related)}}
-                if let message {Button("View email") {model.select(message)}}
-                ReviewFeedbackButton(model:model,topic:discoveryTitle(item) ?? item.message,email:model.preparedFeedbackEmail(item),isCurrent:{model.proactive.state.records.first(where:{$0.id == item.id}).map{$0 == item && model.proactive.preparedReviewAvailable($0,model:model)} == true})
+                exploreButton(suggested:showsActionEntry && explore.suggested,completed:showsActionEntry ? explore.completed : 0) {model.openReviewConversation(explore.related)}
                 Spacer()
                 Button("Dismiss") {model.proactive.dismiss(item,model:model)}.disabled(model.writing)
             }.controlSize(.small).padding(.top,4)
@@ -168,7 +166,7 @@ struct PATasksView: View {
         // Inside a dashboard tile the widget's own menu takes every right-click not marked like this.
         .keepsOwnRightClickMenu()
         .contextMenu {
-            if showsActionEntry {Button("Explore actions") {model.openReviewConversation(explore.related)}}
+            Button("Open") {model.openReviewConversation(explore.related)}
             if let message {Button("View email") {model.select(message)}}
             if discoveryConnection(item) != nil {Button("Background context") {backgroundID=item.id}}
             Button("Source evidence") {sourceDiscovery=item}
@@ -323,23 +321,26 @@ struct PATasksView: View {
                                 if item.group.emailCount > 1 {Text("· \(item.group.emailCount) emails").font(.caption).foregroundStyle(.secondary).fixedSize()}
                                 if item.group.updated {Text("Updated").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor).fixedSize()}
                             }
-                            Text(PAProse.display(item.explanation)).font(.callout)
-                            if summary.replyDraftEdited == true,summary.replyDraftCheckedBody != summary.bodyFingerprint {Text("Your saved reply draft is kept, but the email changed. Check it in Explore actions.").font(.caption).foregroundStyle(.orange)}
+                            Text(PAProse.display(item.explanation)).font(.callout).lineLimit(2)
+                            if summary.replyDraftEdited == true,summary.replyDraftCheckedBody != summary.bodyFingerprint {Text("Your saved reply draft is kept, but the email changed. Open the item to check it.").font(.caption).foregroundStyle(.orange)}
                             if proposals.contains(where:{$0.reviewState == "pending" || model.reviewCreationClaim($0).map({$0.receipt == nil}) == true}) {
                                 Label("A save needs checking",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)
                             }
-                            if item.group.emailCount > 1 {ReviewItemEmails(model:model,item:item,expanded:Binding(get:{expandAllItems || expandedItems.contains(item.id)},set:{if $0 {expandedItems.insert(item.id);model.reviewMatters.markSeen(item.group.matterID)} else {expandedItems.remove(item.id)}}))}
+                            if item.group.emailCount > 1,expandAllItems || expandedItems.contains(item.id) {ReviewItemEmails(model:model,item:item,expanded:Binding(get:{expandAllItems || expandedItems.contains(item.id)},set:{if $0 {expandedItems.insert(item.id);model.reviewMatters.markSeen(item.group.matterID)} else {expandedItems.remove(item.id)}}))}
                             HStack(spacing:8) {
                                 exploreButton(suggested:!pendingProposals.isEmpty || hasSummaryDraft,completed:completedActions,open:openExplore)
-                                Button("View email",action:viewEmail)
-                                ReviewFeedbackButton(model:model,topic:message.subject,email:.init(message:message,summary:summary),isCurrent:{model.emailSummaries.feedbackSourceCurrent(message,summary:summary,model:model)})
                                 Spacer()
                                 Button("Dismiss",action:dismiss).help(item.group.emailCount > 1 ? "Dismiss this item and its \(item.group.emailCount) emails" : "")
                             }.controlSize(.small).padding(.top,4)
                         }.taskCard().reviewCardHighlight(highlightedCard == item.id || item.group.cardMailIDs.contains(highlightedCard ?? "")).keepsOwnRightClickMenu()
                         .contextMenu {
-                            Button("Explore actions",action:openExplore)
+                            Button("Open",action:openExplore)
                             Button("View email",action:viewEmail)
+                            if item.group.emailCount > 1 {
+                                Button(expandedItems.contains(item.id) ? "Hide emails" : "Show \(item.group.emailCount) emails") {
+                                    if expandedItems.contains(item.id) {expandedItems.remove(item.id)} else {expandedItems.insert(item.id);model.reviewMatters.markSeen(item.group.matterID)}
+                                }
+                            }
                             if hasBackground {Button("Background context") {backgroundID="mail:"+message.id}}
                             if card.handling != nil {Button("Keep in review") {model.emailSummaries.keepForReview(summary.id,model:model)}}
                             if summary.keepInReview == true {Button("Use inferred status") {model.emailSummaries.keepForReview(summary.id,model:model,keep:false)}}
