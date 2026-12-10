@@ -276,7 +276,7 @@ struct CalendarWidgetView: View {
     private func dayEvents(_ date: Date) -> [AgendaEvent] { events.filter { DateRules.overlaps($0,day:date) } }
     private func select(_ event: AgendaEvent) { guard pendingMove == nil else { return }; selectedEvent = CalendarEventSelection(event:event,reminder:reminders[event.id]) }
     private func canDrag(_ event: AgendaEvent) -> Bool {
-        !model.writing && !model.assistant.busy && pendingMove == nil && !event.allDay && !ProcessInfo.processInfo.arguments.contains("--sample") && snapshot.sources.contains(where:{ $0.id == event.calendarID && $0.writable })
+        !model.writing && !model.assistant.busy && pendingMove == nil && !event.allDay && !CalendarReminderEvents.isReminder(event) && !ProcessInfo.processInfo.arguments.contains("--sample") && snapshot.sources.contains(where:{ $0.id == event.calendarID && $0.writable })
     }
     private func beginDrag(_ event: AgendaEvent) {
         guard dragCapture == nil, canDrag(event) else { return }
