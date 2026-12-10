@@ -401,10 +401,19 @@ struct NotificationSettingsRows: View {
             }
             Section("How they arrive") {
                 Toggle("Play a sound", isOn: $sound)
-                Toggle("Show the Review count on the Dock icon", isOn: $coordinator.dockBadgeEnabled)
+                Toggle(isOn: $coordinator.dockBadgeEnabled) {
+                    Text("Show the Review count on the Dock icon")
+                    Text(dockCountLine).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .task { await coordinator.refreshAuthorization() }
+    }
+    /// Says what the count is now, so a missing badge can be told apart from an empty inbox.
+    private var dockCountLine: String {
+        let count = model.reviewInboxPendingCount
+        let now = count == 0 ? "Nothing is waiting in Review now." : "\(count) waiting in Review now: questions, items and suggestions."
+        return now + " If the Dock shows no number, turn on Badge app icon for 3PO in System Settings → Notifications."
     }
 }
 

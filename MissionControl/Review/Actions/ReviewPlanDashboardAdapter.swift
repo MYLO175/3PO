@@ -178,6 +178,69 @@ struct ReviewDraftEvidence:Codable,Equatable {
         guard reviewWork.savePlan(updated,expected:plan.revision) else {throw ActionFailure.message(reviewWork.error ?? "The suggestions could not be saved.")}
         return String(decoding:try JSONSerialization.data(withJSONObject:["draftOnly":true,"nativeWrites":0,"projectWrites":0,"suggestions":actions.count,"selected":selected.count,"revision":updated.revision.uuidString,"message":"The checkbox suggestions were updated. Nothing was executed. The approval button approves the checked actions."],options:[.sortedKeys]),as:UTF8.self)
     }
+    /// What Edit offers for one prepared action, from what was captured for it.
+    func reviewActionEditFields(_ payload:ReviewPreparedPayload)->ReviewActionEditFields? {
+        let proposal=payload.proposal
+        guard payload.localDraft == nil,payload.nativeOperation != "remove" else {return nil}
+        if payload.nativeBaseline != nil {
+            guard let change=proposal.proposedChange,let date=change.date() else {return nil}
+            return .init(titleEditable:false,title:payload.nativeBaseline?.title ?? "",date:date,hasTime:change.hasTime,timeChoice:false,dateRequired:true)
+        }
+        if payload.projectBaseline != nil {
+            guard let change=proposal.proposedProjectChange,let date=DiscoveryProposedDate(start:change.newDue,hasTime:false,timeZoneID:TimeZone.current.identifier).date() else {return nil}
+            return .init(titleEditable:false,title:payload.projectBaseline?.title ?? "",date:date,hasTime:false,timeChoice:false,dateRequired:true)
+        }
+        guard ["calendar","reminder","projectTask","project"].contains(proposal.kind) else {return nil}
+        let native=payload.nativeRequest != nil
+        return .init(titleEditable:true,title:payload.nativeRequest?.title ?? payload.project?.title ?? proposal.sourceTitle ?? "",date:proposal.proposedDate?.date(),hasTime:native && proposal.proposedDate?.hasTime == true,timeChoice:native,dateRequired:proposal.kind == "calendar")
+    }
+    /// The human's own edit of one prepared action on a Review item's page (10 December): the title or
+    /// date they typed, with no AI. It only replaces the draft in this plan; nothing reaches Calendar,
+    /// Reminders or Projects until they press Approve, which runs the usual checks, receipts and Undo.
+    /// A new creation gets a fresh identity, as a draft changed in the conversation does; a date change
+    /// to an existing Calendar or Reminders item keeps its suggestion and exact target.
+    func editReviewAction(conversationID:UUID,actionID:String,title:String,date:Date?,hasTime:Bool) async throws {
+        let registration=inference.activeID
+        guard !writing,reviewWork.readable,reviewConversationAvailable(conversationID),
+              let plan=reviewWork.plan(registration,conversation:conversationID),let index=plan.actions.firstIndex(where:{$0.id == actionID}),
+              !reviewWork.reserved(actionID,registration:registration) else {throw ActionFailure.message("This action can’t be edited now. One that was already submitted keeps its receipts.")}
+        let previous=try JSONDecoder().decode(ReviewPreparedPayload.self,from:plan.actions[index].payload)
+        guard let fields=reviewActionEditFields(previous),previous.proposal.registration == registration else {throw ActionFailure.message("This action has nothing to edit by hand.")}
+        guard date != nil || !fields.dateRequired else {throw ActionFailure.message("Choose a date.")}
+        var record=previous.proposal
+        if previous.nativeBaseline != nil {
+            guard let date else {throw ActionFailure.message("Choose a date.")}
+            record=try proactive.amendDateChange(record.id,newDate:fields.hasTime ? ReviewActionEditRules.stamp(date) : ReviewActionEditRules.day(date),hasTime:fields.hasTime,model:self)
+        } else if previous.projectBaseline != nil {
+            guard let date,var change=record.proposedProjectChange else {throw ActionFailure.message("Choose a date.")}
+            change.newDue=ReviewActionEditRules.day(date)
+            record.proposedProjectChange=change;record.id=UUID().uuidString;record.created = .now
+        } else {
+            guard let clean=ReviewActionEditRules.cleanTitle(title) else {throw ActionFailure.message("Give it a name of up to \(ReviewActionEditRules.titleLimit) characters.")}
+            record.id=UUID().uuidString;record.sourceTitle=clean;record.created = .now;record.reviewState=nil;record.dismissed=false
+            if let date {
+                let proposed=ReviewActionEditRules.proposedDate(date,hasTime:hasTime && fields.timeChoice,replacing:record.proposedDate)
+                guard proposed.rejection() == nil,proposed.valid else {throw ActionFailure.message("Choose a valid date.")}
+                record.proposedDate=proposed
+            } else {record.proposedDate=nil}
+        }
+        let row=await prepareReviewRow(record,capturedDraft:previous.nativeBaseline == nil)
+        guard registration == inference.activeID,var action=row.action else {
+            // The stored suggestion goes back to the date this page still shows.
+            if previous.nativeBaseline != nil,let old=previous.proposal.proposedChange {_=try? proactive.amendDateChange(previous.proposal.id,newDate:old.newDate,hasTime:old.hasTime,model:self)}
+            throw ActionFailure.message(row.error ?? "The edited action could not be prepared. The earlier one is kept.")
+        }
+        if previous.nativeBaseline == nil {
+            var payload=try JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)
+            payload.draftEvidence = .init(basis:"human",sourceRevision:nil,bodyDigest:nil,humanTurnID:nil,memoryDependencies:previous.draftEvidence?.memoryDependencies ?? [])
+            let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys];action.payload=try encoder.encode(payload)
+        }
+        guard let current=reviewWork.plan(registration,conversation:conversationID),current.revision == plan.revision else {throw ActionFailure.message("This item changed while you were editing. Try again.")}
+        var updated=plan
+        updated.revision=UUID();updated.actions[index]=action
+        updated.selected=plan.selected.map{$0 == actionID ? action.id : $0}
+        guard reviewWork.savePlan(updated,expected:plan.revision) else {throw ActionFailure.message(reviewWork.error ?? "The edit could not be saved.")}
+    }
     private static func sameReviewCreation(_ lhs:PADiscovery,_ rhs:PADiscovery)->Bool {
         lhs.kind == rhs.kind && lhs.sourceTitle == rhs.sourceTitle && lhs.proposedDate == rhs.proposedDate && lhs.evidence == rhs.evidence && lhs.proposedProjectTask?.target.id == rhs.proposedProjectTask?.target.id
     }

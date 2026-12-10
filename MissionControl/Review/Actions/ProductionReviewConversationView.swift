@@ -19,9 +19,14 @@ struct ProductionReviewConversationView:View {
     @State private var evidenceRow:String?
     /// A Calendar removal waiting for its confirmation: removal has no Undo in 3PO.
     @State private var confirmingRemoval:ReviewPreparedRow?
-    /// The action whose Edit box is open, and what the human has typed in it.
+    /// The action being edited by hand, with the values in its editor.
     @State private var editingRow:String?
-    @State private var editText=""
+    @State private var editTitle=""
+    @State private var editDate=Date.now
+    @State private var editHasDate=true
+    @State private var editHasTime=false
+    @State private var editError:String?
+    @State private var editSaving=false
     @FocusState private var composerFocused:Bool
     private var conversation:AssistantConversation? {model.assistant.conversation(conversationID)}
     /// No saved suggestion for this source: the sheet is a plain conversation about it.
@@ -45,26 +50,6 @@ struct ProductionReviewConversationView:View {
         if let id=conversation?.reviewMessageID,let summary=model.emailSummaries.records.first(where:{$0.id == id && $0.registration == model.inference.activeID}) {return summary.summary}
         return conversation?.turns.first(where:{$0.deliveryID != nil})?.content ?? "Review the suggested actions below."
     }
-    /// The Review card this page belongs to, while it is still in the inbox.
-    private var inboxItem:ReviewInboxItemCard? {
-        guard let conversation,conversation.reviewSourceKind ?? "mail" == "mail",let id=conversation.reviewMessageID else {return nil}
-        return model.reviewInbox.items.first{$0.exploreCard.message.id == id || $0.group.cardMailIDs.contains(id)}
-    }
-    private var inboxRecords:[PADiscovery] {
-        let ids=Set(rows.map(\.id))
-        return model.reviewInbox.standaloneDiscoveries.filter{ids.contains($0.id)}
-    }
-    private var inReview:Bool {inboxItem != nil || !inboxRecords.isEmpty}
-    private var doneBlocked:Bool {model.writing || model.storageOwnershipBlocked || jobs.contains{$0.pending}}
-    /// Done means the human has dealt with the item: the same reversible dismissal as the card's
-    /// own Dismiss, then the page closes. Close (or Escape) leaves the item in Review.
-    private func finishItem() {
-        if inReview {
-            guard !doneBlocked else {return}
-            if let item=inboxItem {model.dismissReviewItem(item)} else {for record in inboxRecords {model.proactive.dismiss(record,model:model)}}
-        }
-        dismiss()
-    }
     private var completedCount:Int {
         let approvalIDs=Set(jobs.flatMap{$0.actions.filter{$0.phase == .saved}.map(\.id)})
         let oldRows=rows.filter{row in model.proactive.state.records.first{$0.id == row.id}.map(model.reviewDiscoveryCompleted) == true}.map(\.id)
@@ -79,12 +64,9 @@ struct ProductionReviewConversationView:View {
                 }
                 Spacer(minLength:8)
                 if let message=sourceMessage {
-                    if let summary=sourceSummary {ReviewFeedbackButton(model:model,topic:message.subject,email:.init(message:message,summary:summary),isCurrent:{model.emailSummaries.feedbackSourceCurrent(message,summary:summary,model:model)})}
                     Button("View email") {dismiss();model.select(message)}.controlSize(.small)
                 }
-                if inReview {Button("Close") {dismiss()}.help("Close this page and keep the item in Review. Anything 3PO is doing for it carries on.")}
-                Button("Done") {finishItem()}.buttonStyle(.borderedProminent).disabled(inReview && doneBlocked)
-                    .help(!inReview ? "Close this page." : doneBlocked ? "3PO is still working on this. Close keeps it in Review." : "You’ve dealt with this: clear it from Review and close. Undo is in Review.")
+                Button("Done") {dismiss()}.help("Close this page. The item stays in Review, and anything 3PO is doing for it carries on.")
             }.padding(.horizontal,22).padding(.vertical,16)
             Divider()
             if usable {
@@ -247,35 +229,58 @@ struct ProductionReviewConversationView:View {
     }
     private func actionRow(_ row:ReviewPreparedRow)->some View {
         let payload=payload(row)
-        return ReviewActionRowView(row:row,verb:ReviewActionVerb.label(payload),removal:payload?.nativeOperation == "remove",saved:isSaved(row),working:working(row),reserved:isReserved(row),edit:model.reviewWork.readable ? {editText="";editingRow=row.id} : nil) {
+        return ReviewActionRowView(row:row,verb:ReviewActionVerb.label(payload),removal:payload?.nativeOperation == "remove",saved:isSaved(row),working:working(row),reserved:isReserved(row),edit:editable(row) ? {beginEdit(row)} : nil) {
             if payload?.nativeOperation == "remove" {confirmingRemoval=row} else {approve(row)}
         }
         .contextMenu {
-            if !isSaved(row),!isReserved(row),model.reviewWork.readable {Button("Edit…") {editText="";editingRow=row.id}}
+            if !isSaved(row),!isReserved(row),editable(row) {Button("Edit…") {beginEdit(row)}}
             if payload?.proposal.evidence.isEmpty == false {Button("Source evidence") {evidenceRow=row.id}}
         }
         .popover(isPresented:Binding(get:{editingRow == row.id},set:{if !$0,editingRow == row.id {editingRow=nil}}),arrowEdge:.bottom) {editPanel(row)}
         .popover(isPresented:showsEvidence(row.id),arrowEdge:.bottom) {evidencePanel(payload?.proposal.evidence ?? "")}
     }
-    /// Edit asks for the change in the human's own words and sends it to this conversation, which
-    /// updates the prepared action (or makes the change itself) as a typed request would.
+    private func editFields(_ row:ReviewPreparedRow)->ReviewActionEditFields? {payload(row).flatMap(model.reviewActionEditFields)}
+    private func editable(_ row:ReviewPreparedRow)->Bool {model.reviewWork.readable && !preparing && editFields(row) != nil}
+    private func beginEdit(_ row:ReviewPreparedRow) {
+        guard let fields=editFields(row) else {return}
+        editTitle=fields.title;editHasDate=fields.date != nil;editHasTime=fields.hasTime;editError=nil;editSaving=false
+        // With no date yet, the picker starts at nine tomorrow morning.
+        editDate=fields.date ?? Calendar.current.date(bySettingHour:9,minute:0,second:0,of:Calendar.current.date(byAdding:.day,value:1,to:.now) ?? .now) ?? .now
+        editingRow=row.id
+    }
+    /// Edit by hand: the human changes the title or date themselves. Saving replaces the prepared
+    /// action on this page; nothing reaches Calendar, Reminders or Projects until Approve.
     private func editPanel(_ row:ReviewPreparedRow)->some View {
-        let title=PAProse.display(row.title)
-        let submit={
-            let text=editText.trimmingCharacters(in:.whitespacesAndNewlines)
-            guard !text.isEmpty else {return}
-            editingRow=nil
-            send(ReviewActionVerb.editRequest(title:title,change:text))
-        }
-        return VStack(alignment:.leading,spacing:10) {
-            Text("Change “"+title+"”").font(.headline).lineLimit(2)
-            TextField("For example: Friday at 3pm",text:$editText).textFieldStyle(.roundedBorder).onSubmit(submit)
-            HStack {
-                Text("3PO updates the action; you still approve it.").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Change",action:submit).keyboardShortcut(.defaultAction).disabled(editText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+        let fields=editFields(row)
+        let save={
+            guard !editSaving else {return}
+            editSaving=true;editError=nil
+            Task {@MainActor in
+                do {
+                    try await model.editReviewAction(conversationID:conversationID,actionID:row.id,title:editTitle,date:editHasDate ? editDate : nil,hasTime:editHasTime)
+                    editingRow=nil
+                } catch {editError=error.localizedDescription}
+                editSaving=false
             }
-        }.padding(16).frame(width:380)
+        }
+        return VStack(alignment:.leading,spacing:12) {
+            if let fields {
+                if fields.titleEditable {TextField("Name",text:$editTitle).textFieldStyle(.roundedBorder).onSubmit(save)}
+                else {Text(PAProse.display(fields.title)).font(.headline).lineLimit(2)}
+                if !fields.dateRequired {Toggle("Has a date",isOn:$editHasDate)}
+                if editHasDate {
+                    DatePicker(fields.titleEditable ? "Date" : "New date",selection:$editDate,displayedComponents:editHasTime ? [.date,.hourAndMinute] : [.date])
+                    if fields.timeChoice {Toggle("At a set time",isOn:$editHasTime)}
+                }
+            }
+            if let editError {Text(editError).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)}
+            HStack {
+                Text("Approve still does the saving.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") {editingRow=nil}.keyboardShortcut(.cancelAction)
+                Button("Save",action:save).keyboardShortcut(.defaultAction).disabled(editSaving || (fields?.titleEditable == true && ReviewActionEditRules.cleanTitle(editTitle) == nil))
+            }
+        }.padding(16).frame(width:360)
     }
     /// The button on a row is the human's approval of that one displayed action; it runs through
     /// the same Review job, receipts and Undo as before, and the page stays open.
@@ -325,8 +330,6 @@ enum ReviewActionVerb {
         if let project=payload.project {return project.kind == .task ? "Add task" : "Create project"}
         return "Do it"
     }
-    /// What Edit sends to the item's conversation: the action by its title, then the human's words.
-    static func editRequest(title:String,change:String)->String {"Change “"+title+"”: "+change}
     static func done(_ verb:String)->String {
         switch verb {
         case "Remove": "Removed"
@@ -337,7 +340,7 @@ enum ReviewActionVerb {
     }
 }
 
-/// One prepared action on a Review item's page: what it would do, Approve, and Edit to ask for a change first.
+/// One prepared action on a Review item's page: what it would do, Approve, and Edit to change its title or date by hand first.
 /// Once its save completes the row turns green in place with a tick, matching an accepted
 /// suggestion in chat.
 struct ReviewActionRowView:View {
@@ -370,7 +373,7 @@ struct ReviewActionRowView:View {
             else if working {HStack(spacing:6) {ProgressView().controlSize(.small);Text("Working…").font(.caption).foregroundStyle(.secondary)}}
             else if reserved {Text("See below").font(.caption).foregroundStyle(.orange).help("This action was tried and needs checking. Its request is shown below.")}
             else if row.action != nil {
-                if let edit {Button("Edit",action:edit).buttonStyle(.borderless).help("Ask 3PO to change this before you approve it, for example its date.")}
+                if let edit {Button("Edit",action:edit).buttonStyle(.borderless).help("Change this yourself before you approve it, for example its date.")}
                 Button("Approve",role:removal ? .destructive : nil,action:act).help(verb)
             }
         }.padding(.vertical,10).padding(.horizontal,saved ? 10 : 0).frame(maxWidth:.infinity,alignment:.leading)

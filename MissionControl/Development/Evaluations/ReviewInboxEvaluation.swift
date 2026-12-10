@@ -1408,6 +1408,44 @@ struct ReviewInboxPreview:View {
             if let id=model.reviewPresentation?.id {await capture(ProductionReviewConversationView(model:model,conversationID:id),"replied",NSSize(width:700,height:720))}
             model.reviewPresentation=nil
         }
+        // Editing by hand, through the same function the page's Edit uses: a new event's name and
+        // time, a project task's new due date and a reminder's new date, each then re-read from the plan.
+        func plannedActions(_ id:UUID)->[(ReviewWorkAction,ReviewPreparedPayload)] {
+            (model.reviewWork.plan(owner,conversation:id)?.actions ?? []).compactMap{action in (try? JSONDecoder().decode(ReviewPreparedPayload.self,from:action.payload)).map{(action,$0)}}
+        }
+        let editDay=Calendar.current.date(bySettingHour:15,minute:30,second:0,of:Calendar.current.date(byAdding:.day,value:9,to:.now) ?? .now) ?? .now
+        for (mail,name) in [("cards-task","edited-event"),("cards-test","edited-task")] {
+            guard let message=model.mailData.messages.first(where:{$0.id == mail}) else {report.append("manual edit \(name): fixture missing");continue}
+            model.openReviewSource(message)
+            guard let id=model.reviewPresentation?.id else {report.append("manual edit \(name): no page");continue}
+            await capture(ProductionReviewConversationView(model:model,conversationID:id),name+"-before",NSSize(width:700,height:520))
+            if let (action,payload)=plannedActions(id).first(where:{model.reviewActionEditFields($0.1) != nil}),let fields=model.reviewActionEditFields(payload) {
+                do {
+                    try await model.editReviewAction(conversationID:id,actionID:action.id,title:fields.titleEditable ? "Edited by hand" : fields.title,date:editDay,hasTime:fields.timeChoice)
+                    let after=plannedActions(id)
+                    let found=after.first{$0.1.proposal.proposedDate?.start == (fields.timeChoice ? ReviewActionEditRules.stamp(editDay) : ReviewActionEditRules.day(editDay)) || $0.1.proposal.proposedProjectChange?.newDue == ReviewActionEditRules.day(editDay)}
+                    report.append("manual edit \(name): saved \(found != nil), old action gone \(!after.contains{$0.0.id == action.id}), title \(found?.0.title ?? "-"), approval accepted \(found.map{model.acceptedPreparedApproval($0.1)} ?? false), actions \(after.count)")
+                } catch {report.append("manual edit \(name): failed: \(error.localizedDescription)")}
+            } else {report.append("manual edit \(name): nothing editable in \(plannedActions(id).count) actions")}
+            await capture(ProductionReviewConversationView(model:model,conversationID:id),name,NSSize(width:700,height:520))
+            model.reviewPresentation=nil
+        }
+        if let record=model.reviewInbox.standaloneDiscoveries.first(where:{$0.proposedChange != nil}) {
+            model.openReviewConversation(model.reviewRecords(model.reviewSource(record)).isEmpty ? [record] : model.reviewRecords(model.reviewSource(record)))
+            if let id=model.reviewPresentation?.id {
+                await capture(ProductionReviewConversationView(model:model,conversationID:id),"edited-reminder-before",NSSize(width:700,height:520))
+                if let (action,payload)=plannedActions(id).first(where:{$0.1.nativeBaseline != nil && model.reviewActionEditFields($0.1) != nil}),let fields=model.reviewActionEditFields(payload) {
+                    do {
+                        try await model.editReviewAction(conversationID:id,actionID:action.id,title:fields.title,date:editDay,hasTime:fields.hasTime)
+                        let after=plannedActions(id).first{$0.0.id == action.id}
+                        let expected=fields.hasTime ? ReviewActionEditRules.stamp(editDay) : ReviewActionEditRules.day(editDay)
+                        report.append("manual edit reminder change: same suggestion \(after != nil), new date stored \(after?.1.proposal.proposedChange?.newDate == expected), approval accepted \(after.map{model.acceptedPreparedApproval($0.1)} ?? false)")
+                    } catch {report.append("manual edit reminder change: failed: \(error.localizedDescription)")}
+                } else {report.append("manual edit reminder change: nothing editable (already done or reserved) in \(plannedActions(id).count) actions")}
+                await capture(ProductionReviewConversationView(model:model,conversationID:id),"edited-reminder",NSSize(width:700,height:520))
+                model.reviewPresentation=nil
+            } else {report.append("manual edit reminder change: no page")}
+        } else {report.append("manual edit reminder change: no fixture with a date change")}
         try? report.joined(separator:"\n").write(to:EvaluationOutput.url("/tmp/missioncontrol-review-cards.txt"),atomically:true,encoding:.utf8)
     }
     /// The inbox inside the real widget menu host: a right-click on each card must leave the
