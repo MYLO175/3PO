@@ -92,6 +92,8 @@ enum TypedResultSchemaCheck {
                 let child = path.isEmpty ? key : path + "." + key
                 if let property = properties[key] as? [String: Any] {
                     addAll(check(object[key]!, property, root: root, path: child, depth: depth + 1, cap: cap - found.count))
+                } else if properties[key] != nil {
+                    continue // A listed key with a boolean or unknown schema form is allowed, never unexpected.
                 } else if schema["additionalProperties"] as? Bool == false {
                     add("\(name) has unexpected field \"\(short(key))\"")
                 } else if let extra = schema["additionalProperties"] as? [String: Any] {

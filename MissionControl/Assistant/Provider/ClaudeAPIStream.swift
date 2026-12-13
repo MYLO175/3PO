@@ -227,10 +227,11 @@ enum ClaudeAPITypedCorrection {
         let first = try await request(input)
         let problems = violations(first, tool: tool)
         guard !problems.isEmpty else { return first }
+        // A stopped job spends no allowance on a correction it would never send.
+        try Task.checkCancellation()
         if let claim = PAInferenceAllowance.claim {
             do { try claim() } catch { return first }
         }
-        try Task.checkCancellation()
         let second = try await request(try self.input(input, response: first, tool: tool.name, violations: problems))
         let remaining = violations(second, tool: tool)
         guard remaining.isEmpty else { throw Failure(violations: remaining) }

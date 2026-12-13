@@ -285,6 +285,8 @@ private func schemaChecks() {
     let unknown: [String: Any] = ["type": "object", "properties": ["email": ["type": "string", "format": "email", "x-fictional": true], "score": ["type": "number", "minimum": 10], "tags": ["type": "array", "uniqueItems": true, "items": ["type": "string"]]],
                                   "minProperties": 9, "not": ["type": "object"]]
     check(violations(["email": "not an address", "score": 1, "tags": ["a", "a"]], unknown).isEmpty, "unknown keywords are ignored")
+    let booleanProperty: [String: Any] = ["type": "object", "properties": ["flag": true], "additionalProperties": false]
+    check(violations(["flag": "anything"], booleanProperty).isEmpty && violations(["other": 1], booleanProperty) == ["the result has unexpected field \"other\""], "a listed key with a boolean schema is never unexpected")
 }
 
 private let typedTools: [[String: Any]] = [["type": "namespace", "name": "pa", "description": "Fictional", "tools": [
@@ -370,6 +372,14 @@ private let typedTools: [[String: Any]] = [["type": "namespace", "name": "pa", "
     let valid = Requests()
     _ = try await PAInferenceAllowance.$claim.withValue({ claims += 1 }) { try await run([good], valid) }
     check(claims == 3 && valid.inputs.count == 1, "a valid answer claims nothing extra")
+    final class Count { var value = 0 }
+    let stoppedClaims = Count(), stopped = Requests()
+    let stoppedJob = Task { @MainActor in
+        try await PAInferenceAllowance.$claim.withValue({ stoppedClaims.value += 1 }) { try await run([broken, fixed], stopped) }
+    }
+    stoppedJob.cancel()
+    let stoppedResult = await stoppedJob.result
+    check(stoppedClaims.value == 0 && stopped.inputs.count == 1 && (try? stoppedResult.get()) == nil, "a stopped job spends no allowance and sends no correction")
     check(PAInferenceAllowance.claim == nil, "outside a heartbeat there is no claim hook")
 }
 
