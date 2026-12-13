@@ -8,11 +8,11 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { open } from './data.mjs';
 
-async function exerciseReader(switchAccount=false) {
+async function exerciseReader(switchAccount=false,versionLookupFails=false) {
   const root=mkdtempSync(join(tmpdir(),'missioncontrol-wa-fixture-'));
   const key=randomBytes(32),events=[];
-  // Only the two transport/QR imports are replaced. The actual reader, encrypted
-  // files, pipe protocol, reconnect timer and bundled Node runtime run normally.
+  // Only the transport/QR imports and the client-revision lookup are replaced. The actual
+  // reader, encrypted files, pipe protocol, reconnect timer and bundled Node runtime run normally.
   // This fixture has no network socket and never reads the user's app storage.
   writeFileSync(join(root,'socket.mjs'),`
     import {EventEmitter} from 'node:events';
@@ -20,10 +20,14 @@ async function exerciseReader(switchAccount=false) {
     export const initAuthCreds=()=>({me:{id:'fixture:1@s.whatsapp.net'}});
     export const DisconnectReason={loggedOut:401};
     export const proto={Message:{AppStateSyncKeyData:{fromObject:v=>v}}};
-    let count=0,previous;
+    let count=0,previous,lookups=0;
+    export const fetchLatestWaWebVersion=async()=>{lookups++;if(${versionLookupFails})throw Error('offline fixture');return {version:[2,3000,7],isLatest:true};};
     const message=chat=>({key:{remoteJid:chat,id:'same'},messageTimestamp:100,pushName:'Fixture',message:{conversation:'Original'}});
     export default function makeSocket(config){
       const index=++count,ev=new EventEmitter();
+      // A fresh lookup is reused for the reconnect; a failed lookup falls back to the known revision.
+      const expected=${versionLookupFails}?'[2,3000,1058840666]':'[2,3000,7]';
+      if(JSON.stringify(config.version)!==expected||lookups!==(${versionLookupFails}?index:1))throw Error('Unexpected client revision');
       const identity=index===2&&${switchAccount}?'other-fixture:1@s.whatsapp.net':'fixture:1@s.whatsapp.net';
       config.auth.creds.me.id=identity;
       const socket={ev,user:{id:identity},end(){},groupMetadata:async()=>({}),authState:config.auth,
@@ -109,3 +113,4 @@ async function exerciseReader(switchAccount=false) {
 }
 test('actual reader rejects old history, socket key writes and late QR output with an offline transport',()=>exerciseReader());
 test('replacement linked identity clears old message cache and replay journal',()=>exerciseReader(true));
+test('client revision comes from WhatsApp Web, or the last known working revision when offline',()=>exerciseReader(false,true));

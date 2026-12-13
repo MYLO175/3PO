@@ -404,6 +404,8 @@ import Foundation
             return try json(["id":message.id,"subject":message.subject,"account":message.account,"body":String(body.prefix(16000)),"truncated":body.count > 16000,"readOnly":true])
         case "list_whatsapp_chats", "search_whatsapp":
             let service=model.whatsapp, access=service.access(for:registration)
+            // Access is saved per linked account, so it reads as off until WhatsApp connects; say which.
+            guard !service.linkedIdentity.isEmpty else { throw ActionFailure.message("WhatsApp is not connected; 3PO’s WhatsApp status is “\(service.status)”. Saved PA chat access applies again once it reconnects (Settings → Sources → WhatsApp).") }
             guard access.enabled else { throw ActionFailure.message("WhatsApp PA access is off. Enable it and select chats in Settings → Sources → WhatsApp → PA chat access.") }
             let chats=service.chats.filter { access.chats.contains($0.id) }
             if call.name == "list_whatsapp_chats" {
