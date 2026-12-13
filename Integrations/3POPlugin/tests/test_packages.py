@@ -108,6 +108,34 @@ class PackageChecks(unittest.TestCase):
             self.assertLess(len(text.splitlines()), 500, workflow["name"])
             self.assertIn("](../../references/3po-contract.md)", text, workflow["name"])
 
+    def test_claude_app_marketplace_lists_the_package(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            report = builder.build(base)
+            root = base / report["hosts"]["claude-app"]["marketplace"]
+            market = json.loads((root / ".claude-plugin/marketplace.json").read_text())
+            self.assertEqual([entry["name"] for entry in market["plugins"]], ["3po"])
+            self.assertEqual(market["plugins"][0]["version"], report["version"])
+            plugin = root / market["plugins"][0]["source"]
+            self.assertEqual(sorted(p.relative_to(plugin).as_posix() for p in plugin.rglob("*") if p.is_file()),
+                             sorted(p.relative_to(base / "claude-app").as_posix() for p in (base / "claude-app").rglob("*") if p.is_file()))
+
+    def test_publish_commits_once_and_refuses_an_unbumped_change(self):
+        spec = importlib.util.spec_from_file_location("threepo_plugin_publish", SOURCE / "publish.py")
+        publisher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(publisher)
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "marketplace"
+            repository.mkdir()
+            for command in (["init", "-q"], ["config", "user.email", "fixture@example.com"], ["config", "user.name", "Fixture"]):
+                subprocess.run(["git", "-C", str(repository), *command], check=True)
+            self.assertIn("Published", publisher.publish(repository, push=False))
+            self.assertIn("Nothing to publish", publisher.publish(repository, push=False))
+            (repository / "plugins/3po/skills/add/SKILL.md").write_text("changed by hand\n")
+            subprocess.run(["git", "-C", str(repository), "commit", "-qam", "hand edit"], check=True)
+            with self.assertRaises(SystemExit):
+                publisher.publish(repository, push=False)
+
     def test_private_source_files_are_not_packaged(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
