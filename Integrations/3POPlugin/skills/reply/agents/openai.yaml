@@ -1,0 +1,3 @@
+interface:
+  display_name: "3PO / Draft a reply"
+  short_description: "Draft copyable reply options for an email or WhatsApp message; never sends."

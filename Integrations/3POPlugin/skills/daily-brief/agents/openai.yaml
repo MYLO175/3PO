@@ -1,0 +1,3 @@
+interface:
+  display_name: "3PO / Daily brief"
+  short_description: "Brief one day: schedule, what is due, what needs a reply, weather."

@@ -1,25 +1,23 @@
 # 3PO plugins
 
-Use your running 3PO Mac app from the Claude app, Claude Code/Cowork or ChatGPT/Codex. Every package includes the same thirteen focused skills and works with the same app-backed MCP tools. The connected assistant reasons and replies; 3PO supplies permitted records and verifies requested changes.
+Use your running 3PO Mac app from the Claude app, Claude Code/Cowork or ChatGPT/Codex. Every package includes the same ten skills and works with the same app-backed MCP tools. The connected assistant reasons and replies; 3PO supplies permitted records and verifies requested changes.
 
 ## Workflows
 
 | Skill | Purpose |
 | --- | --- |
-| setup | Connect and understand 3PO |
-| status | Diagnose access or an interrupted operation |
-| day / week | Brief, review and plan work around commitments |
-| calendar | Availability and appointment changes |
-| reminders | Native lists, dates, repeats and completion |
-| projects | Projects, subprojects, tasks, notes, order and links |
+| daily-brief | Today or a named day: schedule, what's due, what needs a reply, weather |
+| catch-up | Email and WhatsApp since a time, grouped by matter: needs you, dates to add, for information |
+| weekly-brief | The past week and the next seven days, with priorities |
+| monthly-brief | The month ahead week by week, things to sort, a short look back |
+| add | Capture anything into Calendar, Reminders or a project task; change, complete, delete, undo |
+| reply | Copyable reply options for an email or WhatsApp message; never sends |
+| find | Find a record, or pull together everything on one person, matter or event |
 | review | Work through the saved Review inbox |
-| find | Find information in permitted personal sources |
-| memory | Remember, correct, forget and resolve saved knowledge |
-| context | Explain background and manage human context notes |
-| instructions | Update feature and scoped guidance |
-| undo | Supported recovery and exact local restoration |
+| projects | Projects, subprojects, tasks, notes, order and links |
+| teach | Remember and forget facts, edit context notes, change 3PO's rules |
 
-Ask naturally or select a skill. In Claude Code, skills are also commands such as /3po:day and /3po:projects. In ChatGPT/Codex, select 3PO from the plugin picker and use its packaged skills.
+Ask naturally or select a skill. In Claude Code, skills are also commands such as /3po:daily-brief and /3po:add. In ChatGPT/Codex, select 3PO from the plugin picker and use its packaged skills.
 
 ## Claude app (chat)
 

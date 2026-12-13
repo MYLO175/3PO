@@ -22,8 +22,8 @@ SOURCE = Path(__file__).resolve().parent
 REPOSITORY = SOURCE.parents[1]
 ICON = REPOSITORY / "MissionControl/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png"
 EXPECTED_SKILLS = {
-    "setup", "status", "day", "week", "calendar", "reminders", "projects",
-    "review", "find", "memory", "context", "instructions", "undo",
+    "daily-brief", "catch-up", "weekly-brief", "monthly-brief", "add", "reply",
+    "find", "review", "projects", "teach",
 }
 
 
@@ -37,9 +37,10 @@ def read_catalog(source: Path) -> dict:
     workflows = catalog["workflows"]
     names = [workflow["name"] for workflow in workflows]
     if len(names) != len(set(names)) or set(names) != EXPECTED_SKILLS:
-        raise ValueError("The workflow catalog must name the thirteen shipped skills.")
+        raise ValueError("The workflow catalog must name exactly the shipped skills.")
     known = set(catalog["toolNames"])
-    owned = [name for workflow in workflows for name in workflow["primaryTools"]]
+    # Connection and status tools belong to the shared contract every skill follows.
+    owned = [name for workflow in workflows for name in workflow["primaryTools"]] + catalog.get("contractTools", [])
     if len(known) != len(catalog["toolNames"]) or set(owned) != known or len(owned) != len(set(owned)):
         raise ValueError("Every declared tool needs exactly one responsible workflow.")
     for workflow in workflows:
@@ -105,7 +106,7 @@ def manifests(catalog: dict, host: str) -> dict[str, dict]:
             "extensions": {"com.openai": {
                 "interface": interface,
                 "requires_local_executor": True,
-                "onboardingSkill": "./skills/setup/SKILL.md",
+                "onboardingSkill": "./skills/daily-brief/SKILL.md",
             }},
         },
         "mcp.json": {
@@ -221,7 +222,7 @@ def build(output: Path, source: Path = SOURCE, icon: Path = ICON) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError("Choose an empty build output directory to preserve other artifacts.")
-    report = {"name": "3po", "version": catalog["version"], "skills": 13,
+    report = {"name": "3po", "version": catalog["version"], "skills": len(EXPECTED_SKILLS),
               "tools": len(catalog["toolNames"]), "hosts": {}}
     for host in ("openai", "claude"):
         marketplace = output / f"{host}-marketplace"

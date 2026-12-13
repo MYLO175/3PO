@@ -41,7 +41,7 @@ class PackageChecks(unittest.TestCase):
                 archive = base / "first" / first["hosts"][host]["archive"]
                 with zipfile.ZipFile(archive) as package:
                     skills = [name for name in package.namelist() if name.endswith("/SKILL.md")]
-                    self.assertEqual(len(skills), 13)
+                    self.assertEqual(len(skills), len(builder.EXPECTED_SKILLS))
                     for name in skills:
                         self.assertEqual(package.read(name), (SOURCE / name).read_bytes())
                     self.assertFalse(any(name.startswith("commands/") for name in package.namelist()))
@@ -68,7 +68,7 @@ class PackageChecks(unittest.TestCase):
                 self.assertFalse(any(name.endswith(".mcp.json") or name.endswith("mcp.json") for name in names))
                 self.assertFalse(any(name.startswith(("bin/", "scripts/", "commands/", "hooks/")) for name in names))
                 skills = sorted(name for name in names if name.endswith("/SKILL.md"))
-                self.assertEqual(len(skills), 13)
+                self.assertEqual(len(skills), len(builder.EXPECTED_SKILLS))
                 contract = (SOURCE / "references/3po-contract.md").read_bytes()
                 for name in skills:
                     folder = name.rsplit("/", 1)[0]
@@ -84,10 +84,29 @@ class PackageChecks(unittest.TestCase):
             base = Path(temporary)
             source = base / "source"
             shutil.copytree(SOURCE, source)
-            skill = source / "skills/day/SKILL.md"
+            skill = source / "skills/daily-brief/SKILL.md"
             skill.write_text(skill.read_text() + "\nSee the [readme](../../README.md).\n")
             with self.assertRaisesRegex(ValueError, "outside its folder"):
                 builder.build(base / "output", source)
+
+    def test_contract_tools_and_skills_share_no_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            shutil.copytree(SOURCE, source)
+            catalog = json.loads((source / "catalog.json").read_text())
+            catalog["contractTools"].append("read_attention")
+            (source / "catalog.json").write_text(json.dumps(catalog))
+            with self.assertRaisesRegex(ValueError, "responsible workflow"):
+                builder.read_catalog(source)
+
+    def test_skill_descriptions_fit_and_name_their_neighbours(self):
+        catalog = builder.read_catalog(SOURCE)
+        for workflow in catalog["workflows"]:
+            text = (SOURCE / workflow["skill"]).read_text()
+            description = text.split("description: ", 1)[1].split("\n", 1)[0]
+            self.assertLessEqual(len(description), 1024, workflow["name"])
+            self.assertLess(len(text.splitlines()), 500, workflow["name"])
+            self.assertIn("](../../references/3po-contract.md)", text, workflow["name"])
 
     def test_private_source_files_are_not_packaged(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -110,7 +129,7 @@ class PackageChecks(unittest.TestCase):
             base = Path(temporary)
             source = base / "source"
             shutil.copytree(SOURCE, source)
-            original = source / "skills/day/SKILL.md"
+            original = source / "skills/daily-brief/SKILL.md"
             outside = base / "outside.md"
             outside.write_text(original.read_text())
             original.unlink()
