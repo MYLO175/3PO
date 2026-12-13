@@ -1,12 +1,12 @@
 {
   "name": "3po",
   "displayName": "3PO",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Your day, projects and personal context, through 3PO.",
   "defaultPrompts": [
-    "Plan tomorrow using my calendar and project priorities.",
-    "Go through my Review inbox with me.",
-    "Show my projects and help me choose the next useful step."
+    "Give me my daily brief.",
+    "Catch me up on my email and WhatsApp since yesterday.",
+    "Give me my weekly brief and help me plan the week."
   ],
   "toolNames": [
     "about_3po",
@@ -53,47 +53,12 @@
   ],
   "workflows": [
     {
-      "name": "setup",
-      "displayName": "Get started",
-      "goal": "Orient to 3PO and prove the app connection.",
-      "skill": "skills/setup/SKILL.md",
-      "claudeCommand": "/3po:setup",
-      "openaiEntry": "3PO / Get started",
-      "writePolicy": "orientation",
-      "primaryTools": [
-        "about_3po"
-      ],
-      "relatedTools": [],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "status",
-      "displayName": "Connection and action status",
-      "goal": "Diagnose availability, scope and interrupted operations.",
-      "skill": "skills/status/SKILL.md",
-      "claudeCommand": "/3po:status",
-      "openaiEntry": "3PO / Connection and action status",
-      "writePolicy": "read_and_session_refresh",
-      "primaryTools": [
-        "action_status",
-        "refresh_connection"
-      ],
-      "relatedTools": [],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "day",
-      "displayName": "Plan a day",
-      "goal": "Give a brief or a realistic plan for one day.",
-      "skill": "skills/day/SKILL.md",
-      "claudeCommand": "/3po:day",
-      "openaiEntry": "3PO / Plan a day",
+      "name": "daily-brief",
+      "displayName": "Daily brief",
+      "goal": "Brief one day: schedule, what is due, what needs a reply, weather.",
+      "skill": "skills/daily-brief/SKILL.md",
+      "claudeCommand": "/3po:daily-brief",
+      "openaiEntry": "3PO / Daily brief",
       "writePolicy": "proposal_unless_requested",
       "primaryTools": [
         "read_attention",
@@ -103,7 +68,9 @@
         "read_calendar",
         "read_reminders",
         "read_life_items",
-        "read_context_page"
+        "read_review_inbox",
+        "list_whatsapp_chats",
+        "search_whatsapp"
       ],
       "commonTools": [
         "about_3po",
@@ -111,18 +78,46 @@
       ]
     },
     {
-      "name": "week",
-      "displayName": "Plan a week",
-      "goal": "Review progress and plan a bounded week.",
-      "skill": "skills/week/SKILL.md",
-      "claudeCommand": "/3po:week",
-      "openaiEntry": "3PO / Plan a week",
+      "name": "catch-up",
+      "displayName": "Catch up on email and WhatsApp",
+      "goal": "Summarise what came in, grouped by matter: needs you, dates to add, FYI.",
+      "skill": "skills/catch-up/SKILL.md",
+      "claudeCommand": "/3po:catch-up",
+      "openaiEntry": "3PO / Catch up on email and WhatsApp",
+      "writePolicy": "proposal_unless_requested",
+      "primaryTools": [],
+      "relatedTools": [
+        "read_attention",
+        "read_review_inbox",
+        "search_mail",
+        "continue_mail",
+        "read_email",
+        "list_whatsapp_chats",
+        "search_whatsapp",
+        "read_calendar",
+        "read_reminders",
+        "read_memory"
+      ],
+      "commonTools": [
+        "about_3po",
+        "read_instructions"
+      ]
+    },
+    {
+      "name": "weekly-brief",
+      "displayName": "Weekly brief",
+      "goal": "Look back at the past week and plan the next seven days.",
+      "skill": "skills/weekly-brief/SKILL.md",
+      "claudeCommand": "/3po:weekly-brief",
+      "openaiEntry": "3PO / Weekly brief",
       "writePolicy": "proposal_unless_requested",
       "primaryTools": [],
       "relatedTools": [
         "read_calendar",
         "read_reminders",
         "read_life_items",
+        "read_attention",
+        "read_review_inbox",
         "read_context_page",
         "read_memory"
       ],
@@ -132,67 +127,48 @@
       ]
     },
     {
-      "name": "calendar",
-      "displayName": "Calendar",
-      "goal": "Read availability and make requested native event changes.",
-      "skill": "skills/calendar/SKILL.md",
-      "claudeCommand": "/3po:calendar",
-      "openaiEntry": "3PO / Calendar",
+      "name": "monthly-brief",
+      "displayName": "Monthly brief",
+      "goal": "Big dates, deadlines and busy weeks for the month ahead, with a short look back.",
+      "skill": "skills/monthly-brief/SKILL.md",
+      "claudeCommand": "/3po:monthly-brief",
+      "openaiEntry": "3PO / Monthly brief",
+      "writePolicy": "proposal_unless_requested",
+      "primaryTools": [],
+      "relatedTools": [
+        "read_calendar",
+        "read_reminders",
+        "read_life_items",
+        "read_attention",
+        "search_mail",
+        "read_email",
+        "read_context_page"
+      ],
+      "commonTools": [
+        "about_3po",
+        "read_instructions"
+      ]
+    },
+    {
+      "name": "add",
+      "displayName": "Add or change Calendar and Reminders",
+      "goal": "Capture anything into Calendar, Reminders or a project task, and change existing items.",
+      "skill": "skills/add/SKILL.md",
+      "claudeCommand": "/3po:add",
+      "openaiEntry": "3PO / Add or change Calendar and Reminders",
       "writePolicy": "read_or_requested_write",
       "primaryTools": [
         "read_calendar",
         "read_item_details",
-        "change_calendar"
-      ],
-      "relatedTools": [],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "reminders",
-      "displayName": "Reminders",
-      "goal": "Manage native lists, dates, repeats and completion.",
-      "skill": "skills/reminders/SKILL.md",
-      "claudeCommand": "/3po:reminders",
-      "openaiEntry": "3PO / Reminders",
-      "writePolicy": "read_or_requested_write",
-      "primaryTools": [
+        "change_calendar",
         "read_reminders",
-        "change_reminder"
+        "change_reminder",
+        "undo_apple_change"
       ],
       "relatedTools": [
-        "read_item_details"
-      ],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "projects",
-      "displayName": "Projects",
-      "goal": "Manage nested work, notes, order and relationships.",
-      "skill": "skills/projects/SKILL.md",
-      "claudeCommand": "/3po:projects",
-      "openaiEntry": "3PO / Projects",
-      "writePolicy": "read_or_requested_write",
-      "primaryTools": [
         "read_life_items",
         "create_life_items",
-        "change_life_item",
-        "delete_life_item",
-        "reorder_life_item",
-        "link_life_item",
-        "unlink_life_item",
-        "read_project_notes",
-        "change_project_note",
-        "show_project_view"
-      ],
-      "relatedTools": [
-        "read_context_page",
-        "restore_life_item"
+        "change_life_item"
       ],
       "commonTools": [
         "about_3po",
@@ -200,26 +176,23 @@
       ]
     },
     {
-      "name": "review",
-      "displayName": "Review inbox",
-      "goal": "Discuss saved cards and apply or acknowledge requested decisions.",
-      "skill": "skills/review/SKILL.md",
-      "claudeCommand": "/3po:review",
-      "openaiEntry": "3PO / Review inbox",
-      "writePolicy": "read_or_requested_write",
-      "primaryTools": [
-        "read_review_inbox",
-        "dismiss_review_item",
-        "dismiss_suggestion"
-      ],
+      "name": "reply",
+      "displayName": "Draft a reply",
+      "goal": "Draft copyable reply options for an email or WhatsApp message; never sends.",
+      "skill": "skills/reply/SKILL.md",
+      "claudeCommand": "/3po:reply",
+      "openaiEntry": "3PO / Draft a reply",
+      "writePolicy": "read_only",
+      "primaryTools": [],
       "relatedTools": [
-        "read_attention",
+        "search_mail",
+        "continue_mail",
         "read_email",
-        "change_calendar",
-        "change_reminder",
-        "change_life_item",
-        "save_memory",
-        "change_instructions"
+        "list_whatsapp_chats",
+        "search_whatsapp",
+        "read_calendar",
+        "read_memory",
+        "read_context_page"
       ],
       "commonTools": [
         "about_3po",
@@ -228,11 +201,11 @@
     },
     {
       "name": "find",
-      "displayName": "Find personal information",
-      "goal": "Retrieve relevant permitted sources and supporting evidence.",
+      "displayName": "Find and pull together",
+      "goal": "Find a record, or gather everything on one person, matter or event.",
       "skill": "skills/find/SKILL.md",
       "claudeCommand": "/3po:find",
-      "openaiEntry": "3PO / Find personal information",
+      "openaiEntry": "3PO / Find and pull together",
       "writePolicy": "read_only",
       "primaryTools": [
         "search_mail",
@@ -248,7 +221,8 @@
         "read_life_items",
         "read_memory",
         "read_context_page",
-        "read_life_notebook"
+        "read_life_notebook",
+        "read_weather"
       ],
       "commonTools": [
         "about_3po",
@@ -256,89 +230,89 @@
       ]
     },
     {
-      "name": "memory",
-      "displayName": "Memory",
-      "goal": "Inspect and maintain human-requested shared knowledge.",
-      "skill": "skills/memory/SKILL.md",
-      "claudeCommand": "/3po:memory",
-      "openaiEntry": "3PO / Memory",
+      "name": "review",
+      "displayName": "Review inbox",
+      "goal": "Work through saved Review items, apply accepted actions and dismiss finished ones.",
+      "skill": "skills/review/SKILL.md",
+      "claudeCommand": "/3po:review",
+      "openaiEntry": "3PO / Review inbox",
+      "writePolicy": "read_or_requested_write",
+      "primaryTools": [
+        "read_review_inbox",
+        "dismiss_review_item",
+        "dismiss_suggestion"
+      ],
+      "relatedTools": [
+        "read_attention",
+        "read_email",
+        "read_calendar",
+        "read_reminders",
+        "change_calendar",
+        "change_reminder",
+        "read_life_items",
+        "change_life_item",
+        "save_memory",
+        "change_instructions"
+      ],
+      "commonTools": [
+        "about_3po",
+        "read_instructions"
+      ]
+    },
+    {
+      "name": "projects",
+      "displayName": "Projects",
+      "goal": "Explain, plan and organise projects, subprojects, tasks, notes and links.",
+      "skill": "skills/projects/SKILL.md",
+      "claudeCommand": "/3po:projects",
+      "openaiEntry": "3PO / Projects",
+      "writePolicy": "read_or_requested_write",
+      "primaryTools": [
+        "read_life_items",
+        "create_life_items",
+        "change_life_item",
+        "delete_life_item",
+        "reorder_life_item",
+        "link_life_item",
+        "unlink_life_item",
+        "read_project_notes",
+        "change_project_note",
+        "show_project_view",
+        "undo_life_edit",
+        "restore_life_item"
+      ],
+      "relatedTools": [
+        "read_context_page",
+        "read_calendar",
+        "read_reminders"
+      ],
+      "commonTools": [
+        "about_3po",
+        "read_instructions"
+      ]
+    },
+    {
+      "name": "teach",
+      "displayName": "Teach 3PO",
+      "goal": "Remember, correct or forget facts, edit context notes and change 3PO's rules.",
+      "skill": "skills/teach/SKILL.md",
+      "claudeCommand": "/3po:teach",
+      "openaiEntry": "3PO / Teach 3PO",
       "writePolicy": "read_or_requested_write",
       "primaryTools": [
         "read_memory",
         "read_life_notebook",
         "read_memory_records",
         "save_memory",
-        "change_memory"
-      ],
-      "relatedTools": [],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "context",
-      "displayName": "Context and notes",
-      "goal": "Explain maintained context and edit human-owned notes.",
-      "skill": "skills/context/SKILL.md",
-      "claudeCommand": "/3po:context",
-      "openaiEntry": "3PO / Context and notes",
-      "writePolicy": "read_or_requested_write",
-      "primaryTools": [
+        "change_memory",
         "read_context_page",
         "read_context_notes",
-        "change_context_note"
-      ],
-      "relatedTools": [
-        "read_life_items",
-        "read_memory",
-        "read_life_notebook"
-      ],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "instructions",
-      "displayName": "3PO instructions",
-      "goal": "Inspect and update the appropriate explicit or learned policy.",
-      "skill": "skills/instructions/SKILL.md",
-      "claudeCommand": "/3po:instructions",
-      "openaiEntry": "3PO / 3PO instructions",
-      "writePolicy": "read_or_requested_write",
-      "primaryTools": [
+        "change_context_note",
         "read_instructions",
         "change_instructions"
       ],
       "relatedTools": [
         "read_calendar",
-        "read_life_items",
-        "change_memory"
-      ],
-      "commonTools": [
-        "about_3po",
-        "read_instructions"
-      ]
-    },
-    {
-      "name": "undo",
-      "displayName": "Recover a change",
-      "goal": "Inspect supported latest undo and restore exact local records.",
-      "skill": "skills/undo/SKILL.md",
-      "claudeCommand": "/3po:undo",
-      "openaiEntry": "3PO / Recover a change",
-      "writePolicy": "read_before_requested_recovery",
-      "primaryTools": [
-        "undo_apple_change",
-        "undo_life_edit",
-        "restore_life_item"
-      ],
-      "relatedTools": [
-        "action_status",
-        "read_calendar",
-        "read_reminders",
-        "read_item_details",
         "read_life_items"
       ],
       "commonTools": [
@@ -346,5 +320,10 @@
         "read_instructions"
       ]
     }
+  ],
+  "contractTools": [
+    "about_3po",
+    "action_status",
+    "refresh_connection"
   ]
 }

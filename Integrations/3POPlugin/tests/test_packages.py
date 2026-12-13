@@ -41,7 +41,7 @@ class PackageChecks(unittest.TestCase):
                 archive = base / "first" / first["hosts"][host]["archive"]
                 with zipfile.ZipFile(archive) as package:
                     skills = [name for name in package.namelist() if name.endswith("/SKILL.md")]
-                    self.assertEqual(len(skills), 13)
+                    self.assertEqual(len(skills), len(builder.EXPECTED_SKILLS))
                     for name in skills:
                         self.assertEqual(package.read(name), (SOURCE / name).read_bytes())
                     self.assertFalse(any(name.startswith("commands/") for name in package.namelist()))
@@ -68,7 +68,7 @@ class PackageChecks(unittest.TestCase):
                 self.assertFalse(any(name.endswith(".mcp.json") or name.endswith("mcp.json") for name in names))
                 self.assertFalse(any(name.startswith(("bin/", "scripts/", "commands/", "hooks/")) for name in names))
                 skills = sorted(name for name in names if name.endswith("/SKILL.md"))
-                self.assertEqual(len(skills), 13)
+                self.assertEqual(len(skills), len(builder.EXPECTED_SKILLS))
                 contract = (SOURCE / "references/3po-contract.md").read_bytes()
                 for name in skills:
                     folder = name.rsplit("/", 1)[0]
@@ -84,10 +84,57 @@ class PackageChecks(unittest.TestCase):
             base = Path(temporary)
             source = base / "source"
             shutil.copytree(SOURCE, source)
-            skill = source / "skills/day/SKILL.md"
+            skill = source / "skills/daily-brief/SKILL.md"
             skill.write_text(skill.read_text() + "\nSee the [readme](../../README.md).\n")
             with self.assertRaisesRegex(ValueError, "outside its folder"):
                 builder.build(base / "output", source)
+
+    def test_contract_tools_and_skills_share_no_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            shutil.copytree(SOURCE, source)
+            catalog = json.loads((source / "catalog.json").read_text())
+            catalog["contractTools"].append("read_attention")
+            (source / "catalog.json").write_text(json.dumps(catalog))
+            with self.assertRaisesRegex(ValueError, "responsible workflow"):
+                builder.read_catalog(source)
+
+    def test_skill_descriptions_fit_and_name_their_neighbours(self):
+        catalog = builder.read_catalog(SOURCE)
+        for workflow in catalog["workflows"]:
+            text = (SOURCE / workflow["skill"]).read_text()
+            description = text.split("description: ", 1)[1].split("\n", 1)[0]
+            self.assertLessEqual(len(description), 1024, workflow["name"])
+            self.assertLess(len(text.splitlines()), 500, workflow["name"])
+            self.assertIn("](../../references/3po-contract.md)", text, workflow["name"])
+
+    def test_claude_app_marketplace_lists_the_package(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            report = builder.build(base)
+            root = base / report["hosts"]["claude-app"]["marketplace"]
+            market = json.loads((root / ".claude-plugin/marketplace.json").read_text())
+            self.assertEqual([entry["name"] for entry in market["plugins"]], ["3po"])
+            self.assertEqual(market["plugins"][0]["version"], report["version"])
+            plugin = root / market["plugins"][0]["source"]
+            self.assertEqual(sorted(p.relative_to(plugin).as_posix() for p in plugin.rglob("*") if p.is_file()),
+                             sorted(p.relative_to(base / "claude-app").as_posix() for p in (base / "claude-app").rglob("*") if p.is_file()))
+
+    def test_publish_commits_once_and_refuses_an_unbumped_change(self):
+        spec = importlib.util.spec_from_file_location("threepo_plugin_publish", SOURCE / "publish.py")
+        publisher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(publisher)
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "marketplace"
+            repository.mkdir()
+            for command in (["init", "-q"], ["config", "user.email", "fixture@example.com"], ["config", "user.name", "Fixture"]):
+                subprocess.run(["git", "-C", str(repository), *command], check=True)
+            self.assertIn("Published", publisher.publish(repository, push=False))
+            self.assertIn("Nothing to publish", publisher.publish(repository, push=False))
+            (repository / "plugins/3po/skills/add/SKILL.md").write_text("changed by hand\n")
+            subprocess.run(["git", "-C", str(repository), "commit", "-qam", "hand edit"], check=True)
+            with self.assertRaises(SystemExit):
+                publisher.publish(repository, push=False)
 
     def test_private_source_files_are_not_packaged(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -110,7 +157,7 @@ class PackageChecks(unittest.TestCase):
             base = Path(temporary)
             source = base / "source"
             shutil.copytree(SOURCE, source)
-            original = source / "skills/day/SKILL.md"
+            original = source / "skills/daily-brief/SKILL.md"
             outside = base / "outside.md"
             outside.write_text(original.read_text())
             original.unlink()
