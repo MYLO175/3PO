@@ -59,7 +59,11 @@ struct MailIndexState: Codable {
         let previous = monitors ?? []
         monitors = accounts.map { account in
             let id = "monitor:" + account.id
-            if let saved = previous.first(where:{ $0.accountID == account.id }) {
+            // An interrupted scan whose whole range has passed the 30-day horizon can add
+            // nothing the cache keeps, and one that keeps failing there would stop the
+            // account's collection for good (13 December: stuck since 25 October). Start
+            // afresh; the day windows still cover the days in between.
+            if let saved = previous.first(where:{ $0.accountID == account.id }), saved.complete || saved.end > cutoff {
                 // Never expand or replace an interrupted page's range/IDs.
                 if !saved.complete || now.timeIntervalSince(saved.end) < 30 { return saved }
                 // Received timestamps can precede local delivery by hours. Recheck

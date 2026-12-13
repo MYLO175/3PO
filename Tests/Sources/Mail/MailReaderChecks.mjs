@@ -183,7 +183,7 @@ test('a resolved identity change fails closed before hiding known rows',()=>{
 
 // Mail's Apple-event date predicate truncates to whole seconds, independently
 // of the helper's exact logical interval. Reproduce that transport behaviour.
-function datePrecisionFixture(dates,hydratedDates=dates) {
+function datePrecisionFixture(dates,hydratedDates=dates,alwaysReturned=new Set()) {
   let queries=0;
   const record=(id,received)=>({
     id:()=>Number(id),messageId:()=>`precision${id}@example.invalid`,
@@ -198,7 +198,7 @@ function datePrecisionFixture(dates,hydratedDates=dates) {
       const field=Object.keys(lower)[0];
       const start=Math.floor(lower[field]._greaterThanEquals.getTime()/1000)*1000;
       const end=Math.floor(upper[field]._lessThan.getTime()/1000)*1000;
-      const selected=records.filter(message=>message[field]().getTime()>=start&&message[field]().getTime()<end);
+      const selected=records.filter(message=>alwaysReturned.has(String(message.id()))||(message[field]()&&message[field]().getTime()>=start&&message[field]().getTime()<end));
       return Object.assign(()=>selected,{id:()=>selected.map(message=>message.id())});
     },
     byId:id=>()=>record(id,hydratedDates[id])
@@ -216,6 +216,18 @@ test('whole-second Mail predicates preserve exact fractional range before known 
   assert.equal(result.messages.length,2);assert.equal(result.complete,true);assert.equal(f.queries(),1);
   const direct=reader().runBatch(datePrecisionFixture(boundaryDates).mail,fractionalRequest);
   assert.deepEqual(Array.from(direct.messageIDs),[2,3,4]);
+});
+test('a message Mail returns outside the range at a clock change is dropped, not a failed window',()=>{
+  // 25 October 2026, Europe/London: the window ends 00:21:50.790Z (01:21 BST); Mail also returned
+  // a message from 01:18 GMT, the repeated hour, because its predicate compares local clock times.
+  const dates={1:'2026-10-23T04:53:33Z',2:'2026-10-24T22:10:00Z',3:'2026-10-25T01:18:11Z'};
+  const window={...batchRequest,start:Date.parse('2026-10-23T00:21:50.790Z')/1000,end:Date.parse('2026-10-25T00:21:50.790Z')/1000};
+  const f=datePrecisionFixture(dates,dates,new Set(['3']));
+  const result=reader().runBatch(f.mail,window);
+  assert.deepEqual(Array.from(result.messageIDs),[1,2]);
+  assert.equal(result.messages.length,2);assert.equal(result.complete,true);assert.equal(f.queries(),1);
+  const missing=datePrecisionFixture({...dates,2:undefined},{...dates,2:undefined},new Set(['2']));
+  assert.throws(()=>reader().runBatch(missing.mail,window),/changed or moved/,'a message with no date still fails the window');
 });
 test('persisted pages retain exact dates and reject actual moved or unavailable dates without requerying',()=>{
   for(const changedDate of ['2026-10-05T12:00:00Z','2026-10-05T12:00:04Z',undefined]) {

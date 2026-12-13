@@ -264,7 +264,12 @@ function runBatch(mail, input) {
         if (exactDateFilter) {
             const dates = values(dateField).map(dateISO);
             const checkedIDs = values('id').map(Number);
-            if (dates.length !== ids.length || checkedIDs.length !== ids.length || checkedIDs.some((id,index) => id !== ids[index]) || dates.some(date => !date || new Date(date) < queryStart || new Date(date) >= queryEnd)) throw new Error('Mailbox dates changed or moved; retry this date window');
+            // Mail's date predicate compares local clock times, so in the repeated hour after the
+            // clocks go back it can return a message up to an hour outside the range (13 December:
+            // one account's arrival check failed on 25 October 01:18 GMT for seven weeks). The exact
+            // filter below drops such a message. Day windows start at local midnight, outside that
+            // hour, so they still collect anything Mail leaves out of a window ending inside it.
+            if (dates.length !== ids.length || checkedIDs.length !== ids.length || checkedIDs.some((id,index) => id !== ids[index]) || dates.some(date => !date)) throw new Error('Mailbox dates changed or moved; retry this date window');
             const exactMatches = dates.map(date => new Date(date) >= start && new Date(date) < end);
             resolved = resolved.filter((message,index) => exactMatches[index]);
             ids = ids.filter((id,index) => exactMatches[index]);
