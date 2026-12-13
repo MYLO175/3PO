@@ -34,6 +34,12 @@ import SwiftData
         guard capturedRunID == runID else {throw ActionFailure.message("The captured heartbeat run has ended; no new call was claimed.")}
         try claimCall(registration)
     }
+    /// Runs one child stage with its own claim as `PAInferenceAllowance.claim` (13 December), so a
+    /// provider request the child didn't send itself (the Claude API's one schema correction) is
+    /// charged to the same whole-run allowance first. Child tasks started inside inherit it.
+    private func charged(_ child:(HeartbeatChildRequest) async throws->HeartbeatChildResult,_ request:HeartbeatChildRequest) async throws->HeartbeatChildResult {
+        try await PAInferenceAllowance.$claim.withValue({try request.claim()}) {try await child(request)}
+    }
     private var capturedRegistration:String?
     private var capturedDay:String?
     private var capturedControls:UUID?
@@ -319,7 +325,7 @@ import SwiftData
                 status="Reviewing your enabled context…"
                 try step("feedback","running")
                 try requireOwned()
-                let feedback=try await runtime.feedback(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
+                let feedback=try await charged(runtime.feedback,.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
                 try requireOwned()
                 if let error=feedback.failure {
                     stageFailures.append("Feedback: "+String(error.prefix(400)))
@@ -330,7 +336,7 @@ import SwiftData
                 // Learning keeps the configured interval; arrival and brief runs skip it.
                 try step("learning",full ? "running" : "skipped")
                 try requireOwned()
-                let learning:HeartbeatChildResult = !full ? .init(skipped:true) : try await runtime.learning(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
+                let learning:HeartbeatChildResult = !full ? .init(skipped:true) : try await charged(runtime.learning,.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
                 try requireOwned()
                 if let error=learning.failure {
                     stageFailures.append("Memory: "+String(error.prefix(400)))
@@ -341,7 +347,7 @@ import SwiftData
                 // Existing classifier is serial, selective and preserves its
                 // original monitoring start/decisions; this is not a new backlog.
                 try requireOwned()
-                let email=try await runtime.email(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
+                let email=try await charged(runtime.email,.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
                 try Task.checkCancellation()
                 try requireOwned()
                 mailReview=runtime.availableMail(mailReview)
@@ -360,7 +366,7 @@ import SwiftData
                 let mailFingerprints=runtime.mailFingerprints(mailReview)
                 try step("suggestions",!runtime.environment().proposalsEnabled ? "skipped" : nativeReady ? "running" : "waiting")
                 try requireOwned()
-                let suggestions=nativeReady ? try await runtime.suggestions(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()})) : .init()
+                let suggestions=nativeReady ? try await charged(runtime.suggestions,.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()})) : .init()
                 if nativeReady,suggestions.nativeUnavailable {nativeReady=false}
                 try requireOwned()
                 if nativeReady,runtime.environment().proposalsEnabled,let error=suggestions.failure {
@@ -376,7 +382,7 @@ import SwiftData
                     status="Checking today’s brief…"
                     try step("brief","running")
                     try requireOwned()
-                    let brief=try await runtime.brief(.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
+                    let brief=try await charged(runtime.brief,.init(registration:registration,manual:manual,runID:runID,mailReview:mailReview,whatsappReady:whatsappReady,claim:{try self.claimCall(registration,runID:runID)},validate:{try requireOwned()}))
                     try requireOwned()
                     guard runtime.activity(registration,runID).briefUpdated else {throw ActionFailure.message(brief.failure ?? "The brief update is waiting; completed review work is retained.")}
                     mailReview=runtime.availableMail(mailReview)
