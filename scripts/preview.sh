@@ -20,7 +20,9 @@
 # with a matching bundle ID, so the Dock, Command-Tab and Activity Monitor tell
 # copies apart. MISSIONCONTROL_PREVIEW_NAME overrides the name. Debug builds go
 # to /private/tmp/3po-preview/<name> (MISSIONCONTROL_PREVIEW_ROOT overrides), so
-# branches never share a build. The copy records its branch, commit and flags.
+# branches never share a build. The copy records its branch, commit and flags,
+# also as generic AppPreview* keys (AppPreviewOf is 3PO's own bundle ID), so a
+# preview manager can list, close and clean copies together with their settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,6 +31,8 @@ if [[ "${1:-}" == "--list" ]]; then
   for app in /private/tmp/*/"3PO Preview"*.app(N/) /private/tmp/3po-preview/*/"3PO Preview"*.app(N/); do
     found=1
     info="$app/Contents/Info.plist"
+    # macOS clears old files in /private/tmp, which can leave a half-removed copy.
+    [[ -f "$info" ]] || { print -- "${app:t:r} · half removed (old files cleared by macOS)"; print -- "    $app"; continue; }
     name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$info" 2>/dev/null || print -- "${app:t:r}")"
     state="stopped"; [[ "$procs" == *"$app/Contents/MacOS/"* ]] && state="running"
     if branch="$(/usr/libexec/PlistBuddy -c 'Print :MissionControlPreviewBranch' "$info" 2>/dev/null)"; then
@@ -81,6 +85,14 @@ set_key CFBundleDisplayName "$title"
 set_key MissionControlPreviewBranch "${branch:-detached}"
 set_key MissionControlPreviewCommit "$commit"
 set_key MissionControlPreviewFlags "$flag${extra:+ ${extra[*]}}"
+set_key AppPreviewOf "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$product/Contents/Info.plist")"
+set_key AppPreviewName "$name"
+set_key AppPreviewProject "$PWD"
+set_key AppPreviewBranch "${branch:-detached}"
+set_key AppPreviewCommit "$commit"
+set_key AppPreviewArgs "$flag${extra:+ ${extra[*]}}"
+# Only the default build folder holds nothing but this preview, so only it may be removed whole.
+if [[ -z "${MISSIONCONTROL_PREVIEW_ROOT:-}" ]]; then set_key AppPreviewFolder "$root"; fi
 # A snapshot copy is background-only: macOS will not show its windows or bring it
 # forward, whatever the preview's drawing code does. The next ordinary run remakes the copy.
 if (( ${extra[(Ie)--snapshot]} )); then /usr/libexec/PlistBuddy -c "Add :LSBackgroundOnly bool true" "$plist"; fi
