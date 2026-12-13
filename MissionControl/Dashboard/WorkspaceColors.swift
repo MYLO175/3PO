@@ -202,7 +202,8 @@ struct WorkspaceColorEditor: View {
 #if DEBUG
 /// Uses a fresh defaults suite and the existing source-free review preview startup.
 struct WorkspaceThemePreview:View {
-    @State private var suite="threepo-theme-preview-"+UUID().uuidString
+    // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences.
+    @State private var suite=FileManager.default.temporaryDirectory.appendingPathComponent("threepo-theme-preview-"+UUID().uuidString).path
     @State private var showing=false
     var body:some View {
         VStack(spacing:16) {
