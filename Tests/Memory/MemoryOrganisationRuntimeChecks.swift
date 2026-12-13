@@ -34,7 +34,8 @@ import SwiftData
         let cases=["unrelated addition","unrelated edit","other account addition","no-op controls","no-op service controls","service disabled","supplied edit","supplied forget","supplied retirement","supplied pin","memory disabled","learning disabled","memory off and on","learning off and on","model changed","draft opened","unrelated topic added","unrelated native edit","account changed","owner ended","foreground started","Stop"]
         for lane in ["organisation","maintenance"] {
             for scenario in cases+(lane == "maintenance" ? ["proposal dismissed","proposal Undo","other account toggle"] : []) {
-                let label=lane+": "+scenario,suite="3PO.memory-organisation-check."+UUID().uuidString
+                // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+                let label=lane+": "+scenario,suite=FileManager.default.temporaryDirectory.appendingPathComponent("3PO.memory-organisation-check."+UUID().uuidString).path
                 let settings=UserDefaults(suiteName:suite)!
                 defer {settings.removePersistentDomain(forName:suite)}
                 let container=try ModelContainer(for:CachedDashboard.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
@@ -130,7 +131,7 @@ import SwiftData
             }
         }
         do {
-            let suite="3PO.memory-organisation-cas."+UUID().uuidString,settings=UserDefaults(suiteName:suite)!
+            let suite=FileManager.default.temporaryDirectory.appendingPathComponent("3PO.memory-organisation-cas."+UUID().uuidString).path,settings=UserDefaults(suiteName:suite)!
             defer {settings.removePersistentDomain(forName:suite)}
             let container=try ModelContainer(for:CachedDashboard.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
             let inference=OrganisationInference(),memory=PAMemoryStore(container:container,settings:settings),budget=LearningBudget(container:container)

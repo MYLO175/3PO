@@ -73,7 +73,8 @@ struct AssistantActionProposal: Codable {
     @MainActor static func main() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-service-" + UUID().uuidString)
         let file = directory.appendingPathComponent("connection.json")
-        let preferences = "mcp-fixture-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let preferences = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-fixture-" + UUID().uuidString).path
         let defaults = UserDefaults(suiteName: preferences)!
         defer { defaults.removePersistentDomain(forName: preferences); try? FileManager.default.removeItem(at: directory) }
         let container = try ModelContainer(for: CachedDashboard.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

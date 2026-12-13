@@ -2,7 +2,8 @@ import Foundation
 import SwiftData
 @main struct Checks {
     @MainActor static func main() throws {
-        let controlSuite="fictional-memory-controls-"+UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let controlSuite=FileManager.default.temporaryDirectory.appendingPathComponent("fictional-memory-controls-"+UUID().uuidString).path
         let controlSettings=UserDefaults(suiteName:controlSuite)!
         defer {controlSettings.removePersistentDomain(forName:controlSuite)}
         let controls=PAMemoryStore(container:nil,settings:controlSettings),initialControls=controls.controlsRevision

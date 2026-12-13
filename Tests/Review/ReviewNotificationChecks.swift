@@ -131,7 +131,8 @@ import Foundation
         print("PASS chat attention: question/failure/partial/uncertain only in ordinary chat, only when unseen, plain one-line text, exact exchange userInfo and pill-close detection; fictional values only.")
 
         // Settings → Notifications: one switch per kind; an untouched switch follows the one that covered it before.
-        let suite = "missioncontrol-notification-checks-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("missioncontrol-notification-checks-" + UUID().uuidString).path
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         precondition(NotificationKind.allCases.allSatisfy { NotificationPreferences.enabled($0, defaults: defaults) }, "Everything is on until turned off")

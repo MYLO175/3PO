@@ -9,7 +9,9 @@ import CoreGraphics
 
     static func main() {
         // Shortcuts: Option-Shift-Space by default (Option-Space belongs to ChatGPT and Claude).
-        let defaults = UserDefaults(suiteName: "3PO.checks.quick-ask")!
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3PO.checks.quick-ask").path
+        let defaults = UserDefaults(suiteName: suite)!
         defaults.removeObject(forKey: QuickAskShortcut.key)
         expect(QuickAskShortcut.saved(defaults) == .optionShiftSpace, "default shortcut")
         defaults.set("nonsense", forKey: QuickAskShortcut.key)
@@ -18,7 +20,7 @@ import CoreGraphics
         expect(QuickAskShortcut.saved(defaults) == .off && QuickAskShortcut.off.carbonModifiers == nil, "off registers nothing")
         expect(QuickAskShortcut.allCases.filter { $0 != .off }.allSatisfy { ($0.carbonModifiers ?? 0) != 0 }, "every shortcut has a modifier")
         expect(Set(QuickAskShortcut.allCases.compactMap(\.carbonModifiers)).count == QuickAskShortcut.allCases.count - 1, "shortcuts differ")
-        defaults.removePersistentDomain(forName: "3PO.checks.quick-ask")
+        defaults.removePersistentDomain(forName: suite)
 
         // Which messages show: only those written since the pill opened.
         let opened = Date(timeIntervalSince1970: 1_000_000)

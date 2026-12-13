@@ -54,7 +54,8 @@ import SwiftData
     @MainActor static func main() async throws {
         var count = 0
         func check(_ value: Bool, _ message: String) { precondition(value, message); count += 1 }
-        let suite = "3PO.learning-fixture." + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3PO.learning-fixture." + UUID().uuidString).path
         let settings = UserDefaults(suiteName:suite)!
         defer { settings.removePersistentDomain(forName:suite) }
         let preferencesBeforeConstruction = NSDictionary(dictionary:settings.persistentDomain(forName:suite) ?? [:])
@@ -316,7 +317,7 @@ import SwiftData
     }
     @MainActor private static func pausedConsolidationChecks(check:(Bool,String)->Void) async throws {
         let isolated = try ModelContainer(for:CachedDashboard.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
-        let suite = "3PO.paused-consolidation." + UUID().uuidString
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3PO.paused-consolidation." + UUID().uuidString).path
         let settings = UserDefaults(suiteName:suite)!
         defer { settings.removePersistentDomain(forName:suite) }
         let provider = FictionalInference(), memory = PAMemoryStore(container:isolated,settings:settings)
@@ -356,7 +357,7 @@ import SwiftData
 
     @MainActor private static func consolidationChecks(check:(Bool,String)->Void) async throws {
         let isolated = try ModelContainer(for:CachedDashboard.self, configurations:ModelConfiguration(isStoredInMemoryOnly:true))
-        let suite = "3PO.consolidation." + UUID().uuidString
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3PO.consolidation." + UUID().uuidString).path
         let settings = UserDefaults(suiteName:suite)!
         defer { settings.removePersistentDomain(forName:suite) }
         let provider = FictionalInference(), memory = PAMemoryStore(container:isolated, settings:settings)
@@ -439,7 +440,7 @@ import SwiftData
         let successes:Set<String>=["unrelated save","unrelated Forget","questions disabled","model changed","draft opened","unrelated native edit"]
         let scenarios=["unrelated save","unrelated Forget","questions disabled","model changed","draft opened","unrelated native edit","supplied changed","supplied forgotten","history changed","batch suppressed","memory off/on","learning off/on","context off/on","Stop","external writer"]
         for scenario in scenarios {
-            let suite="3PO.conversation-context-fixture."+UUID().uuidString,settings=UserDefaults(suiteName:suite)!
+            let suite=FileManager.default.temporaryDirectory.appendingPathComponent("3PO.conversation-context-fixture."+UUID().uuidString).path,settings=UserDefaults(suiteName:suite)!
             defer {settings.removePersistentDomain(forName:suite)}
             let container=try ModelContainer(for:CachedDashboard.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))
             let p=FictionalInference(),m=PAMemoryStore(container:container,settings:settings),w=FictionalWhatsApp(),budget=LearningBudget(container:container)
@@ -508,7 +509,7 @@ import SwiftData
         let cases=["unrelated save","unrelated forget","selected organisation","held unrelated save","selected changed","selected forgotten","candidate changed","candidate forgotten","candidate corrected","candidate pinned","held selected changed","controls off/on","source changed","model changed","draft opened","other-kind enabled","other-kind disabled","active-kind disabled","unrelated native edit","Stop"]
         for lane in ["native","whatsapp"] {
             for scenario in cases {
-                let suite="3PO.source-dependency-fixture."+UUID().uuidString
+                let suite=FileManager.default.temporaryDirectory.appendingPathComponent("3PO.source-dependency-fixture."+UUID().uuidString).path
                 let settings=UserDefaults(suiteName:suite)!
                 // The fixture owns a separate defaults suite; no app preferences are used.
                 defer {settings.removePersistentDomain(forName:suite)}

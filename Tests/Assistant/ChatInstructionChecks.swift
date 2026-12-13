@@ -48,7 +48,8 @@ import SwiftData
         var count = 0
         func check(_ value: Bool, _ message: String) { precondition(value, message); count += 1 }
         func refused(_ body: () throws -> AssistantLearnedRule) -> Bool { (try? body()) == nil }
-        let suite = "3PO.chat-instructions." + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3PO.chat-instructions." + UUID().uuidString).path
         let settings = UserDefaults(suiteName: suite)!
         defer { settings.removePersistentDomain(forName: suite) }
         let container = try ModelContainer(for: CachedDashboard.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -182,7 +183,7 @@ import SwiftData
 
     @MainActor private static func learningChecks(check: (Bool, String) -> Void) async throws {
         let container = try ModelContainer(for: CachedDashboard.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let suite = "3PO.chat-instructions-learning." + UUID().uuidString
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3PO.chat-instructions-learning." + UUID().uuidString).path
         let settings = UserDefaults(suiteName: suite)!
         defer { settings.removePersistentDomain(forName: suite) }
         let provider = FictionalInference(), memory = PAMemoryStore(container: container, settings: settings)
