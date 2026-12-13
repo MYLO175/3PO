@@ -1,4 +1,4 @@
-import makeWASocket, { initAuthCreds, BufferJSON, DisconnectReason, proto } from '@whiskeysockets/baileys';
+import makeWASocket, { initAuthCreds, BufferJSON, DisconnectReason, proto, fetchLatestWaWebVersion } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { createInterface } from 'node:readline';
@@ -11,6 +11,20 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 const emit = value => process.stdout.write(JSON.stringify(value)+'\n');
 let socket, directory, secret, state, stopping=false, retry=0, timer, connectionGeneration=0, cache, names;
+// WhatsApp refuses web-client revisions it has retired with 405 "Connection Failure"; it refused
+// rc14's built-in revision by December 2026. Ask WhatsApp Web for the current revision (an
+// anonymous request for its public service worker, no account data), reuse the answer for an
+// hour, and fall back to the last revision known to work.
+const KNOWN_WEB_VERSION=[2,3000,1058840666];
+let webVersion, webVersionAt=0;
+async function clientVersion() {
+  if(webVersion&&Date.now()-webVersionAt<3600000)return webVersion;
+  try {
+    const latest=await fetchLatestWaWebVersion({signal:AbortSignal.timeout(5000)});
+    if(latest?.isLatest&&Array.isArray(latest.version)&&latest.version.length===3&&latest.version.every(Number.isSafeInteger)){webVersion=latest.version;webVersionAt=Date.now();return webVersion;}
+  } catch { /* Offline or blocked: use the known revision. */ }
+  return webVersion??KNOWN_WEB_VERSION;
+}
 function read(name,fallback) {
   const path=join(directory,name); if(!existsSync(path)) return fallback;
   return JSON.parse(open(readFileSync(path),secret),BufferJSON.reviver);
@@ -60,11 +74,13 @@ async function connect() {
   clearTimeout(timer);
   socket?.end(undefined);
   const isCurrent=()=>generation===connectionGeneration&&!stopping;
+  const version=await clientVersion();
+  if(!isCurrent())return;
   // Baileys mutates the credential object internally. Do not let an old socket
   // retain the object owned by its replacement.
   const creds=JSON.parse(JSON.stringify(state.creds,BufferJSON.replacer),BufferJSON.reviver);
   state.creds=creds;
-  const current=makeWASocket({auth:{creds,keys:{get:async(type,ids)=>isCurrent()?Object.fromEntries(ids.filter(id=>state.keys[type]?.[id]!=null).map(id=>[id,type==='app-state-sync-key'?proto.Message.AppStateSyncKeyData.fromObject(state.keys[type][id]):state.keys[type][id]])):{},set:async(data)=>{if(!isCurrent())return;for(const [type,values] of Object.entries(data)){state.keys[type]??={};for(const [id,value]of Object.entries(values)){if(value==null)delete state.keys[type][id];else state.keys[type][id]=value;}}save('auth.enc',{creds:state.creds,keys:state.keys});if(data['lid-mapping']) { names.keys(data['lid-mapping']);save('names.enc',names.snapshot());emitChats(); }}}},logger:pino({level:'silent'}),markOnlineOnConnect:false,syncFullHistory:false,browser:['Mission Control','Desktop','0.1.0']});
+  const current=makeWASocket({auth:{creds,keys:{get:async(type,ids)=>isCurrent()?Object.fromEntries(ids.filter(id=>state.keys[type]?.[id]!=null).map(id=>[id,type==='app-state-sync-key'?proto.Message.AppStateSyncKeyData.fromObject(state.keys[type][id]):state.keys[type][id]])):{},set:async(data)=>{if(!isCurrent())return;for(const [type,values] of Object.entries(data)){state.keys[type]??={};for(const [id,value]of Object.entries(values)){if(value==null)delete state.keys[type][id];else state.keys[type][id]=value;}}save('auth.enc',{creds:state.creds,keys:state.keys});if(data['lid-mapping']) { names.keys(data['lid-mapping']);save('names.enc',names.snapshot());emitChats(); }}}},logger:pino({level:'silent'}),markOnlineOnConnect:false,syncFullHistory:false,browser:['Mission Control','Desktop','0.1.0'],version});
   socket=current;
   const on=(event,handler)=>current.ev.on(event,(...args)=>{if(generation===connectionGeneration&&!stopping)return handler(...args);});
   on('creds.update',()=>save('auth.enc',{creds:state.creds,keys:state.keys}));
@@ -96,10 +112,10 @@ async function connect() {
         finally{clearTimeout(timeout);}
       }
     }
-    if(update.connection==='close'&&!stopping){const code=update.lastDisconnect?.error?.output?.statusCode;if(code===DisconnectReason.loggedOut){emit({type:'status',status:'Session revoked. Disconnect, then link again.',connected:false,revoked:true});}else if(retry++<3){emit({type:'status',status:'Reconnecting…',connected:false});clearTimeout(timer);timer=setTimeout(()=>{if(isCurrent())connect().catch(fail);},2000*retry);}else emit({type:'status',status:'Connection stopped after three retries. Reconnect manually.',connected:false});}
+    if(update.connection==='close'&&!stopping){const code=update.lastDisconnect?.error?.output?.statusCode;if(code===DisconnectReason.loggedOut){emit({type:'status',status:'Session revoked. Disconnect, then link again.',connected:false,revoked:true});}else if(code===405&&retry>=3){emit({type:'status',status:'WhatsApp refused this connector’s version. Update 3PO, then reconnect.',connected:false});}else if(retry++<3){if(code===405)webVersion=undefined;emit({type:'status',status:'Reconnecting…',connected:false});clearTimeout(timer);timer=setTimeout(()=>{if(isCurrent())connect().catch(fail);},2000*retry);}else emit({type:'status',status:'Connection stopped after three retries. Reconnect manually.',connected:false});}
   });
 }
 const fail=()=>emit({type:'status',status:'WhatsApp connection failed. Reconnect or relink the device.',connected:false});
 process.on('uncaughtException',fail);process.on('unhandledRejection',fail);
-createInterface({input:process.stdin}).on('line',async line=>{try{const command=JSON.parse(line);if(command.action==='start'&&!socket){assertReadOnlyDependency();directory=command.directory;secret=Buffer.from(command.key,'base64');if(secret.length!==32)throw Error();mkdirSync(directory,{recursive:true,mode:0o700});const auth=read('auth.enc',{creds:initAuthCreds(),keys:{}});state={...auth,messages:read('messages.enc',{}),chats:read('chats.enc',{})};names=new ChatNames(read('names.enc',{}),state.chats);names.keys(state.keys['lid-mapping']);cache=new ReceivedTextCache(state.messages,read('revisions.enc',{}));ingest([]);await connect();}else if(command.action==='snapshot'&&socket){emit({snapshotID:command.requestID,messages:Object.values(state.messages),chats:names.list(state.chats,state.messages),coverage:'Currently received linked-device text; partial history, not a full server sync.'});}else if(command.action==='refresh-names'&&socket){void refreshNames(socket,connectionGeneration);}else if(command.action==='stop'){stopping=true;clearTimeout(timer);socket?.end(undefined);process.exit(0);}}catch{fail();}});
+createInterface({input:process.stdin}).on('line',async line=>{try{const command=JSON.parse(line);if(command.action==='start'&&!state){assertReadOnlyDependency();directory=command.directory;secret=Buffer.from(command.key,'base64');if(secret.length!==32)throw Error();mkdirSync(directory,{recursive:true,mode:0o700});const auth=read('auth.enc',{creds:initAuthCreds(),keys:{}});state={...auth,messages:read('messages.enc',{}),chats:read('chats.enc',{})};names=new ChatNames(read('names.enc',{}),state.chats);names.keys(state.keys['lid-mapping']);cache=new ReceivedTextCache(state.messages,read('revisions.enc',{}));ingest([]);await connect();}else if(command.action==='snapshot'&&socket){emit({snapshotID:command.requestID,messages:Object.values(state.messages),chats:names.list(state.chats,state.messages),coverage:'Currently received linked-device text; partial history, not a full server sync.'});}else if(command.action==='refresh-names'&&socket){void refreshNames(socket,connectionGeneration);}else if(command.action==='stop'){stopping=true;clearTimeout(timer);socket?.end(undefined);process.exit(0);}}catch{fail();}});
 process.stdin.on('end',()=>{stopping=true;clearTimeout(timer);socket?.end(undefined);process.exit(0);});
