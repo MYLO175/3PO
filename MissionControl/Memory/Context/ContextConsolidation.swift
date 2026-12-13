@@ -6,6 +6,10 @@ import Observation
     private(set) var ownedHeartbeatRunID: String?
     private(set) var error: String?
     private(set) var status = "Context pages update during a heartbeat when relevant information changes."
+    /// Pages whose last result was rejected wait a day so they cannot be first in every batch
+    /// (13 December). Kept for this launch only; a relaunch simply tries them again.
+    private var deferredUntil: [String: Date] = [:]
+    static let rejectedPageDelay: TimeInterval = 24 * 3600
 
     private func mayOfferQuestion(_ model: DashboardModel, registration: String, now: Date = .now) -> Bool {
         guard model.memoryLearning.questionsEnabled, model.contextQuestions.canSave,
@@ -26,7 +30,7 @@ import Observation
         var result: [ContextPageTarget] = []
         func append(kind: ContextPage.Kind, key: String, title: String, candidates: [ContextKnowledgeRecord],
                     anchorKeys: [String] = [], projectID: UUID? = nil, mayAskPurpose: Bool = false,
-                    structuralReferences: [ContextPageReference] = []) {
+                    structuralReferences: [ContextPageReference] = [], coverage: String? = nil) {
             let id = ContextPage.stableID(registration: registration, kind: kind, key: key)
             let identity = model.contextPages.identityStatus(id: id, registration: registration)
             guard identity == .missing || identity == .available else { return }
@@ -35,7 +39,7 @@ import Observation
                   let target = ContextConsolidationSelection.target(registration: registration, kind: kind, key: key,
                     title: title, candidates: candidates, previous: old, anchorKeys: anchorKeys,
                     projectID: projectID, mayAskPurpose: mayAskPurpose, eligibleReferences: eligibleReferences,
-                    structuralReferences: structuralReferences) else { return }
+                    structuralReferences: structuralReferences, coverage: coverage) else { return }
             result.append(target)
         }
         let humanOverviewIDs = Set(model.contextPages.pages(registration: registration).filter { $0.owner == .human && $0.kind == .overview }.map(\.id))
@@ -95,8 +99,11 @@ import Observation
                 projectID: item.id, mayAskPurpose: mayOfferQuestion(model, registration: registration) && purposes.isEmpty && meaningfulProject,
                 structuralReferences: structuralReferences)
         }
-        let updates = records.filter { $0.reference.kind != "projectIdentity" }
-        append(kind: .topic, key: "recent", title: "Recent context and recorded changes", candidates: updates)
+        // Recent means recent: only records inside the chosen window feed this page.
+        let window = RecentContextWindow.current, now = Date.now
+        let updates = records.filter { $0.reference.kind != "projectIdentity" && RecentContextWindow.includes($0, days: window, now: now) }
+        append(kind: .topic, key: "recent", title: "Recent context and recorded changes", candidates: updates,
+               coverage: RecentContextWindow.coverage(days: window))
         let dirty = result.filter { target in
             let current = model.contextPages.page(id: target.id, registration: registration)
             return current == nil || target.hasPendingChanges || !ContextKnowledgeRules.current(current!.references, records: records)
@@ -117,7 +124,14 @@ import Observation
             return .init(detail: "Context-page maintenance is waiting for idle permitted memory.", skipped: true)
         }
         let registration = request.registration
-        let all = targets(model, registration: registration, eligibleReferences: eligibleReferences).filter { targetIDs?.contains($0.id) ?? true }
+        let now = Date.now
+        deferredUntil = deferredUntil.filter { $0.value > now }
+        let eligible = targets(model, registration: registration, eligibleReferences: eligibleReferences).filter { targetIDs?.contains($0.id) ?? true }
+        let all = eligible.filter { deferredUntil[$0.id] == nil }
+        if all.isEmpty && !eligible.isEmpty {
+            status = "\(eligible.count) context page update\(eligible.count == 1 ? " is" : "s are") waiting a day after a rejected result."
+            return .init(detail: status, skipped: true)
+        }
         let capturedRecords = model.contextKnowledge(registration: registration, includeTopics: false, purpose: .maintenance)
         let checkpoint = model.contextPages.checkpoint(registration: registration)
         guard !all.isEmpty else {
@@ -129,7 +143,7 @@ import Observation
             status = "Context pages are current; no AI update was needed."
             return .init(detail: status, skipped: true)
         }
-        let now = Date.now, timezone = TimeZone.current.identifier
+        let timezone = TimeZone.current.identifier
         let selected = ContextConsolidationSelection.batch(all, now: now, timezone: timezone)
         guard !selected.isEmpty else { return .init(failure: "A context page exceeded its bounded input; its changes remain pending.", detail: "Context input remains pending.", skipped: false) }
         let tools = ContextConsolidationRules.tools(selected)
@@ -157,13 +171,24 @@ import Observation
             let dependencies = selected.flatMap { $0.references + $0.structuralReferences }
             let current = model.contextKnowledge(registration: registration, includeTopics: false, retainingReferences: Dictionary(dependencies.map { ($0.contextKey, $0.revision) }, uniquingKeysWith: { first, _ in first }), purpose: .maintenance)
             guard selected.allSatisfy({ ContextKnowledgeRules.current($0.references + $0.structuralReferences, records: current) }) else { throw ContextPageFailure.invalid("changed supporting records") }
-            let decoded = try ContextConsolidationRules.decode(text, targets: selected)
+            let result = try ContextConsolidationRules.decodeEach(text, targets: selected)
+            let decoded = result.pages
+            for rejected in result.rejected { deferredUntil[rejected.id] = now.addingTimeInterval(Self.rejectedPageDelay) }
+            let rejection = result.rejected.isEmpty ? nil : result.rejected.map(\.message).joined(separator: " ") +
+                (result.rejected.count == 1 ? " Its inputs stay pending and it is tried again tomorrow." : " Their inputs stay pending and they are tried again tomorrow.")
+            guard !decoded.isEmpty else {
+                status = "Context-page update did not finish. Saved pages and pending changes are retained."
+                self.error = rejection
+                return .init(failure: rejection, detail: status, skipped: false)
+            }
+            let savedIDs = Set(decoded.map(\.0.id))
             // Never acknowledge unprocessed targets or changes that arrived while this call yielded.
             let currentByKey = Dictionary(current.map { ($0.reference.contextKey, $0.reference) }, uniquingKeysWith: { first, _ in first })
             var acknowledged = Dictionary((checkpoint?.references ?? []).filter { currentByKey[$0.contextKey]?.revision == $0.revision }.map { ($0.contextKey, $0) }, uniquingKeysWith: { first, _ in first })
-            for reference in selected.flatMap(\.references) { acknowledged[reference.contextKey] = reference }
+            // Only saved pages acknowledge their inputs; a rejected page's stay pending.
+            for reference in selected.filter({ savedIDs.contains($0.id) }).flatMap(\.references) { acknowledged[reference.contextKey] = reference }
             let newCheckpoint = ContextPageCheckpoint(registration: registration, references: Array(acknowledged.values))
-            let saved = try model.contextPages.saveBatch(decoded.map { $0.0 }, expectedRevisions: expected, checkpoint: newCheckpoint,
+            let saved = try model.contextPages.saveBatch(decoded.map { $0.0 }, expectedRevisions: expected.filter { savedIDs.contains($0.key) }, checkpoint: newCheckpoint,
                 expectedCheckpointRevision: checkpoint?.revision)
             var offered = false
             for (page, question) in decoded where !offered {
@@ -179,6 +204,8 @@ import Observation
             let pending = remaining.reduce(0) { $0 + $1.pendingReferences.count + $1.remainingPendingCount }
             status = "Updated \(saved.count) context page\(saved.count == 1 ? "" : "s")" +
                 (remaining.isEmpty ? "." : "; \(remaining.count) page updates and \(pending) current inputs remain pending.")
+            for id in savedIDs { deferredUntil[id] = nil }
+            if let rejection { self.error = rejection; return .init(failure: rejection, detail: status, skipped: false) }
             return .init(detail: status, skipped: false)
         } catch {
             self.error = error.localizedDescription

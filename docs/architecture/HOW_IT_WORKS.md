@@ -1,5 +1,11 @@
 # How 3PO works: detailed reference
 
+## 13 December: context pages stay current summaries
+
+- **Recent covers a chosen span.** The Recent context page only uses things from the last 1 week, 2 weeks (the default), 30 days or 90 days. Choose it on the Recent page in Settings → Memory → What 3PO knows ("Covers the last"). Older things stay on their own topic and project pages. A change takes effect when the page next updates. Topic and project pages are lasting summaries of their subject and have no time window. Before, Recent kept every source it had ever cited, so it filled the 32-source limit and every later update was rejected.
+- **Pages stay short.** When updating a page, the AI is asked to drop minor details and points the records show are finished, superseded or out of date, to use one good source per point, and, when more than 32 sources are relevant, to keep the most important and current ones. It never assumes something is finished just because time has passed.
+- **One bad page no longer blocks the rest.** Pages are updated up to four at a time. A page that breaks its own limits is now rejected on its own, with heartbeat history saying which limit (for example "cited 41 sources; at most 32 are allowed"). The other pages in the batch are saved; the rejected page keeps its new information waiting and is tried again the next day instead of heading every batch.
+
 ## 10 December: shorter Review cards, an item page with reply options, and a Notifications page
 
 - **Review cards.** A card shows its title, source line and up to two lines of explanation, with **Open** and **Dismiss**. View email, the emails inside an item, background context and source evidence are on the card's right-click menu. Below about 520 points wide (a third of the dashboard) the source line shows only the sender's name and the date; a widget two columns wide or two rows tall still shows the title-only glance.
@@ -78,13 +84,13 @@ The provider switch has a third choice, **Claude API**. It runs the same Claude 
 
 The key is checked for shape, saved in the macOS Keychain, sent only in the `x-api-key` header to that one host and never shown again, logged or written to preferences. **Remove key…** deletes it from the Mac; it stays valid in the Console until you delete it there. Organisation admin keys are refused. One source-free **Check access** request proves the key and the chosen model work before any other request is allowed.
 
-Each round is one streamed Messages request. 3PO keeps its own tool loop: tools are offered to the model, the round ends at the completed tool request, and 3PO runs it through the same guarded tool session, checks and receipts as the other providers. Reasoning level is sent as the API's effort setting. Single-result jobs offer their one tool and require it in the instructions, because current Claude models refuse a forced tool choice; a reply without that call is not accepted. Requests are never retried automatically, and a different model is never substituted when Claude declines.
+Each round is one streamed Messages request. 3PO keeps its own tool loop: tools are offered to the model, the round ends at the completed tool request, and 3PO runs it through the same guarded tool session, checks and receipts as the other providers. Reasoning level is sent as the API's effort setting. Single-result jobs offer their one tool and require it in the instructions, because current Claude models refuse a forced tool choice; a reply without that call is not accepted. The API does not enforce the limits in that tool's schema (how many items, how long a text, which values are allowed), which Claude Code's structured-output mode does, so 3PO checks the returned result against them. A result that breaks one gets exactly one correction request showing Claude its call and each problem. There is never a third request: the job's own checks judge the corrected result, so a context-page batch still saves its good pages and rejects only a page that still breaks its limits, naming the limit. Inside a heartbeat that correction counts as one more call against the daily heartbeat limit and is skipped when none are left. Failed requests are otherwise never retried automatically, and a different model is never substituted when Claude declines.
 
 To keep costs down, the tool list and system prompt are marked for prompt caching on every request, and the conversation so far is marked only during a tool round, where the next round reuses it. One-off jobs such as an email check do not pay to cache text that is never read again.
 
 When the credits run out, Anthropic rejects the request, 3PO pauses new AI requests and says so; nothing is charged unless you have bought credits or turned on auto-reload in the Console. Check access resumes work once credits refill, or you can switch provider. Settings → Usage shows an estimated cost for recorded calls from their reported tokens at Anthropic's prices published on 3 November 2026; the Console has the exact figure and the remaining balance.
 
-Built and checked with fictional data only (suite `claude-api`: request shape, stream parsing, error categories, pricing and routing). The connection itself has not yet been run against Anthropic's API.
+Built and checked with fictional data only (suite `claude-api`: request shape, stream parsing, error categories, pricing, routing, and the result-schema check and its one correction). The connection itself has not yet been run against Anthropic's API.
 
 ## 23 October: one Review guide
 

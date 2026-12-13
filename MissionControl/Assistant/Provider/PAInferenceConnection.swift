@@ -8,6 +8,14 @@ enum PAInferenceLane: Sendable {
     @TaskLocal static var current: PAInferenceLane = .background
 }
 
+/// A heartbeat charges each provider request to its daily call allowance before sending it.
+/// A provider that sends a second request of its own for one job (the Claude API's single
+/// typed-result correction, 13 December) calls this first and skips that request if it throws.
+/// Heartbeat children run with it set to their run's claim; elsewhere it is nil and nothing is claimed.
+enum PAInferenceAllowance {
+    @TaskLocal static var claim: (@MainActor () throws -> Void)?
+}
+
 /// Which of a provider's two lanes are taken. Account work and access checks claim
 /// both (`nil`), so they still exclude every request.
 struct PAInferenceLaneState: Equatable {

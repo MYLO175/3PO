@@ -9,8 +9,13 @@ struct ContextPagesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var expandedSections = Set(ContextSidebarSection.allCases)
+    @AppStorage(RecentContextWindow.defaultsKey) private var recentWindowDays = RecentContextWindow.defaultDays
     @State private var expandedProjects = Set<UUID>()
     @State private var selection: ContextPageDestination?
+#if DEBUG
+    /// Fictional previews may open on one page, as a `pageID` would (13 December: "area:recent").
+    @MainActor static var previewOpensPageID: String?
+#endif
     @State private var editor: ContextPageEditRequest?
     @State private var history: ContextPageHistoryRequest?
     @State private var instructions: ContextPageInstructionRequest?
@@ -26,6 +31,9 @@ struct ContextPagesView: View {
     init(model: DashboardModel, registration: String? = nil, projectID: UUID? = nil, feature: ContextFeature? = nil, pageID: String? = nil, inSettings: Bool = false) {
         self.model = model
         self.inSettings = inSettings
+#if DEBUG
+        let pageID = pageID ?? Self.previewOpensPageID
+#endif
         let registration = registration ?? model.inference.activeID
         self.registration = registration
         storage = model.container.map(ObjectIdentifier.init)
@@ -255,6 +263,7 @@ struct ContextPagesView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text(ContextTopicRoute.named(key)?.title ?? "Topic context").font(.title2.weight(.semibold))
                 Text("Useful factual context will be maintained when relevant information is available. You can set guidance for this area now.").foregroundStyle(.secondary)
+                if key == "recent" { recentWindowPicker }
                 scopedInstructions(.topic(key), records: records)
             }
         case .overview:
@@ -488,6 +497,16 @@ struct ContextPagesView: View {
             }
         }
     }
+    /// The only page with a time window: Recent covers a chosen span; topic and project pages are lasting summaries.
+    private var recentWindowPicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Covers the last", selection: Binding(get: { RecentContextWindow.days(recentWindowDays) }, set: { recentWindowDays = $0 })) {
+                ForEach(RecentContextWindow.choices, id: \.self) { Text(RecentContextWindow.title($0)).tag($0) }
+            }.fixedSize()
+            Text("Older things stay on their own topic and project pages. Takes effect when this page next updates.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
     private func pageDetail(_ page: ContextPage, records: [ContextKnowledgeRecord]) -> some View {
         let available = ContextPagesAccess.eligible(page, model: model, registration: registration, records: records)
         return VStack(alignment: .leading, spacing: 16) {
@@ -498,6 +517,7 @@ struct ContextPagesView: View {
             }
             Text((page.owner == .human ? "Written by you" : "Maintained by 3PO") + " · Updated " + page.updated.formatted(date: .abbreviated, time: .shortened))
                 .font(.caption).foregroundStyle(.secondary)
+            if page.owner == .generated && page.kind == .topic && page.key == "recent" { recentWindowPicker }
             if available {
                 if !page.synopsis.isEmpty { Text(page.synopsis).font(.callout).foregroundStyle(.secondary) }
                 ContextMarkdownBody(markdown: page.markdown)
