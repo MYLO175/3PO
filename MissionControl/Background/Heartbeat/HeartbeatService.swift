@@ -445,7 +445,8 @@ import SwiftData
     static func evaluateOwnedScheduling() async throws->[String:Any] {
         guard ProcessInfo.processInfo.arguments.contains("--validate-review-inbox"),ProcessInfo.processInfo.arguments.contains("--scheduler-only") else {throw SummaryFailure.invalid}
         let preferences=UserDefaults.standard.dictionaryRepresentation() as NSDictionary
-        let suite="HeartbeatLimitValidation-"+UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite=FileManager.default.temporaryDirectory.appendingPathComponent("HeartbeatLimitValidation-"+UUID().uuidString).path
         let validationSettings=UserDefaults(suiteName:suite)!
         defer {validationSettings.removePersistentDomain(forName:suite)}
         var checks:[String:Bool]=[:]

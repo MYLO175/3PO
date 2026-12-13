@@ -49,8 +49,9 @@ import SwiftData
         for mode in ["chat-dismiss","chat-undo","review-dismiss"] {
             let model=DashboardModel(),provider=ForegroundInteractionInference()
             guard let container=model.container else {throw IntegrationError.verification}
-            let suite="3PO.foreground-interaction."+UUID().uuidString,settings=UserDefaults(suiteName:suite)!
-            let images=FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+            let name="3PO.foreground-interaction."+UUID().uuidString,suite=FileManager.default.temporaryDirectory.appendingPathComponent(name).path,settings=UserDefaults(suiteName:suite)!
+            let images=FileManager.default.temporaryDirectory.appendingPathComponent(name)
             defer {settings.removePersistentDomain(forName:suite);try? FileManager.default.removeItem(at:images)}
             settings.set(true,forKey:"assistantContextEnabled");settings.set(true,forKey:"paMemoryEnabled")
             let assistant=AssistantService(connection:provider,container:container,settings:settings,imageDirectory:images)
