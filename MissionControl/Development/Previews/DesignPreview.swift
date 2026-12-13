@@ -7,7 +7,8 @@ import SwiftUI
 struct DesignPreview: View {
     var model: DashboardModel
     @State private var suite: String = {
-        let name = "threepo-design-preview-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences.
+        let name = FileManager.default.temporaryDirectory.appendingPathComponent("threepo-design-preview-" + UUID().uuidString).path
         var colours = WorkspaceColorOverrides(); colours.profiles = WorkspaceColorTheme.threePO.profiles
         UserDefaults(suiteName: name)?.set(colours.encoded, forKey: "workspaceColorOverrides")
         return name
@@ -36,7 +37,7 @@ extension DesignPreview {
             }
         }
         for mode in ["light", "dark"] {
-            let suite = "threepo-design-snapshot-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+            let suite = FileManager.default.temporaryDirectory.appendingPathComponent("threepo-design-snapshot-" + UUID().uuidString).path, defaults = UserDefaults(suiteName: suite)!
             var colours = WorkspaceColorOverrides(); colours.profiles = WorkspaceColorTheme.threePO.profiles
             defaults.set(colours.encoded, forKey: "workspaceColorOverrides"); defaults.set(mode, forKey: "workspaceAppearance"); defaults.set(WorkspaceMotion.reduced.rawValue, forKey: WorkspaceStyleKey.motion)
             let hosting = NSHostingView(rootView: DesignPreviewContent(model: model).defaultAppStorage(defaults))
@@ -90,7 +91,7 @@ extension DesignPreview {
                 AIActivityPill(store: AIActivityStore(), registration: registration, feedback: done, palette: palette, openChat: {}, openDestination: { _ in })
                 AIActivityPill(store: attention, registration: registration, palette: palette, openChat: {}, openDestination: { _ in })
             }.padding(.horizontal, 30).padding(.vertical, 14).background(palette[.sidebar])
-            let suite = "threepo-design-pills-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+            let suite = FileManager.default.temporaryDirectory.appendingPathComponent("threepo-design-pills-" + UUID().uuidString).path, defaults = UserDefaults(suiteName: suite)!
             defaults.set(WorkspaceMotion.reduced.rawValue, forKey: WorkspaceStyleKey.motion)
             let hosting = NSHostingView(rootView: sheet.defaultAppStorage(defaults))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 228), styleMask: [.borderless], backing: .buffered, defer: false)
