@@ -36,6 +36,27 @@ import Foundation
         refuses("change_instructions", ["requestID": UUID().uuidString, "target": "review", "revision": "old", "text": true])
         precondition(MCPBridgeContract.instructions.contains("normal tool approval controls"))
 
+        // list_mail (13 December): a bounded read-only listing, exact arguments only.
+        precondition(MCPBridgeContract.customReads.contains("list_mail") && !MCPBridgeContract.writes.contains("list_mail"))
+        let listMail = definitions.first { $0["name"] as? String == "list_mail" }!
+        precondition((listMail["annotations"] as! [String: Any])["readOnlyHint"] as? Bool == true)
+        precondition(Set(((listMail["inputSchema"] as! [String: Any])["properties"] as! [String: Any]).keys) == ["start", "end", "offset"])
+        _ = try MCPBridgeContract.call(name: "list_mail", arguments: ["start": "2026-12-12", "end": NSNull(), "offset": 0])
+        _ = try MCPBridgeContract.call(name: "list_mail", arguments: ["start": "2026-12-12", "end": "2026-12-14", "offset": 50])
+        refuses("list_mail", ["start": "2026-12-12", "offset": 0])
+        refuses("list_mail", ["start": "2026-12-12", "end": NSNull(), "offset": "50"])
+        refuses("list_mail", ["start": "2026-12-12", "end": NSNull(), "offset": 0, "body": true])
+
+        // The adapter's wait reaches the app as replyBy; a slow call is not "unavailable".
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        precondition(MCPBridgeContract.replyBy(NSNumber(value: (now.timeIntervalSince1970 + 20) * 1000), now: now) == now.addingTimeInterval(20))
+        precondition(MCPBridgeContract.replyBy(nil, now: now) == now.addingTimeInterval(MCPBridgeContract.adapterWait))
+        precondition(MCPBridgeContract.replyBy(true, now: now) == now.addingTimeInterval(MCPBridgeContract.adapterWait), "A Boolean is not a time")
+        precondition(MCPBridgeContract.replyBy(NSNumber(value: 0), now: now) == now && MCPBridgeContract.replyBy(NSNumber(value: 1e15), now: now) == now.addingTimeInterval(120))
+        precondition(!MCPBridgeContract.busy.contains("External assistants") && MCPBridgeContract.busy.contains("continue_mail"))
+        let adapter = try String(contentsOfFile: "MCPBridge/server.mjs", encoding: .utf8)
+        precondition(adapter.contains(": \(Int(MCPBridgeContract.adapterWait * 1000));") && adapter.contains("replyBy: Date.now() + replyWithinMs"), "The adapter's wait and the app's fallback must match")
+
         let body = Data("{\"method\":\"tools/list\"}".utf8)
         let header = "POST /bridge HTTP/1.1\r\nHost: 127.0.0.1:12345\r\nAuthorization: Bearer fictional-token\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n"
         let wire = Data(header.utf8) + body

@@ -98,7 +98,8 @@ function batchFixture({count=75,changed=false}={}) {
       messageId:()=>`fixture${id}@example.invalid`,sender:()=> 'Coordinator <fixture@example.invalid>',
       subject:()=>id===70?'Engineering Part IIB: module choices':'Unrelated newsletter',
       readStatus:()=>false,wasRepliedTo:()=>false,flaggedStatus:()=>false,
-      toRecipients:{address:()=>['Alice@example.invalid'],name:()=>['Alice']}
+      toRecipients:{address:()=>['Alice@example.invalid'],name:()=>['Alice']},
+      ccRecipients:{address:()=>['bob@example.invalid','carol@example.invalid'],name:()=>['Bob','Carol']}
     }}
   }};
   const mailboxes=[()=>box];mailboxes.name=()=>['Inbox'];
@@ -122,6 +123,41 @@ test('changing header collection fails closed; Sent retains recipient-only candi
   assert.throws(()=>reader().runBatch(batchFixture({changed:true}).mail,{...batchRequest,searchTerms:['IIB']}),/changed or moved/);
   const result=reader().runBatch(batchFixture().mail,{...batchRequest,searchTerms:['Alice'],mailboxRole:'sent'});
   assert.equal(result.messages.length,20);assert.equal(result.messages[0].recipients[0],'Alice <Alice@example.invalid>');
+});
+test('searches ask for To and Cc in any folder; the arrival scan stays without recipients',()=>{
+  const searched=reader().runBatch(batchFixture().mail,{...batchRequest,searchTerms:['Part IIB'],mailboxRole:'inbox',recipients:true});
+  assert.deepEqual(Array.from(searched.messages[0].recipients),['Alice <Alice@example.invalid>']);
+  assert.deepEqual(Array.from(searched.messages[0].ccRecipients),['Bob <bob@example.invalid>','Carol <carol@example.invalid>']);
+  const arrivals=reader().runBatch(batchFixture().mail,batchRequest);
+  assert.equal(arrivals.messages[0].recipients,null);assert.equal(arrivals.messages[0].ccRecipients,undefined);
+  const sent=reader().runBatch(batchFixture().mail,{...batchRequest,mailboxRole:'sent'});
+  assert.equal(sent.messages[0].recipients.length,1);assert.equal(sent.messages[0].ccRecipients,undefined);
+});
+
+// list_mail's To/Cc (13 December): exact messages only, each failure isolated, nothing written.
+function recipientsFixture() {
+  let reads=0;
+  const message=(id,identity)=>({
+    messageId:()=>identity,
+    readStatus:()=>{throw Error('read state must not be touched')},
+    toRecipients:{address:()=>{reads++;return ['me@example.invalid']},name:()=>['Me']},
+    ccRecipients:{address:()=>{reads++;return id===2?['team@example.invalid']:[]},name:()=>id===2?['Team']:[]}
+  });
+  const box={messages:{byId:id=>()=>id===1?message(1,'one@example.invalid'):id===2?message(2,'two@example.invalid'):id===3?message(3,'replaced@example.invalid'):undefined}};
+  const mailboxes=[()=>box];mailboxes.name=()=>['Inbox'];
+  const account={enabled:()=>true,mailboxes};
+  return {mail:{accounts:{byId:id=>()=>id==='fixture-account'?account:undefined}},reads:()=>reads};
+}
+test('recipients read returns To and Cc per exact message and reports moved or replaced ones unavailable',()=>{
+  const f=recipientsFixture();
+  const result=reader().runRecipients(f.mail,{accountID:'fixture-account',messages:{'1':'one@example.invalid','2':'two@example.invalid','3':'three@example.invalid','4':'four@example.invalid'}});
+  assert.equal(result.errors.length,0);
+  assert.deepEqual(Array.from(result.recipients['1'].to),['Me <me@example.invalid>']);assert.equal(result.recipients['1'].cc.length,0);
+  assert.deepEqual(Array.from(result.recipients['2'].cc),['Team <team@example.invalid>']);
+  assert.deepEqual(Array.from(result.unavailable).sort(),['3','4']);
+  for(const bad of [{},{messages:[]},{messages:{'x':'a'}},{messages:Object.fromEntries(Array.from({length:51},(_,i)=>[String(i),'a']))},{messages:{'1':1}}])
+    assert.throws(()=>reader().runRecipients(f.mail,{accountID:'fixture-account',...bad}),/Invalid recipients request/);
+  assert.throws(()=>reader().runRecipients(f.mail,{accountID:'other-account',messages:{'1':'one@example.invalid'}}));
 });
 
 test('identity delta finds late received mail without rehydrating known headers; reused native IDs do not hide replacements',()=>{

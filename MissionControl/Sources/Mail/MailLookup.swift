@@ -22,7 +22,15 @@ import Observation
         sentIDs.formUnion(pendingIDs); pendingIDs = []
         hasMore = MailLookupCoverage.hasMore(windows,failedFolders:Set(failedFolders.keys),results:results,delivered:sentIDs)
     }
-    func context(request: String, model: DashboardModel, suppliedPlan: MailLookupPlan? = nil, suppliedRoles: Set<MailFolderRole>? = nil, inferenceModel: String? = nil) async throws -> String {
+    /// The answer may not have reached its caller (an external assistant stopped waiting): keep its
+    /// messages undelivered so the next continue returns them again.
+    func withholdAnswer() {
+        pendingIDs = []
+        hasMore = MailLookupCoverage.hasMore(windows,failedFolders:Set(failedFolders.keys),results:results,delivered:sentIDs)
+    }
+    /// `deadline`: start no new Mail read after it (the call's first read always runs), so a caller
+    /// with a time limit gets a partial answer and continues, instead of waiting past its limit.
+    func context(request: String, model: DashboardModel, suppliedPlan: MailLookupPlan? = nil, suppliedRoles: Set<MailFolderRole>? = nil, inferenceModel: String? = nil, deadline: Date? = nil) async throws -> String {
         guard model.assistant.contextEnabled, !ProcessInfo.processInfo.arguments.contains("--sample") else { throw ActionFailure.message("Enable assistant source context to search Apple Mail. Sample mode never reads Apple apps.") }
         let continuing = MailLookupRules.continues(request) && (hasMore || hasUnavailable) && registration == model.inference.activeID && exclusions == model.assistant.excludedAccounts
         if continuing && !hasMore && hasUnavailable && !MailLookupRules.retriesUnavailable(request) { throw ActionFailure.message("Available reads are finished, but some reads failed. Use Retry unavailable reads when Mail is ready; failed folders were not treated as empty.") }
@@ -64,14 +72,15 @@ import Observation
             }
         }
         pendingIDs = []
-        var calls = 0, mailTimedOut = false
+        var calls = 0, mailTimedOut = false, stoppedForTime = false
         while let index = MailLookupCoverage.next(windows,failedFolders:Set(failedFolders.keys)), calls < 8, results.filter({ !sentIDs.contains($0.id) }).count < 3 {
+            guard MailLookupBudget.mayStart(readsSoFar:calls,deadline:deadline) else { stoppedForTime = true; break }
             try Task.checkCancellation()
             guard registration == model.inference.activeID, exclusions == model.assistant.excludedAccounts, model.assistant.contextEnabled else { throw ActionFailure.message("Sources/account changed; search stopped.") }
             status = "Searching mailbox headers · \(windows.filter(\.complete).count)/\(windows.count) account/mailbox/date windows"
             calls += 1
             do {
-                let page = try await model.mail.batch(accountID:windows[index].accountID,window:windows[index],searchTerms:terms)
+                let page = try await model.mail.batch(accountID:windows[index].accountID,window:windows[index],searchTerms:terms,recipients:true)
                 try Task.checkCancellation()
                 windows[index].messageIDs = page.messageIDs; windows[index].offset = page.nextOffset ?? windows[index].offset; windows[index].complete = page.complete == true
                 for message in page.messages where MailLookupRules.matches(message,terms:terms) && !results.contains(where: { $0.id == message.id }) { results.append(message) }
@@ -85,9 +94,11 @@ import Observation
         hasMore = MailLookupCoverage.hasMore(windows,failedFolders:Set(failedFolders.keys),results:results,delivered:sentIDs)
         var evidence: [[String:Any]] = []
         for message in results.filter({ !sentIDs.contains($0.id) }).prefix(3) {
+            // Unread previews stay undelivered for the next continue rather than overrunning the caller's limit.
+            guard MailLookupBudget.mayStart(readsSoFar:calls + evidence.count,deadline:deadline) else { stoppedForTime = true; break }
             try Task.checkCancellation()
             guard registration == model.inference.activeID, exclusions == model.assistant.excludedAccounts, model.assistant.contextEnabled else { throw ActionFailure.message("Sources/account changed; search stopped.") }
-            var source: [String:Any] = ["id":message.id,"subject":message.subject,"sender":message.sender,"received":message.received.ISO8601Format(),"account":message.account,"mailbox":message.mailboxName ?? "Inbox","timestampKind":message.mailboxRole == .sent ? "sent" : "received","to":message.recipients ?? []]
+            var source: [String:Any] = ["id":message.id,"subject":message.subject,"sender":message.sender,"received":message.received.ISO8601Format(),"account":message.account,"mailbox":message.mailboxName ?? "Inbox","timestampKind":message.mailboxRole == .sent ? "sent" : "received","to":message.recipients ?? [],"cc":message.ccRecipients ?? []]
             if mailTimedOut || failedBodies.contains(message.id) {
                 source["bodyAvailable"] = false; source["bodyError"] = "Preview unavailable; no claim about the message body is supported."
                 failedBodies.insert(message.id)
@@ -107,6 +118,7 @@ import Observation
         }
         hasMore = MailLookupCoverage.hasMore(windows,failedFolders:Set(failedFolders.keys),results:results,delivered:sentIDs.union(pendingIDs))
         status = MailLookupCoverage.status(windows,failedFolders:Set(failedFolders.keys),matched:results.count,failedBodies:failedBodies.count,hasMore:hasMore)
-        return String(data:try JSONSerialization.data(withJSONObject:["originalQuestion":question,"searchCoverage":status,"searchScope":folderCoverage + " Sender/subject and Sent To-recipient keyword OR matches, at most three bodies per answer. Attachments and body-only keyword matches are outside scope. Some matching bodies may be unavailable: do not infer their contents from a subject. Unavailable folders/windows are not empty. A completed window scan is complete only for the explicitly listed discovered folders, not all Mail. Do not claim absence from unsearched or unavailable folders.","sources":evidence,"unavailableMailboxReads":Array(failedFolders.values).prefix(10).map { String($0.prefix(300)) }]),encoding:.utf8)!
+        let coverage = status + (stoppedForTime ? " Stopped early to answer in time; continue_mail carries on from here." : "")
+        return String(data:try JSONSerialization.data(withJSONObject:["originalQuestion":question,"searchCoverage":coverage,"searchScope":folderCoverage + " Sender/subject and Sent To-recipient keyword OR matches, at most three bodies per answer. Attachments and body-only keyword matches are outside scope. Some matching bodies may be unavailable: do not infer their contents from a subject. Unavailable folders/windows are not empty. A completed window scan is complete only for the explicitly listed discovered folders, not all Mail. Do not claim absence from unsearched or unavailable folders.","sources":evidence,"unavailableMailboxReads":Array(failedFolders.values).prefix(10).map { String($0.prefix(300)) }]),encoding:.utf8)!
     }
 }

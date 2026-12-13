@@ -28,7 +28,10 @@ struct MailMessage: Codable, Identifiable, Sendable {
     let flagged: Bool
     let mailboxName: String?
     let mailboxRole: MailFolderRole?
+    /// To list: always for Sent; for any folder when a search asks for recipients.
     let recipients: [String]?
+    /// Cc list, only when a search asked for recipients (13 December). Nil means not read, not empty.
+    let ccRecipients: [String]?
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -63,7 +66,17 @@ struct MailMessage: Codable, Identifiable, Sendable {
         mailboxName = try values.decodeIfPresent(String.self,forKey:.mailboxName)
         mailboxRole = try values.decodeIfPresent(MailFolderRole.self,forKey:.mailboxRole)
         recipients = try values.decodeIfPresent([String].self,forKey:.recipients)
+        ccRecipients = try values.decodeIfPresent([String].self,forKey:.ccRecipients)
     }
+}
+
+/// To and Cc read for exact messages (a list_mail page). `unavailable` holds native IDs Mail could not
+/// read or that changed identity; nothing is guessed for them.
+struct MailRecipients: Decodable, Sendable {
+    struct Lists: Decodable, Sendable { var to: [String]; var cc: [String] }
+    var recipients: [String: Lists]?
+    var unavailable: [String]?
+    var errors: [String]
 }
 
 struct MailSnapshot: Codable, Sendable {
@@ -180,10 +193,12 @@ actor MailService {
     }
     #endif
 
-    func batch(accountID: String, window: MailWindowProgress, searchTerms: [String]? = nil, knownMessages: [MailMessage]? = nil) async throws -> MailBatch {
+    /// `recipients` adds To and Cc to every returned header (four Apple events each), for searches only.
+    func batch(accountID: String, window: MailWindowProgress, searchTerms: [String]? = nil, knownMessages: [MailMessage]? = nil, recipients: Bool = false) async throws -> MailBatch {
         var arguments: [String: Any] = ["operation": "batch", "accountID": accountID,
             "start": window.start.timeIntervalSince1970, "end": window.end.timeIntervalSince1970,
             "offset": window.offset, "limit": 20]
+        if recipients { arguments["recipients"] = true }
         if let ids = window.messageIDs { arguments["messageIDs"] = ids }
         if let name = window.mailboxName { arguments["mailboxName"] = name }
         if let role = window.mailboxRole { arguments["mailboxRole"] = role.rawValue }
@@ -203,6 +218,18 @@ actor MailService {
               complete == (offset == ids.count), complete || offset > window.offset else {
             throw MailServiceError.process("Mail returned incomplete batch metadata")
         }
+        return response
+    }
+
+    /// To and Cc for at most fifty exact messages of one account mailbox (nil mailbox: its Inbox).
+    func recipients(accountID: String, mailboxName: String? = nil, messages: [MailMessage]) async throws -> MailRecipients {
+        let selected = messages.filter { $0.accountID == accountID }
+        guard !selected.isEmpty, selected.count <= 50 else { throw MailServiceError.invalidInput }
+        var arguments: [String: Any] = ["operation": "recipients", "accountID": accountID,
+            "messages": Dictionary(selected.map { (String($0.messageID), $0.internetMessageID) }, uniquingKeysWith: { first, _ in first })]
+        if let mailboxName { arguments["mailboxName"] = mailboxName }
+        let response = try JSONDecoder().decode(MailRecipients.self, from: run(arguments: arguments))
+        if let error = response.errors.first { throw MailServiceError.mail(error) }
         return response
     }
 

@@ -85,3 +85,55 @@ test('real MCP stdio handshake, discovery, calls, errors, and isolated clients',
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('a slow call is reported as still running, with the next step for its kind, never as 3PO unavailable', async () => {
+  const directory = await mkdtemp(join(tmpdir(), '3po-mcp-slow-'));
+  const token = 'fictional-test-credential-'.repeat(4);
+  const calls = [];
+  const bridge = http.createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const value = JSON.parse(Buffer.concat(chunks));
+    response.setHeader('content-type', 'application/json');
+    if (value.method === 'tools/list') { response.end(JSON.stringify({ tools: [] })); return; }
+    calls.push({ ...value, receivedAt: Date.now() });
+    if (value.name === 'about_3po') { response.end(JSON.stringify({ app: '3PO' })); return; }
+    // Slower than the adapter waits: the app is running, just not finished.
+    setTimeout(() => { if (!response.destroyed) response.end('{}'); }, 1500);
+  });
+  await new Promise(resolve => bridge.listen(0, '127.0.0.1', resolve));
+  const configurationFile = join(directory, 'connection.json');
+  await writeFile(configurationFile, JSON.stringify({ url: `http://127.0.0.1:${bridge.address().port}/bridge`, token }), { mode: 0o600 });
+  const client = new Client({ name: 'fictional-claude', version: '1' });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../server.mjs', import.meta.url))], env: { PATH: process.env.PATH, THREEPO_MCP_CONNECTION_FILE: configurationFile, THREEPO_MCP_TEST_REPLY_MS: '300' }, stderr: 'pipe' });
+  try {
+    await client.connect(transport);
+    const text = result => result.content[0].text;
+    const search = await client.callTool({ name: 'search_mail', arguments: { terms: ['Fictional'], start: '2026-12-01', end: '2026-12-13', folders: ['inbox'] } });
+    assert.equal(search.isError, true);
+    assert.match(text(search), /did not answer search_mail within 0 seconds/);
+    assert.match(text(search), /continue_mail/);
+    assert.doesNotMatch(text(search), /External assistants|unavailable/);
+    const more = await client.callTool({ name: 'continue_mail', arguments: { retryUnavailable: false } });
+    assert.match(text(more), /call continue_mail/);
+    const change = await client.callTool({ name: 'change_calendar', arguments: { requestID: '1f6ae9d2-d530-474c-842f-b66edb4ea4d9' } });
+    assert.match(text(change), /action_status with the same requestID/);
+    assert.match(text(change), /Do not submit it again/);
+    const read = await client.callTool({ name: 'read_calendar', arguments: { start: '2026-12-13', end: '2026-12-14' } });
+    assert.match(text(read), /did not answer read_calendar/);
+    assert.match(text(read), /call it again/);
+    const about = await client.callTool({ name: 'about_3po', arguments: {} });
+    assert.equal(about.isError, undefined);
+    assert.equal(about.structuredContent.app, '3PO');
+    // Each call tells 3PO when the adapter stops waiting, so mail reads can stop in time.
+    for (const call of calls) {
+      assert.equal(typeof call.replyBy, 'number');
+      assert.ok(call.replyBy > call.receivedAt && call.replyBy <= call.receivedAt + 300, 'replyBy is the adapter\'s own limit');
+    }
+  } finally {
+    await client.close();
+    bridge.closeAllConnections();
+    await new Promise(resolve => bridge.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

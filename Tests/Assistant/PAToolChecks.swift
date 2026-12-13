@@ -299,6 +299,7 @@ import Foundation
         assert(PAToolProtocol.exclusiveAllDayEnd(next.addingTimeInterval(-1),calendar:calendar) == next)
         assert(PAToolProtocol.exclusiveAllDayEnd(next,calendar:calendar) == next)
         try claudeShapedCalendarCreate()
+        try attentionDates()
         print("PASS: namespace schemas, natural human evidence, source/unknown/invalid tool refusal, completed-only calls, reasoning replay, duplicate call IDs, 25 progressing rounds/calls without work caps, duplicate/stalled-loop refusal, complete-round context pruning, input bound and DST all-day end")
     }
 }
@@ -341,4 +342,16 @@ func claudeShapedCalendarCreate() throws {
     catch let failure as PAMalformedCall { assert(failure.tool == nil) }
     assert(PAMalformedCall.guidance.contains("Call the same tool again") && !PAMalformedCall.guidance.contains("repeat a possibly attempted"))
     print("PASS: Claude-shaped Calendar create (null fill, misplaced time zone, named field errors with correction guidance)")
+}
+
+/// read_attention's ISO dates (13 December): each record gains an ISO field; its own fields are untouched.
+private struct FictionalAcknowledgement: Encodable { var id: String; var acknowledgedAt: Date? }
+func attentionDates() throws {
+    let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    let objects = try PAToolDates.objects([FictionalAcknowledgement(id: "email:fictional", acknowledgedAt: date), FictionalAcknowledgement(id: "question:fictional", acknowledgedAt: nil)], adding: "acknowledged") { $0.acknowledgedAt }
+    precondition(objects[0]["acknowledged"] as? String == DateRules.localTimestamp(date))
+    precondition((objects[0]["acknowledgedAt"] as? NSNumber)?.doubleValue == 800_000_000, "The saved field keeps its encoding")
+    precondition(ISO8601DateFormatter().date(from: objects[0]["acknowledged"] as! String) == date)
+    precondition(objects[1]["acknowledged"] == nil && objects[1]["id"] as? String == "question:fictional")
+    print("PASS: ISO dates added beside saved attention fields")
 }

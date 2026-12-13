@@ -293,18 +293,58 @@ function runBatch(mail, input) {
         const message = inbox.messages.byId(id)();
         const received = dateISO(input.mailboxRole === 'sent' ? message.dateSent() : message.dateReceived());
         if (!received || new Date(received) < start || new Date(received) >= end) throw new Error('A message changed or moved; retry this date window');
-        let recipients = null;
-        if (input.mailboxRole === 'sent') {
-            const addresses = listValue(message.toRecipients.address()), names = listValue(message.toRecipients.name());
-            recipients = addresses.slice(0,50).map((address,index) => stringValue(names[index]) + ' <' + stringValue(address) + '>');
+        // Sent always carries its To list (searches match it). Any folder adds To and Cc when
+        // asked (searches, 13 December); the background arrival scan does not ask, so stays cheap.
+        let recipients = null, ccRecipients = null;
+        if (input.recipients === true) {
+            const lists = recipientLists(message);
+            recipients = lists.to; ccRecipients = lists.cc;
+        } else if (input.mailboxRole === 'sent') {
+            recipients = recipientList(message.toRecipients);
         }
-        return { id: accountID + ':' + id, accountID: accountID, account: title, messageID: id,
+        const result = { id: accountID + ':' + id, accountID: accountID, account: title, messageID: id,
             internetMessageID: stringValue(message.messageId()), sender: stringValue(message.sender()),
             subject: stringValue(message.subject()), received: received, unread: !Boolean(message.readStatus()),
             replied: Boolean(message.wasRepliedTo()), flagged: Boolean(message.flaggedStatus()), mailboxName:input.mailboxName ? String(input.mailboxName) : null, mailboxRole:input.mailboxRole || null, recipients:recipients };
+        if (ccRecipients) result.ccRecipients = ccRecipients;
+        return result;
     });
     return { messages: messages, messageIDs: ids, nextOffset: offset + page.length,
         complete: offset + page.length >= ids.length, retainedIDs:retainedIDs, errors: [] };
+}
+
+const RECIPIENT_LIMIT = 50;
+// "Name <address>" for each recipient, at most fifty. Two Apple events per list.
+function recipientList(collection) {
+    const addresses = listValue(collection.address()), names = listValue(collection.name());
+    return addresses.slice(0, RECIPIENT_LIMIT).map((address,index) => stringValue(names[index]) + ' <' + stringValue(address) + '>');
+}
+function recipientLists(message) {
+    return { to: recipientList(message.toRecipients), cc: recipientList(message.ccRecipients) };
+}
+
+// To and Cc for a bounded set of exact messages in one account mailbox (a list_mail page,
+// 13 December). Read-only. A message that moved, changed identity or fails to read is
+// reported unavailable on its own; the others still come back.
+function runRecipients(mail, input) {
+    const accountID = String(input.accountID || '');
+    const expected = input.messages;
+    if (!accountID || !expected || typeof expected !== 'object' || Array.isArray(expected)) throw new Error('Invalid recipients request');
+    const ids = Object.keys(expected);
+    if (!ids.length || ids.length > RECIPIENT_LIMIT || ids.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 0 || typeof expected[id] !== 'string')) throw new Error('Invalid recipients request');
+    const account = mail.accounts.byId(accountID)();
+    if (!account || !account.enabled()) throw new Error('Mail account is unavailable');
+    const box = resolveSearchMailbox(mail, account, input);
+    const recipients = {}, unavailable = [];
+    ids.forEach(function (id) {
+        try {
+            const message = box.messages.byId(Number(id))();
+            if (!message) throw new Error('Message not found');
+            if (expected[id] && stringValue(message.messageId()) !== expected[id]) throw new Error('Message identity changed');
+            recipients[id] = recipientLists(message);
+        } catch (error) { unavailable.push(id); }
+    });
+    return { recipients: recipients, unavailable: unavailable, errors: [] };
 }
 
 function probeInboxes(mail) {
@@ -350,6 +390,8 @@ function run(argv) {
             output = probeInboxes(mail);
         } else if (input.operation === 'headers') {
             output = runHeaders(mail, input);
+        } else if (input.operation === 'recipients') {
+            output = runRecipients(mail, input);
         } else if (input.operation === 'body') {
             output = runBody(mail, input);
         } else {
