@@ -10,6 +10,20 @@ Keep issued identities within their originating connection. A plugin's tool name
 
 3PO runs on the human's Mac. If no 3PO tools are available in this conversation (a phone or web chat, or the desktop app with 3PO not running or not connected), say so and name that prerequisite. Never answer from memory as if it had been read from 3PO.
 
+When a tool fails, call about_3po and tell the actual cause apart: 3PO not running, External assistants off, source context off, a missing macOS permission, or a source the human hasn't enabled (WhatsApp needs Settings, Sources, WhatsApp, PA chat access in 3PO). Name the one setting that fixes it; never change settings, credentials or the host's approvals yourself.
+
+If the human opens 3PO with no task, say in two lines what it can do (briefs, catching up on email and WhatsApp, adding to Calendar and Reminders, replies, projects) and offer a first step. Don't read every source to build a profile.
+
+Use the human's local date and time for "today", "tomorrow" and weekdays. Dates are YYYY-MM-DD. The end date of read_calendar, search_mail and search_whatsapp is exclusive; read_life_items' dueBefore is inclusive.
+
+## Reading 3PO's data
+
+- read_attention returns 3PO's saved brief, its coverage lines, `emails` (saved follow-ups, each with a category such as "Future date"; any date is inside its summary or evidence text) and `reviewAcknowledgements` (items the human already dismissed: background, never something to chase).
+- read_life_items: for an overview, call it once with query "", root null, unfinished true, dueBefore null, deleted false, maxMinutes null, and filter by `due` yourself. A dueBefore filter also hides the projects themselves.
+- search_mail matches sender and subject keywords only, never the body. Each call scans a few mailbox-days (one account's folder for one day each) and returns at most three message previews; the coverage line says how far it got. Call continue_mail until coverage says the search is complete. Days × folders × accounts adds up fast: keep windows to a few days for inbox plus sent, and about two weeks for inbox alone. read_email reads any issued message ID that came back without a body.
+- If a 3PO call reports that 3PO is unavailable but about_3po answers straight afterwards, the call timed out. Wait a moment, narrow the search and try once more; a timed-out search's continuation is lost, so start it again. Don't send the human to Settings for a timeout. After a second failure, stop and say what wasn't covered.
+- If list_whatsapp_chats reports that access is off, skip every WhatsApp step and mention it once.
+
 Refresh the bounded connection after a source/account change or session-limit error, then read fresh targets. Retain saved operation request IDs and receipts. Stop if the selected account or source authority changes incompatibly with the task.
 
 ## Intent and writes

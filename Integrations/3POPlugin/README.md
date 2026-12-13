@@ -1,33 +1,35 @@
 # 3PO plugins
 
-Use your running 3PO Mac app from the Claude app, Claude Code/Cowork or ChatGPT/Codex. Every package includes the same thirteen focused skills and works with the same app-backed MCP tools. The connected assistant reasons and replies; 3PO supplies permitted records and verifies requested changes.
+Use your running 3PO Mac app from the Claude app, Claude Code/Cowork or ChatGPT/Codex. Every package includes the same ten skills and works with the same app-backed MCP tools. The connected assistant reasons and replies; 3PO supplies permitted records and verifies requested changes.
 
 ## Workflows
 
 | Skill | Purpose |
 | --- | --- |
-| setup | Connect and understand 3PO |
-| status | Diagnose access or an interrupted operation |
-| day / week | Brief, review and plan work around commitments |
-| calendar | Availability and appointment changes |
-| reminders | Native lists, dates, repeats and completion |
-| projects | Projects, subprojects, tasks, notes, order and links |
+| daily-brief | Today or a named day: schedule, what's due, what needs a reply, weather |
+| catch-up | Email and WhatsApp since a time, grouped by matter: needs you, dates to add, for information |
+| weekly-brief | The past week and the next seven days, with priorities |
+| monthly-brief | The month ahead week by week, things to sort, a short look back |
+| add | Capture anything into Calendar, Reminders or a project task; change, complete, delete, undo |
+| reply | Copyable reply options for an email or WhatsApp message; never sends |
+| find | Find a record, or pull together everything on one person, matter or event |
 | review | Work through the saved Review inbox |
-| find | Find information in permitted personal sources |
-| memory | Remember, correct, forget and resolve saved knowledge |
-| context | Explain background and manage human context notes |
-| instructions | Update feature and scoped guidance |
-| undo | Supported recovery and exact local restoration |
+| projects | Projects, subprojects, tasks, notes, order and links |
+| teach | Remember and forget facts, edit context notes, change 3PO's rules |
 
-Ask naturally or select a skill. In Claude Code, skills are also commands such as /3po:day and /3po:projects. In ChatGPT/Codex, select 3PO from the plugin picker and use its packaged skills.
+Ask naturally or select a skill. In Claude Code, skills are also commands such as /3po:daily-brief and /3po:add. In ChatGPT/Codex, select 3PO from the plugin picker and use its packaged skills.
 
 ## Claude app (chat)
 
-To use the skills in ordinary Claude chats, upload `3po-claude-app-<version>.zip` (see Build) in the Claude desktop app under Customize > Plugins > Add > Upload plugin. The plugin is saved to your Claude account, so the same skills also appear in Cowork and, as a synced plugin, in Claude Code. Type / in the message box to pick one (they are listed under 3PO), or just ask and Claude loads the matching skill.
+The skills reach ordinary Claude chats as a plugin saved to your Claude account, which also appears in Cowork and, as a synced plugin, in Claude Code. The best route is a Git marketplace, so updates arrive by themselves:
 
-This package contains skills only. The Claude app ignores a plugin's local MCP server in chat, so the skills use the 3PO connection the desktop app already has: add 3PO under Settings > Developer (its server runs `Contents/Resources/MCPBridge/run.sh` inside the installed app). Skills need Settings > Capabilities > Code execution and file creation turned on. They only work where that connection runs, the desktop app on the Mac with 3PO running; on the web or a phone the skills load but say that 3PO is unreachable.
+1. Create an empty (private) GitHub repository and clone it, by default to `~/Developer/3po-plugin`.
+2. Run `python3 Integrations/3POPlugin/publish.py` (add `--repository <path>` for another checkout). It builds the skills-only package, writes `.claude-plugin/marketplace.json` and `plugins/3po/` into the checkout, commits and pushes.
+3. In the Claude desktop app, open Customize > Plugins > Add > Add marketplace, enter the repository, give the Claude GitHub App access to it, install 3PO from it and turn on Sync automatically.
 
-To update, upload the new ZIP again. If Claude Code also has the local 3po@3po-local plugin installed, uninstall it once the account plugin has synced, so each skill appears only once.
+To ship a change, raise `version` in `catalog.json` and run `publish.py` again; it refuses changed content under an unchanged version. Without a repository, upload `build/plugins/3po-claude-app-<version>.zip` under Customize > Plugins > Add > Upload plugin instead, and upload again for each update.
+
+The package contains skills only. The Claude app ignores a plugin's local MCP server in chat, so the skills use the 3PO connection the desktop app already has: add 3PO under Settings > Developer (its server runs `Contents/Resources/MCPBridge/run.sh` inside the installed app). Skills need Settings > Capabilities > Code execution and file creation turned on. They only work where that connection runs, the desktop app on the Mac with 3PO running; on the web or a phone the skills load but say that 3PO is unreachable. If Claude Code also has a local 3po plugin installed, uninstall it so each skill appears once.
 
 ## Requirements
 
