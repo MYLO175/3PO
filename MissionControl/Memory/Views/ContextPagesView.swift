@@ -9,6 +9,7 @@ struct ContextPagesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var expandedSections = Set(ContextSidebarSection.allCases)
+    @AppStorage(RecentContextWindow.defaultsKey) private var recentWindowDays = RecentContextWindow.defaultDays
     @State private var expandedProjects = Set<UUID>()
     @State private var selection: ContextPageDestination?
     @State private var editor: ContextPageEditRequest?
@@ -488,6 +489,16 @@ struct ContextPagesView: View {
             }
         }
     }
+    /// The only page with a time window: Recent covers a chosen span; topic and project pages are lasting summaries.
+    private var recentWindowPicker: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Picker("Covers the last", selection: Binding(get: { RecentContextWindow.days(recentWindowDays) }, set: { recentWindowDays = $0 })) {
+                ForEach(RecentContextWindow.choices, id: \.self) { Text(RecentContextWindow.title($0)).tag($0) }
+            }.fixedSize()
+            Text("Older things stay on their own topic and project pages. Takes effect when this page next updates.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
     private func pageDetail(_ page: ContextPage, records: [ContextKnowledgeRecord]) -> some View {
         let available = ContextPagesAccess.eligible(page, model: model, registration: registration, records: records)
         return VStack(alignment: .leading, spacing: 16) {
@@ -498,6 +509,7 @@ struct ContextPagesView: View {
             }
             Text((page.owner == .human ? "Written by you" : "Maintained by 3PO") + " · Updated " + page.updated.formatted(date: .abbreviated, time: .shortened))
                 .font(.caption).foregroundStyle(.secondary)
+            if page.owner == .generated && page.kind == .topic && page.key == "recent" { recentWindowPicker }
             if available {
                 if !page.synopsis.isEmpty { Text(page.synopsis).font(.callout).foregroundStyle(.secondary) }
                 ContextMarkdownBody(markdown: page.markdown)

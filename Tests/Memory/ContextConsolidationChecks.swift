@@ -73,6 +73,20 @@ import Foundation
         var overCapacity = fullRows
         overCapacity[0]["evidence"] = fullRecords.map { ["id":$0.reference.contextKey,"quote":$0.text] } + Array(repeating:["id":fullRecords[0].reference.contextKey,"quote":fullRecords[0].text],count:13)
         rejects("An over-capacity evidence array was accepted") { _ = try ContextConsolidationRules.decode(ContextKnowledgeRules.json(["pages":overCapacity]),targets:fullTargets) }
+        // 13 December: one page over its limit no longer sinks its batch, and says which limit.
+        let isolated = try ContextConsolidationRules.decodeEach(ContextKnowledgeRules.json(["pages":overCapacity]),targets:fullTargets)
+        check(isolated.pages.count == 3 && isolated.rejected.count == 1 && isolated.rejected[0].id == fullTargets[0].id && !isolated.pages.contains { $0.0.id == fullTargets[0].id }, "One page over its source limit is rejected alone; the other three pages in its batch still decode")
+        check(isolated.rejected[0].reason == "cited 33 sources; at most 32 are allowed." && isolated.rejected[0].message.hasPrefix("Calibration project 0: cited 33"), "A rejected page says which limit it broke, in plain words")
+        rejects("A whole-result identity problem still rejects every page") { _ = try ContextConsolidationRules.decodeEach("{\"pages\":[]}", targets: fullTargets) }
+        let windowNow = date
+        let olderChange = ContextKnowledgeRecord(reference: .init(kind: "memory", key: "older-change", revision: "v1"), title: "Older change", text: "An older recorded change about the optics bench.", date: windowNow.addingTimeInterval(-15 * 86_400))
+        let newerChange = ContextKnowledgeRecord(reference: .init(kind: "memory", key: "newer-change", revision: "v1"), title: "Newer change", text: "A newer recorded change about the optics bench.", date: windowNow.addingTimeInterval(-13 * 86_400))
+        check(RecentContextWindow.includes(newerChange, days: 14, now: windowNow) && !RecentContextWindow.includes(olderChange, days: 14, now: windowNow) && RecentContextWindow.includes(olderChange, days: 30, now: windowNow), "The Recent window keeps records inside the chosen span and leaves older ones out")
+        check(RecentContextWindow.days(0) == 14 && RecentContextWindow.days(5) == 14 && RecentContextWindow.days(90) == 90 && RecentContextWindow.title(7) == "1 week", "An unset or unknown Recent window falls back to two weeks")
+        let recentTarget = ContextConsolidationSelection.target(registration: "owner", kind: .topic, key: "recent", title: "Recent context and recorded changes", candidates: [newerChange], previous: nil, coverage: RecentContextWindow.coverage(days: 14))
+        check((recentTarget.map { ContextConsolidationRules.targetInputs([$0])[0]["coverage"] as? String } ?? nil)?.contains("last 2 weeks") == true, "The Recent page tells the model which span its records cover")
+        check(ContextConsolidationRules.targetInputs([target])[0]["coverage"] == nil, "Lasting topic and project pages carry no time window")
+        check(ContextConsolidationRules.instructions.contains("not an accumulating log") && ContextConsolidationRules.instructions.contains("never assume completion from elapsed time"), "Pages are told to stay concise current summaries without inferring completion")
         let notes = "Compare the \"near-field\" method.\nKeep captures in C:\\Optics before deciding."
         var readableProject = project
         readableProject.text = ContextKnowledgeRules.projectText(title:"Bridge optics",kind:"space",notes:notes,status:"toDo",due:nil,parent:nil,scope:"shared")

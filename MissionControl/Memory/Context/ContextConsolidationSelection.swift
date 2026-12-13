@@ -1,5 +1,23 @@
 import Foundation
 
+/// How far back the Recent context page reaches (13 December). Its sources used to grow
+/// without limit until every update broke the 32-passage cap. Other pages are lasting
+/// summaries of a subject and have no time window.
+enum RecentContextWindow {
+    static let defaultsKey = "contextRecentWindowDays"
+    static let choices = [7, 14, 30, 90]
+    static let defaultDays = 14
+    static func days(_ stored: Int) -> Int { choices.contains(stored) ? stored : defaultDays }
+    static var current: Int { days(UserDefaults.standard.integer(forKey: defaultsKey)) }
+    static func title(_ days: Int) -> String { days == 7 ? "1 week" : days == 14 ? "2 weeks" : "\(days) days" }
+    static func includes(_ record: ContextKnowledgeRecord, days: Int, now: Date) -> Bool {
+        record.date >= now.addingTimeInterval(-Double(days) * 86_400)
+    }
+    static func coverage(days: Int) -> String {
+        "Only records observed in the last \(title(days)) are supplied. Older context lives on its own topic and project pages; leave it out here."
+    }
+}
+
 /// Pure request construction shared by the production service and fictional checks.
 /// A prior summary is only a drafting aid beside its original, currently eligible records.
 enum ContextConsolidationSelection {
@@ -12,7 +30,8 @@ enum ContextConsolidationSelection {
     static func target(registration: String, kind: ContextPage.Kind, key: String, title: String,
                        candidates: [ContextKnowledgeRecord], previous: ContextPage?, anchorKeys: [String] = [],
                        projectID: UUID? = nil, mayAskPurpose: Bool = false,
-                       eligibleReferences: [String: String]? = nil, structuralReferences: [ContextPageReference] = []) -> ContextPageTarget? {
+                       eligibleReferences: [String: String]? = nil, structuralReferences: [ContextPageReference] = [],
+                       coverage: String? = nil) -> ContextPageTarget? {
         let groups = Dictionary(grouping: candidates, by: { $0.reference.contextKey })
         // An ambiguous current identity is not resolved by array order.
         let current = groups.compactMapValues { rows -> ContextKnowledgeRecord? in
@@ -49,6 +68,7 @@ enum ContextConsolidationSelection {
             mayAskPurpose: mayAskPurpose, hasPendingChanges: !waiting.isEmpty, processedReferences: processed,
             previousPage: supportedPrior, pendingReferences: [], allPendingReferences: allWaiting.map(\.reference), remainingPendingCount: waiting.count)
         result.structuralReferences = structuralReferences
+        result.coverage = coverage
         let anchorIDs = Set(anchors.map { $0.reference.contextKey })
         let priorIDs = Set(supportedPrior?.references.map(\.contextKey) ?? [])
         var originals = anchors + retained
