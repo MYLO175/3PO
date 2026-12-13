@@ -1,7 +1,7 @@
 {
   "name": "3po",
   "displayName": "3PO",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Your day, projects and personal context, through 3PO.",
   "defaultPrompts": [
     "Give me my daily brief.",
@@ -24,6 +24,7 @@
     "dismiss_review_item",
     "dismiss_suggestion",
     "link_life_item",
+    "list_mail",
     "list_whatsapp_chats",
     "read_attention",
     "read_calendar",
@@ -85,7 +86,9 @@
       "claudeCommand": "/3po:catch-up",
       "openaiEntry": "3PO / Catch up on email and WhatsApp",
       "writePolicy": "proposal_unless_requested",
-      "primaryTools": [],
+      "primaryTools": [
+        "list_mail"
+      ],
       "relatedTools": [
         "read_attention",
         "read_review_inbox",
@@ -185,6 +188,7 @@
       "writePolicy": "read_only",
       "primaryTools": [],
       "relatedTools": [
+        "list_mail",
         "search_mail",
         "continue_mail",
         "read_email",
