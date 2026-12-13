@@ -4,7 +4,7 @@ The MCP adapter exposes 3PO’s personal workspace to external assistants. It us
 
 For installable ChatGPT/Codex and Claude packages with thirteen workflow skills, see the [3PO plugins](../Integrations/3POPlugin/README.md). Both reuse this app-backed adapter; the standalone MCP connection remains available.
 
-Tools cover Calendar and Reminders reads/writes, nested Projects and tasks, relationships, original and additional project notes, Review inbox reads and acknowledgements, personal memory, human context notes and editable feature/scoped instructions. Mail and selected WhatsApp chats are read-only. Generated context pages remain read-only; edit the underlying facts or human notes. `about_3po` supplies the live information map and capabilities, with a static guide resource and assistant prompt for hosts that support them.
+Tools cover Calendar and Reminders reads/writes, nested Projects and tasks, relationships, original and additional project notes, Review inbox reads and acknowledgements, personal memory, human context notes and editable feature/scoped instructions. Mail and selected WhatsApp chats are read-only: `list_mail` lists the Inbox mail 3PO has collected in a date window (last 30 days, with To/Cc), `search_mail` searches Mail by sender or subject. Generated context pages remain read-only; edit the underlying facts or human notes. `about_3po` supplies the live information map and capabilities, with a static guide resource and assistant prompt for hosts that support them.
 
 The connected assistant owns conversational intent and its normal tool approval UI. If permission is needed, it is requested in Claude Desktop or ChatGPT, where the human is talking. Host settings determine whether a tool asks each time or is allowed automatically. 3PO does not run a second AI intent check or require a second approval in its settings for a new external invocation. Tool arguments cannot select this authority: a private typed app entry point supplies it. Existing in-app chat checks retain their normal behaviour. Native revisions, source choices, recurrence scope, account ownership, durable claims and verified readback still apply.
 
@@ -14,7 +14,7 @@ Build with `./scripts/build.sh`. The adapter, dependencies and Node runtime are 
 
 In 3PO, enable source context and choose the Calendar sources and reminder lists in **Settings → Assistant**. Then enable **Settings → External assistants → Enable 3PO workspace tools**. This grants the configured MCP clients access to the advertised app tools, subject to their own tool permission controls and 3PO’s source choices. The app starts a loopback-only bridge and creates a private connection file under `~/Library/Application Support/Mission Control/MCP/` with a rotating credential. Turning the connection off revokes it immediately.
 
-The Mac must be awake and 3PO running. Closing the dashboard keeps the menu bar app running. A separate configured ChatGPT subscription is not used to reason about or authorise external MCP calls.
+The Mac must be awake and 3PO running. Closing the dashboard keeps the menu bar app running. The adapter waits 25 seconds for each call; a slower one is reported as still running (with what to do next: `continue_mail` for a mail search, `action_status` for a change), not as 3PO being unavailable, and a mail search keeps what it found for `continue_mail`. A separate configured ChatGPT subscription is not used to reason about or authorise external MCP calls.
 
 ## Claude Desktop
 

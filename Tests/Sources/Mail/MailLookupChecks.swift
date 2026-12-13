@@ -1,6 +1,84 @@
 import Foundation
 @main struct Checks {
-    static func main() throws {
+    static func main() async throws {
+        try listingChecks()
+        try await deadlineChecks()
+        try lookupChecks()
+    }
+    static func mail(_ id: String, account: String = "A", received: Date, role: String? = nil, replied: Bool = false) throws -> MailMessage {
+        var object: [String: Any] = ["id": id, "accountID": account, "account": "Fictional " + account, "messageID": Int(id.split(separator: ":").last!)!, "internetMessageID": id + "@example.invalid", "sender": "Sender <s@example.invalid>", "subject": "Subject " + id, "received": received.ISO8601Format(), "unread": false, "replied": replied, "flagged": false]
+        if let role { object["mailboxRole"] = role }
+        return try JSONDecoder().decode(MailMessage.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+    /// list_mail (13 December): window rules, exclusions, newest-first capture, paging, items and coverage.
+    static func listingChecks() throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Europe/London")!
+        let now = try ActionRules.date("2026-12-13", dateOnly: true, calendar: calendar).addingTimeInterval(15 * 3600)
+        func day(_ value: String, hour: Double = 9) throws -> Date { try ActionRules.date(value, dateOnly: true, calendar: calendar).addingTimeInterval(hour * 3600) }
+        var messages = [try mail("A:1", received: day("2026-12-12")), try mail("A:2", received: day("2026-12-13", hour: 8)), try mail("B:3", account: "B", received: day("2026-12-12", hour: 10)),
+                        try mail("A:4", received: day("2026-12-12", hour: 11), role: "sent"), try mail("A:5", received: day("2026-12-10")), try mail("A:6", received: day("2026-11-01"))]
+        let listing = try MailListing(start: "2026-12-12", end: nil, messages: messages, excluded: ["B"], now: now, calendar: calendar)
+        precondition(listing.messages.map(\.id) == ["A:2", "A:1"], "Newest first; excluded accounts, other folders and mail outside the window are left out")
+        precondition(listing.continues(start: "2026-12-12", end: nil, offset: 0, excluded: ["B"]))
+        precondition(!listing.continues(start: "2026-12-12", end: "2026-12-14", offset: 0, excluded: ["B"]), "Later pages need the same arguments")
+        precondition(!listing.continues(start: "2026-12-12", end: nil, offset: 0, excluded: []), "A changed exclusion restarts the listing")
+        precondition(!listing.continues(start: "2026-12-12", end: nil, offset: 2, excluded: ["B"]) && !listing.continues(start: "2026-12-12", end: nil, offset: -1, excluded: ["B"]))
+        let item = MailListing.item(listing.messages[0], recipients: nil), received = DateRules.localTimestamp(try day("2026-12-13", hour: 8))
+        precondition(item["to"] is NSNull && item["cc"] is NSNull && item["received"] as? String == received && item["replied"] as? Bool == false)
+        let known = MailListing.item(listing.messages[0], recipients: .init(to: ["Me <me@example.invalid>"], cc: []))
+        precondition(known["to"] as? [String] == ["Me <me@example.invalid>"] && known["cc"] as? [String] == [])
+        for (start, end) in [("2026-12-12", "2026-12-12"), ("2026-11-01", "2026-12-13"), ("2026-10-01", "2026-11-01"), ("12/12/2026", nil)] as [(String, String?)] {
+            var failed = false
+            do { _ = try MailListing(start: start, end: end, messages: messages, excluded: [], now: now, calendar: calendar) } catch { failed = true }
+            precondition(failed, "Refused: \(start) to \(end ?? "now")")
+        }
+        let clamped = try MailListing(start: "2026-11-12", end: "2026-12-13", messages: messages, excluded: [], now: now, calendar: calendar)
+        precondition(clamped.start > clamped.requestedStart && !clamped.messages.contains { $0.id == "A:6" })
+        precondition(clamped.coverage(index: MailIndexState(), accounts: [], calendar: calendar)["startMovedToCollectionHorizon"] as? Bool == true)
+        messages = try (1...120).map { try mail("A:\($0)", received: now.addingTimeInterval(-Double($0) * 600)) }
+        let long = try MailListing(start: "2026-12-12", end: nil, messages: messages, excluded: [], now: now, calendar: calendar)
+        let first = long.page(0), second = long.page(50), third = long.page(100)
+        precondition(first.messages.count == 50 && first.nextOffset == 50 && second.nextOffset == 100 && third.messages.count == 20 && third.nextOffset == nil)
+        precondition(Set((first.messages + second.messages + third.messages).map(\.id)).count == 120, "Pages neither repeat nor skip")
+        precondition(long.page(500).messages.isEmpty)
+        var index = MailIndexState()
+        index.prepare(accounts: [.init(id: "A", title: "Fictional A"), .init(id: "B", title: "Fictional B")], now: now, calendar: calendar)
+        for i in index.windows.indices where index.windows[i].accountID == "A" { index.windows[i].lastSuccess = now }
+        index.monitors?[0].lastSuccess = now
+        index.failed("B", detail: "Fictional timeout", now: now)
+        let coverage = long.coverage(index: index, accounts: [.init(id: "A", title: "Fictional A"), .init(id: "B", title: "Fictional B")], calendar: calendar)
+        let accounts = coverage["accounts"] as! [[String: Any]]
+        precondition(accounts.count == 2 && accounts[0]["daysCollected"] as? Int == 2 && accounts[0]["daysInWindow"] as? Int == 2 && accounts[0]["lastArrivalCheck"] is String)
+        precondition(accounts[1]["daysCollected"] as? Int == 0 && accounts[1]["issue"] as? String == "Fictional timeout" && accounts[1]["lastArrivalCheck"] is NSNull)
+        precondition((coverage["note"] as! String).contains("not proof"), "Coverage never claims a complete inbox")
+        // Budget for a caller that stops waiting (search_mail / continue_mail over MCP).
+        let replyBy = now.addingTimeInterval(25)
+        precondition(MailLookupBudget.readDeadline(replyBy: replyBy) == now.addingTimeInterval(12) && MailLookupBudget.readDeadline(replyBy: nil) == nil)
+        precondition(MailLookupBudget.mayStart(readsSoFar: 0, deadline: now.addingTimeInterval(-60), now: now), "Each call makes progress")
+        precondition(!MailLookupBudget.mayStart(readsSoFar: 1, deadline: now, now: now) && MailLookupBudget.mayStart(readsSoFar: 5, deadline: nil, now: now))
+        precondition(!MailLookupBudget.mayBeUndelivered(replyBy: replyBy, now: now) && MailLookupBudget.mayBeUndelivered(replyBy: replyBy, now: replyBy.addingTimeInterval(-1)) && !MailLookupBudget.mayBeUndelivered(replyBy: nil, now: now))
+        let cc = try JSONDecoder().decode(MailMessage.self, from: Data(#"{"id":"A:9","accountID":"A","account":"A","messageID":9,"internetMessageID":"x@example.invalid","sender":"S","subject":"T","received":"2026-12-12T09:00:00Z","unread":false,"replied":true,"flagged":false,"recipients":["Me <me@example.invalid>"],"ccRecipients":["Team <team@example.invalid>"]}"#.utf8))
+        precondition(cc.ccRecipients == ["Team <team@example.invalid>"])
+        let restored = try JSONDecoder().decode(MailMessage.self, from: JSONEncoder().encode(cc))
+        precondition(restored.ccRecipients == cc.ccRecipients && restored.recipients == cc.recipients)
+        let recipients = try JSONDecoder().decode(MailRecipients.self, from: Data(#"{"messages":[],"accounts":[],"errors":["Mail: fictional"]}"#.utf8))
+        precondition(recipients.recipients == nil && recipients.errors.count == 1, "A helper failure decodes as an error, not as empty recipients")
+        print("PASS: list_mail window, exclusions, captured pages, items, coverage; mail time budget; Cc decoding")
+    }
+    static func deadlineChecks() async throws {
+        let quick = try await MailReadDeadline.run(until: .now.addingTimeInterval(2)) { 7 }
+        precondition(quick == 7)
+        let started = Date.now
+        do {
+            _ = try await MailReadDeadline.run(until: .now.addingTimeInterval(0.2)) { () async throws -> Int in try await Task.sleep(for: .seconds(5)); return 1 }
+            preconditionFailure("A slow read must not be waited for")
+        } catch is MailReadDeadline.Expired {}
+        precondition(Date.now.timeIntervalSince(started) < 1.5, "The caller stops waiting at the deadline")
+        do { _ = try await MailReadDeadline.run(until: .now.addingTimeInterval(2)) { () async throws -> Int in throw MailServiceError.timedOut }; preconditionFailure("Errors pass through") }
+        catch MailServiceError.timedOut {}
+        print("PASS: Mail read deadline")
+    }
+    static func lookupChecks() throws {
         assert(MailLookupRules.requested("Find Alice's email from September"))
         assert(MailLookupRules.requested("What did the old email about the course say?"))
         assert(MailLookupRules.requested("Continue the email search."))

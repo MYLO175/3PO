@@ -111,7 +111,7 @@ import Observation
                     sessions[sessionID] = .init(tools: MCPAppToolSession(model: model), scope: currentScope)
                 }
                 guard let session = sessions[sessionID], session.scope == currentScope else { throw ActionFailure.message("Account or source permissions changed. Call refresh_connection, then read fresh sources.") }
-                guard !session.busy else { throw ActionFailure.message("This connection already has a tool call running. Run tool calls sequentially.") }
+                guard !session.busy else { throw ActionFailure.message(MCPBridgeContract.busy) }
                 guard session.calls < 200 else { throw ActionFailure.message("Call refresh_connection to clear issued read identities, then read fresh sources. Keep existing action request IDs.") }
                 sessions[sessionID]?.busy = true; sessions[sessionID]?.lastUsed = .now
                 sessions[sessionID]?.calls += 1
@@ -169,7 +169,7 @@ import Observation
 
                         }
                     } else {
-                        let result = try await session.tools.execute(call, requestID: nil, valid: valid)
+                        let result = try await session.tools.execute(call, requestID: nil, valid: valid, replyBy: MCPBridgeContract.replyBy(request["replyBy"]))
                         guard valid() else { throw ActionFailure.message("Source access changed during the read. Its result was withheld.") }
                         output = (try JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any]) ?? ["result": result]
                     }

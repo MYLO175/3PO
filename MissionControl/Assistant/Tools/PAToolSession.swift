@@ -61,6 +61,16 @@ import Foundation
     }
     var consultedWorkspace:Set<UUID> { Set(life.issued.keys).union(notebookWorkspace) }
     private var issuedLifeMail = Set<String>()
+    /// Set by the MCP bridge for one call: when its caller stops waiting (13 December). Mail searches then
+    /// start no new Mail read too close to it, and an answer finished after it is delivered again by continue_mail.
+    var mailReplyBy: Date?
+    /// Messages listed outside a search (list_mail) become exact targets for read_email.
+    func issueMail(_ messages: [MailMessage]) {
+        for message in messages { emails[message.id] = message; issuedLifeMail.insert(message.id) }
+    }
+    private func settleMailAnswer() {
+        if MailLookupBudget.mayBeUndelivered(replyBy: mailReplyBy) { localMail.withholdAnswer() } else { localMail.commitAnswer() }
+    }
     private var whatsappSearch: WhatsAppSearchCursor?
     private let evaluationMemory:PAMemoryStore?
     private let evaluationProjects:LifeWorkspaceStore?
@@ -387,16 +397,16 @@ import Foundation
             let terms = args["terms"] as! [String], names = args["folders"] as! [String]
             guard !names.isEmpty, names.count <= 3, names.allSatisfy({ MailFolderRole(rawValue:$0) != nil }) else { throw ActionFailure.message("Unknown mail folder role.") }
             let plan = MailLookupPlan(message:"",terms:terms,start:text("start"),end:text("end"))
-            let output = try await localMail.context(request:humanContext,model:model,suppliedPlan:plan,suppliedRoles:Set(names.compactMap(MailFolderRole.init(rawValue:))),inferenceModel:inferenceModel)
-            localMail.commitAnswer()
-            for message in localMail.results { emails[message.id] = message; issuedLifeMail.insert(message.id) }
+            let output = try await localMail.context(request:humanContext,model:model,suppliedPlan:plan,suppliedRoles:Set(names.compactMap(MailFolderRole.init(rawValue:))),inferenceModel:inferenceModel,deadline:MailLookupBudget.readDeadline(replyBy:mailReplyBy))
+            settleMailAnswer()
+            issueMail(localMail.results)
             return output
         case "continue_mail":
             guard localMail.hasMore || localMail.hasUnavailable else { return try json(["coverage":"No pending search in this turn. Start search_mail using the current thread's human query."]) }
             let retry = args["retryUnavailable"] as? Bool == true
             guard !retry || externalHostInvocation || MailLookupRules.retryRequested(human) else { throw ActionFailure.message("Failed Mail reads require an explicit request to try again.") }
-            let output = try await localMail.context(request:retry ? "Retry unavailable mail reads." : "Continue the email search.",model:model,inferenceModel:inferenceModel)
-            localMail.commitAnswer(); for message in localMail.results { emails[message.id] = message; issuedLifeMail.insert(message.id) }; return output
+            let output = try await localMail.context(request:retry ? "Retry unavailable mail reads." : "Continue the email search.",model:model,inferenceModel:inferenceModel,deadline:MailLookupBudget.readDeadline(replyBy:mailReplyBy))
+            settleMailAnswer(); issueMail(localMail.results); return output
         case "read_email":
             guard let message = emails[text("id")!], !assistant.excludedAccounts.contains(message.accountID) else { throw ActionFailure.message("Read/search an enabled email's exact ID first.") }
             let body = try await model.mail.body(accountID:message.accountID,messageID:message.messageID,expectedInternetMessageID:message.internetMessageID,mailboxName:message.mailboxName)
@@ -436,7 +446,8 @@ import Foundation
             let brief = model.briefings.current(model)
             let acknowledgements=model.reviewAcknowledgements()
             if Self.attentionUsesWhatsApp(model,brief:brief,discoveries:Array(discoveries.prefix(10)),acknowledgements:acknowledgements) {suppliedWhatsAppScope=model.whatsapp.scope(for:registration,purpose:.conversation)}
-            return try json(["resolvedEmailRequests":model.emailSummaries.resolutionContext(model),"reviewAcknowledgements":try JSONSerialization.jsonObject(with:JSONEncoder().encode(acknowledgements)),"brief":brief?.message ?? "No saved brief for today", "briefCoverage":brief?.coverage ?? "Unavailable", "emailCoverage":model.emailSummaries.coverage(model),"emails":summaries.prefix(40).map { ["id":$0.1.id,"subject":$0.0.subject,"account":$0.0.account,"summary":$0.1.summary,"category":EmailHighlightRules.category($0.1,replied:$0.0.replied),"evidence":$0.1.evidence] },"suggestions":discoveries.prefix(10).map { ["id":$0.id,"kind":$0.kind,"message":$0.message,"evidence":$0.evidence] }])
+            // ISO dates beside the saved fields (13 December): acknowledgedAt stays Apple reference-date seconds.
+            return try json(["resolvedEmailRequests":model.emailSummaries.resolutionContext(model),"reviewAcknowledgements":try PAToolDates.objects(acknowledgements,adding:"acknowledged") { $0.acknowledgedAt },"brief":brief?.message ?? "No saved brief for today", "briefCoverage":brief?.coverage ?? "Unavailable", "emailCoverage":model.emailSummaries.coverage(model),"emails":summaries.prefix(40).map { ["id":$0.1.id,"subject":$0.0.subject,"account":$0.0.account,"received":DateRules.localTimestamp($0.0.received),"summary":$0.1.summary,"category":EmailHighlightRules.category($0.1,replied:$0.0.replied),"evidence":$0.1.evidence] },"suggestions":discoveries.prefix(10).map { ["id":$0.id,"kind":$0.kind,"message":$0.message,"evidence":$0.evidence] }])
         case "dismiss_suggestion":
             try requireConversationEvidence(text("authorization"))
             let id = text("id")!, kind = text("kind")!

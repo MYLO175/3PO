@@ -9,6 +9,21 @@ import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSche
 const connectionFile = process.env.THREEPO_MCP_CONNECTION_FILE ?? join(homedir(), 'Library/Application Support/Mission Control/MCP/connection.json');
 const session = randomUUID();
 const unavailable = '3PO is unavailable. Open 3PO and enable Settings > External assistants. Do not repeat an uncertain change; use action_status with its original requestID.';
+// How long one call may take before the adapter stops waiting. 3PO receives the limit as replyBy and
+// keeps mail reads inside it. The variable exists only so tests need not wait 25 seconds.
+const replyWithinMs = Number(process.env.THREEPO_MCP_TEST_REPLY_MS) > 0 ? Number(process.env.THREEPO_MCP_TEST_REPLY_MS) : 25000;
+
+// A slow call is not an unavailable 3PO (13 December): the app answered other tools straight after.
+// Say what to do next for this kind of call.
+function slowCall(name, args) {
+  const seconds = Math.round(replyWithinMs / 1000);
+  const next = name === 'search_mail' || name === 'continue_mail'
+    ? 'Wait a few seconds, then call continue_mail: the search keeps its place, and anything it found is delivered again.'
+    : typeof args?.requestID === 'string'
+      ? 'Do not submit it again with a new requestID. Wait a few seconds, then check action_status with the same requestID.'
+      : 'Wait a few seconds, then call it again.';
+  return `3PO is running but did not answer ${name} within ${seconds} seconds; it may still be finishing. ${next}`;
+}
 
 async function bridge(request) {
   // Discovery is reread on every call so a revoked or restarted bridge cannot
@@ -19,9 +34,9 @@ async function bridge(request) {
   const url = new URL(configuration.url);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/bridge' || !url.port || url.username || url.password || url.search || url.hash || typeof configuration.token !== 'string' || configuration.token.length < 64) throw new Error(unavailable);
   const response = await fetch(url, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(replyWithinMs),
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${configuration.token}` },
-    body: JSON.stringify({ ...request, session })
+    body: JSON.stringify({ ...request, session, replyBy: Date.now() + replyWithinMs })
   });
   if (!response.ok) throw new Error(unavailable);
   const text = await response.text();
@@ -53,7 +68,8 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const result = await bridge({ method: 'tools/call', name: params.name, arguments: params.arguments ?? {}, client: server.getClientVersion()?.name ?? 'External assistant' });
     return { ...(result.status === 'failed' || result.status === 'uncertain' ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
   } catch (error) {
-    const message = error instanceof Error && !['TypeError', 'SyntaxError', 'TimeoutError'].includes(error.name) ? error.message : unavailable;
+    const message = error?.name === 'TimeoutError' ? slowCall(params.name, params.arguments)
+      : error instanceof Error && !['TypeError', 'SyntaxError'].includes(error.name) ? error.message : unavailable;
     return { isError: true, content: [{ type: 'text', text: message }] };
   }
 });

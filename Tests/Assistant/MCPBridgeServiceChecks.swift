@@ -53,12 +53,15 @@ struct AssistantActionProposal: Codable {
 }
 
 @MainActor final class MCPAppToolSession {
+    static var replyBy: Date?
     let model: DashboardModel
     init(model: DashboardModel) { self.model = model }
     static func permissionScope(_ model: DashboardModel) -> String {
         [model.inference.activeID, model.reviewStorageIdentity, String(model.assistant.contextEnabled), model.assistant.excludedCalendars.sorted().joined(), model.assistant.excludedLists.sorted().joined()].joined(separator: "|")
     }
-    func execute(_ call: PAFunctionCall, requestID: UUID?, valid: @escaping NativeWriteValidity) async throws -> String {
+    func execute(_ call: PAFunctionCall, requestID: UUID?, valid: @escaping NativeWriteValidity, replyBy: Date? = nil) async throws -> String {
+        Self.replyBy = replyBy
+        if call.name == "read_weather" { try await Task.sleep(for: .milliseconds(300)) }
         if let requestID {
             try await Task.sleep(for: .milliseconds(30))
             let proposal = AssistantActionProposal(id: requestID, toolName: call.name, arguments: call.arguments, snapshot: Data(), outline: [], details: [])
@@ -89,14 +92,16 @@ struct AssistantActionProposal: Codable {
             }
             preconditionFailure("Bridge did not start")
         }
-        @Sendable func rpc(_ name: String, _ args: [String: Any], session: UUID = UUID(), origin: String? = nil, wrongToken: Bool = false) async throws -> (Int, [String: Any]) {
+        @Sendable func rpc(_ name: String, _ args: [String: Any], session: UUID = UUID(), origin: String? = nil, wrongToken: Bool = false, replyBy: Double? = nil) async throws -> (Int, [String: Any]) {
             let configuration = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: String]
             var request = URLRequest(url: URL(string: configuration["url"]!)!)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("Bearer " + (wrongToken ? "wrong" : configuration["token"]!), forHTTPHeaderField: "Authorization")
             if let origin { request.setValue(origin, forHTTPHeaderField: "Origin") }
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["method": "tools/call", "session": session.uuidString, "client": "Fictional MCP host", "name": name, "arguments": args])
+            var body: [String: Any] = ["method": "tools/call", "session": session.uuidString, "client": "Fictional MCP host", "name": name, "arguments": args]
+            if let replyBy { body["replyBy"] = replyBy }
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (bytes, response) = try await network.data(for: request)
             return ((response as! HTTPURLResponse).statusCode, try JSONSerialization.jsonObject(with: bytes) as! [String: Any])
         }
@@ -112,6 +117,20 @@ struct AssistantActionProposal: Codable {
         precondition(browser.0 == 400)
         let read = try await rpc("read_calendar", ["start": "2026-10-22", "end": "2026-10-23"])
         precondition(read.1["events"] != nil)
+        // The adapter's wait reaches the read as replyBy (13 December); without one, the adapter's default applies.
+        let busySession = UUID(), limit = (Date.now.timeIntervalSince1970 + 20) * 1000
+        _ = try await rpc("read_calendar", ["start": "2026-10-22", "end": "2026-10-23"], session: busySession, replyBy: limit)
+        precondition(abs(MCPAppToolSession.replyBy!.timeIntervalSince1970 * 1000 - limit) < 1)
+        precondition(abs(MCPAppToolSession.replyBy!.timeIntervalSinceNow - MCPBridgeContract.adapterWait) > 1)
+        _ = try await rpc("read_calendar", ["start": "2026-10-22", "end": "2026-10-23"], session: busySession)
+        precondition(abs(MCPAppToolSession.replyBy!.timeIntervalSinceNow - MCPBridgeContract.adapterWait) < 2)
+        // A call arriving while the connection's previous one is still running says so, not "unavailable".
+        async let slow = rpc("read_weather", [:], session: busySession)
+        try await Task.sleep(for: .milliseconds(100))
+        let overlapping = try await rpc("read_reminders", [:], session: busySession)
+        precondition(overlapping.1["error"] as? String == MCPBridgeContract.busy)
+        let finished = try await slow
+        precondition(finished.1["events"] != nil)
         let id = UUID(), args = draft(id)
         async let first = rpc("change_calendar", args)
         async let second = rpc("change_calendar", args)
