@@ -21,11 +21,15 @@ Ask naturally or select a skill. In Claude Code, skills are also commands such a
 
 ## Claude app (chat)
 
-To use the skills in ordinary Claude chats, upload `3po-claude-app-<version>.zip` (see Build) in the Claude desktop app under Customize > Plugins > Add > Upload plugin. The plugin is saved to your Claude account, so the same skills also appear in Cowork and, as a synced plugin, in Claude Code. Type / in the message box to pick one (they are listed under 3PO), or just ask and Claude loads the matching skill.
+The skills reach ordinary Claude chats as a plugin saved to your Claude account, which also appears in Cowork and, as a synced plugin, in Claude Code. The best route is a Git marketplace, so updates arrive by themselves:
 
-This package contains skills only. The Claude app ignores a plugin's local MCP server in chat, so the skills use the 3PO connection the desktop app already has: add 3PO under Settings > Developer (its server runs `Contents/Resources/MCPBridge/run.sh` inside the installed app). Skills need Settings > Capabilities > Code execution and file creation turned on. They only work where that connection runs, the desktop app on the Mac with 3PO running; on the web or a phone the skills load but say that 3PO is unreachable.
+1. Create an empty (private) GitHub repository and clone it, by default to `~/Developer/3po-plugin`.
+2. Run `python3 Integrations/3POPlugin/publish.py` (add `--repository <path>` for another checkout). It builds the skills-only package, writes `.claude-plugin/marketplace.json` and `plugins/3po/` into the checkout, commits and pushes.
+3. In the Claude desktop app, open Customize > Plugins > Add > Add marketplace, enter the repository, give the Claude GitHub App access to it, install 3PO from it and turn on Sync automatically.
 
-To update, upload the new ZIP again. If Claude Code also has the local 3po@3po-local plugin installed, uninstall it once the account plugin has synced, so each skill appears only once.
+To ship a change, raise `version` in `catalog.json` and run `publish.py` again; it refuses changed content under an unchanged version. Without a repository, upload `build/plugins/3po-claude-app-<version>.zip` under Customize > Plugins > Add > Upload plugin instead, and upload again for each update.
+
+The package contains skills only. The Claude app ignores a plugin's local MCP server in chat, so the skills use the 3PO connection the desktop app already has: add 3PO under Settings > Developer (its server runs `Contents/Resources/MCPBridge/run.sh` inside the installed app). Skills need Settings > Capabilities > Code execution and file creation turned on. They only work where that connection runs, the desktop app on the Mac with 3PO running; on the web or a phone the skills load but say that 3PO is unreachable. If Claude Code also has a local 3po plugin installed, uninstall it so each skill appears once.
 
 ## Requirements
 
