@@ -189,17 +189,12 @@ struct ClaudeAPIStream {
 /// (and `strict` tools don't support them), so a context-page result citing more passages than
 /// allowed failed every run. A valid first answer comes back unchanged with no extra request.
 /// An invalid one gets exactly one more request showing Claude its call and a tool error listing
-/// the problems, the shape of a chat tool round; a second invalid answer fails naming the first
-/// broken bound. Never a third request. Inside a heartbeat the correction first claims a call from
+/// the problems, the shape of a chat tool round. Never a third request: whatever the second answer
+/// is, the job's own decoding judges it, so a context-page batch still saves its good pages and
+/// rejects only the broken one by name. Inside a heartbeat the correction first claims a call from
 /// the run's allowance (`PAInferenceAllowance`); if none is left, the first answer goes back
-/// unchanged and the job's own decoding judges it, as it did before.
+/// unchanged for the job's own decoding, as it did before.
 enum ClaudeAPITypedCorrection {
-    struct Failure: LocalizedError, Equatable {
-        var violations: [String]
-        var errorDescription: String? {
-            "Claude's result still broke its limits after one correction (\(violations.first ?? "unknown problem")), so 3PO didn't use it. Nothing was saved from it."
-        }
-    }
 
     /// What is wrong with a typed response's single call, measured on the filled arguments the job will decode.
     static func violations(_ response: PAResponse, tool: (name: String, schema: [String: Any])) -> [String] {
@@ -232,10 +227,7 @@ enum ClaudeAPITypedCorrection {
         if let claim = PAInferenceAllowance.claim {
             do { try claim() } catch { return first }
         }
-        let second = try await request(try self.input(input, response: first, tool: tool.name, violations: problems))
-        let remaining = violations(second, tool: tool)
-        guard remaining.isEmpty else { throw Failure(violations: remaining) }
-        return second
+        return try await request(try self.input(input, response: first, tool: tool.name, violations: problems))
     }
 }
 

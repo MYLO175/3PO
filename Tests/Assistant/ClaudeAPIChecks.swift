@@ -349,13 +349,12 @@ private let typedTools: [[String: Any]] = [["type": "namespace", "name": "pa", "
     let messages = String(decoding: try JSONSerialization.data(withJSONObject: body["messages"]!), as: UTF8.self)
     check((body["tools"] as? [[String: Any]])?.count == 1 && !messages.contains("cache_control"), "the correction offers the same one tool and caches no tail")
 
-    // A second broken answer fails, naming the bound; never a third request.
+    // A second broken answer goes to the job's own decoding (which rejects only the broken page); never a third request.
     let twice = Requests()
-    do { _ = try await run([broken, try response(pages([page(0, evidence: 40), page(1)]))], twice); fatalError("Claude API check failed: a twice-broken result was accepted") }
-    catch let failure as ClaudeAPITypedCorrection.Failure {
-        check(failure.violations == ["pages[0].evidence has 40 items; at most 32 are allowed"], "the failure carries the remaining problem")
-        check(failure.localizedDescription.contains("pages[0].evidence has 40 items; at most 32 are allowed") && failure.localizedDescription.contains("after one correction"), "the error names the broken bound")
-    }
+    let stillBroken = try response(pages([page(0, evidence: 40), page(1)]))
+    let judged = try await run([broken, stillBroken], twice)
+    check(judged.calls.first?.id == stillBroken.calls.first?.id, "a twice-broken answer is returned for the job to judge, not thrown")
+    check(ClaudeAPITypedCorrection.violations(judged, tool: tool) == ["pages[0].evidence has 40 items; at most 32 are allowed"], "it still breaks the same bound")
     check(twice.inputs.count == 2, "no third attempt")
 
     // The heartbeat allowance: claimed once before the correction; a refused claim skips it.
