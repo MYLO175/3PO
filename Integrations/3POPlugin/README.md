@@ -1,6 +1,6 @@
 # 3PO plugins
 
-Use your running 3PO Mac app from ChatGPT/Codex or Claude Code/Cowork. Both packages include thirteen focused skills and connect to the same app-backed MCP tools. The connected assistant reasons and replies; 3PO supplies permitted records and verifies requested changes.
+Use your running 3PO Mac app from the Claude app, Claude Code/Cowork or ChatGPT/Codex. Every package includes the same thirteen focused skills and works with the same app-backed MCP tools. The connected assistant reasons and replies; 3PO supplies permitted records and verifies requested changes.
 
 ## Workflows
 
@@ -21,6 +21,14 @@ Use your running 3PO Mac app from ChatGPT/Codex or Claude Code/Cowork. Both pack
 
 Ask naturally or select a skill. In Claude Code, skills are also commands such as /3po:day and /3po:projects. In ChatGPT/Codex, select 3PO from the plugin picker and use its packaged skills.
 
+## Claude app (chat)
+
+To use the skills in ordinary Claude chats, upload `3po-claude-app-<version>.zip` (see Build) in the Claude desktop app under Customize > Plugins > Add > Upload plugin. The plugin is saved to your Claude account, so the same skills also appear in Cowork and, as a synced plugin, in Claude Code. Type / in the message box to pick one (they are listed under 3PO), or just ask and Claude loads the matching skill.
+
+This package contains skills only. The Claude app ignores a plugin's local MCP server in chat, so the skills use the 3PO connection the desktop app already has: add 3PO under Settings > Developer (its server runs `Contents/Resources/MCPBridge/run.sh` inside the installed app). Skills need Settings > Capabilities > Code execution and file creation turned on. They only work where that connection runs, the desktop app on the Mac with 3PO running; on the web or a phone the skills load but say that 3PO is unreachable.
+
+To update, upload the new ZIP again. If Claude Code also has the local 3po@3po-local plugin installed, uninstall it once the account plugin has synced, so each skill appears only once.
+
 ## Requirements
 
 Install 3PO in your user or system Applications folder and keep it running. Enable source context, select the intended Calendar/Reminder sources, and enable Settings > External assistants. The optional THREEPO_APP_PATH environment variable chooses another installed app bundle. An explicit invalid path fails instead of silently using another app.
@@ -35,7 +43,7 @@ Run from the repository root:
 
     python3 Integrations/3POPlugin/build.py
 
-The build creates two plugin folders, ZIPs, local marketplace layouts and a release manifest under build/plugins/. The output is self-contained apart from its explicit dependency on the installed 3PO app. It contains no personal context, source snapshots, app data or credentials.
+The build creates the plugin folders, ZIPs, local marketplace layouts for Codex and Claude Code, the skills-only Claude app package (`claude-app/` and `3po-claude-app-<version>.zip`) and a release manifest under build/plugins/. The output is self-contained apart from its explicit dependency on the installed 3PO app. It contains no personal context, source snapshots, app data or credentials.
 
 Use the OpenAI marketplace layout with the installed Codex plugin marketplace/add commands or the desktop plugin directory. Use the Claude marketplace layout with Claude Code's plugin marketplace/install commands, or upload the Claude ZIP in Customize > Plugins for Cowork. Validate the actual native client before claiming a connection works.
 
