@@ -53,6 +53,42 @@ class PackageChecks(unittest.TestCase):
                     else:
                         self.assertIn("plugin.json", package.namelist())
 
+    def test_claude_app_package_is_skills_only_and_self_contained(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            report = builder.build(base)
+            host = report["hosts"]["claude-app"]
+            with zipfile.ZipFile(base / host["archive"]) as package:
+                names = package.namelist()
+                manifest = json.loads(package.read(".claude-plugin/plugin.json"))
+                self.assertEqual(manifest["name"], "3po")
+                self.assertEqual([name for name in names if name.startswith(".claude-plugin/")],
+                                 [".claude-plugin/plugin.json"])
+                # The app ignores local servers in chat and refuses a top-level bin/.
+                self.assertFalse(any(name.endswith(".mcp.json") or name.endswith("mcp.json") for name in names))
+                self.assertFalse(any(name.startswith(("bin/", "scripts/", "commands/", "hooks/")) for name in names))
+                skills = sorted(name for name in names if name.endswith("/SKILL.md"))
+                self.assertEqual(len(skills), 13)
+                contract = (SOURCE / "references/3po-contract.md").read_bytes()
+                for name in skills:
+                    folder = name.rsplit("/", 1)[0]
+                    text = package.read(name).decode()
+                    self.assertNotIn("../", text)
+                    self.assertIn("](references/3po-contract.md)", text)
+                    self.assertEqual(package.read(f"{folder}/references/3po-contract.md"), contract)
+                    original = (SOURCE / name).read_text()
+                    self.assertEqual(text, original.replace("](../../references/", "](references/"))
+
+    def test_claude_app_skill_link_outside_references_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / "source"
+            shutil.copytree(SOURCE, source)
+            skill = source / "skills/day/SKILL.md"
+            skill.write_text(skill.read_text() + "\nSee the [readme](../../README.md).\n")
+            with self.assertRaisesRegex(ValueError, "outside its folder"):
+                builder.build(base / "output", source)
+
     def test_private_source_files_are_not_packaged(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

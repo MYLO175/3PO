@@ -8,6 +8,8 @@ On first use, call about_3po and load applicable feature guidance with read_inst
 
 Keep issued identities within their originating connection. A plugin's tool names may have a host prefix; discover the 3PO server by its actual identity and advertised capabilities. Missing data, a capped result, an excluded source or an old summary is not proof of absence.
 
+3PO runs on the human's Mac. If no 3PO tools are available in this conversation (a phone or web chat, or the desktop app with 3PO not running or not connected), say so and name that prerequisite. Never answer from memory as if it had been read from 3PO.
+
 Refresh the bounded connection after a source/account change or session-limit error, then read fresh targets. Retain saved operation request IDs and receipts. Stop if the selected account or source authority changes incompatibly with the task.
 
 ## Intent and writes

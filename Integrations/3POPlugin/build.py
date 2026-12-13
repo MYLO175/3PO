@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Build the two 3PO plugin distributions without accessing personal data."""
+"""Build the 3PO plugin distributions without accessing personal data.
+
+openai and claude are local marketplaces (Codex, Claude Code) that start 3PO's
+MCP bridge themselves. claude-app is a skills-only plugin to upload to the
+Claude account (Customize > Plugins): the Claude app ignores a plugin's local
+server in chat, so its skills use the 3PO connection the desktop app already has.
+"""
 
 from __future__ import annotations
 
@@ -119,7 +125,7 @@ def manifests(catalog: dict, host: str) -> dict[str, dict]:
     }
 
 
-def validate_package(root: Path, catalog: dict, allowed: set[str]) -> None:
+def validate_package(root: Path, catalog: dict, allowed: set[str], self_contained: bool = False) -> None:
     actual = set()
     for path in root.rglob("*"):
         if path.is_symlink():
@@ -136,17 +142,59 @@ def validate_package(root: Path, catalog: dict, allowed: set[str]) -> None:
                 raise ValueError(f"Private path or key in package: {relative}")
         if path.name == "SKILL.md":
             text = path.read_text()
-            if not text.startswith("---\n") or not re.search(r"^name: [a-z0-9-]+$", text, re.M):
+            header = re.match(r"---\nname: ([a-z0-9-]{1,64})\ndescription: (.+)\n---\n", text)
+            if not header or header.group(1) != path.parent.name or len(header.group(2)) > 1024:
                 raise ValueError(f"Invalid skill header: {relative}")
+            # In the Claude app only the skill's own folder is copied into the sandbox.
+            boundary = (path.parent if self_contained else root).resolve()
             for target in re.findall(r"\]\(([^)]+)\)", text):
                 if "://" in target:
                     continue
                 linked = (path.parent / target).resolve()
-                if not linked.is_relative_to(root.resolve()) or not linked.is_file():
+                if not linked.is_relative_to(boundary) or not linked.is_file():
                     raise ValueError(f"Broken or escaping skill reference: {relative}")
     names = {path.parent.name for path in root.glob("skills/*/SKILL.md")}
     if names != EXPECTED_SKILLS:
         raise ValueError("The rendered package lost a skill.")
+
+
+def render_app_package(source: Path, catalog: dict, package: Path) -> set[str]:
+    """Skills only, each folder self-contained: no MCP server, scripts or bin/."""
+    allowed = set()
+    write_json(package / ".claude-plugin/plugin.json", {
+        "name": "3po", "displayName": "3PO", "version": catalog["version"],
+        "description": catalog["description"], "author": {"name": "3PO"},
+    })
+    allowed.add(".claude-plugin/plugin.json")
+    for workflow in catalog["workflows"]:
+        skill = source / workflow["skill"]
+        folder = Path(workflow["skill"]).parent
+        text = skill.read_text()
+
+        def localise(match: re.Match) -> str:
+            target = match.group(2)
+            if "://" in target:
+                return match.group(0)
+            linked = (skill.parent / target).resolve()
+            if linked.is_relative_to(skill.parent.resolve()):
+                return match.group(0)
+            if not linked.is_relative_to((source / "references").resolve()) or not linked.is_file():
+                raise ValueError(f"A skill links outside its folder and references/: {workflow['skill']}")
+            local = Path("references") / linked.name
+            copy = package / folder / local
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(linked, copy)
+            copy.chmod(0o644)
+            allowed.add((folder / local).as_posix())
+            return f"{match.group(1)}({local.as_posix()})"
+
+        rendered = re.sub(r"(\[[^\]]*\])\(([^)]+)\)", localise, text)
+        target = package / workflow["skill"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rendered)
+        target.chmod(0o644)
+        allowed.add(workflow["skill"])
+    return allowed
 
 
 def archive(root: Path, destination: Path) -> str:
@@ -216,6 +264,16 @@ def build(output: Path, source: Path = SOURCE, icon: Path = ICON) -> dict:
             "archive": zip_path.name, "sha256": digest,
             "files": len(allowed), "bytes": zip_path.stat().st_size,
         }
+    package = output / "claude-app"
+    allowed = render_app_package(source, catalog, package)
+    validate_package(package, catalog, allowed, self_contained=True)
+    zip_path = output / f"3po-claude-app-{catalog['version']}.zip"
+    digest = archive(package, zip_path)
+    report["hosts"]["claude-app"] = {
+        "package": package.relative_to(output).as_posix(),
+        "archive": zip_path.name, "sha256": digest,
+        "files": len(allowed), "bytes": zip_path.stat().st_size,
+    }
     write_json(output / "release-manifest.json", report)
     return report
 
