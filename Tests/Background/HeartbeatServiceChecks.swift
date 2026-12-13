@@ -26,6 +26,11 @@ import SwiftData
     var afterPrepare:(()->Void)?
     var held:CheckedContinuation<Void,Never>?
     var capturedRequest:HeartbeatChildRequest?
+    /// Whether each child saw the provider correction hook, and one stage that uses it once.
+    var hooked:[String:Bool]=[:]
+    var correctionStage:String?
+    var correctionClaims=0
+    var capturedHook:(@MainActor () throws->Void)?
     var sourceRequest:HeartbeatSourceRequest?
     var repository:LocalRecordRepository!
     var waiting:Bool {held != nil}
@@ -45,6 +50,10 @@ import SwiftData
             let saved:PAHeartbeatState?=try repository.decode("paHeartbeat")
             if saved?.accounts[request.registration]?.calls == claims {verifiedPersistedClaims += 1}
         }
+        // Desktop children start their own tasks; the hook must reach them.
+        hooked[name]=PAInferenceAllowance.claim != nil
+        capturedHook=PAInferenceAllowance.claim
+        if correctionStage == name,let hook=PAInferenceAllowance.claim {try hook();correctionClaims += 1}
         if holdStage == name {await withCheckedContinuation {held=$0}}
         // Desktop child workers have independent tasks. A parent may be cancelled
         // before its polling loop cancels those tasks, so validate before saving.
@@ -131,6 +140,7 @@ import SwiftData
         let completed=service.state.accounts[owner]!,run=completed.reviews!.last!
         check(world.stages == ["email","suggestions","brief"],"Actual scheduler serially owns the three child stages")
         check(world.claims == 3 && world.verifiedPersistedClaims == 3,"Every child claim is durable before fictional inference")
+        check(world.hooked == ["email":true,"suggestions":true,"brief":true] && world.correctionClaims == 0 && PAInferenceAllowance.claim == nil,"Each child task inherits the run's correction hook; nothing outside the run has one")
         check(completed.phase == "idle" && completed.assessed == world.now,"Actual completion uses the injected clock")
         check(run.started == world.now && run.finished == world.now && run.calls == 3,"Run timestamps and call delta use the captured clock")
         check(run.steps?.allSatisfy{$0.status == "done" || (["feedback","learning"].contains($0.id) && $0.status == "skipped")} == true,"Persisted real stage transitions finish")
@@ -156,6 +166,12 @@ import SwiftData
         check(({do{try oldRequest.claim();return false}catch{return true}})(),"A finished run cannot later claim another child call")
         check(({do{try oldRequest.validate();return false}catch{return true}})(),"A finished run cannot later accept child output")
         check(({do{try world.sourceRequest!.validate();return false}catch{return true}})(),"A finished source-preparation callback cannot regain ownership")
+
+        let corrected=FictionalHeartbeatWorld(),correctedStore=try store(),correctedService=make(corrected,correctedStore)
+        corrected.correctionStage="suggestions"
+        correctedService.check(runtime:corrected.runtime());await until{!correctedService.busy}
+        check(corrected.correctionClaims == 1 && correctedService.state.accounts[owner]?.calls == 4 && correctedService.state.accounts[owner]?.reviews?.last?.calls == 4,"A provider correction inside a child claims one more call from the run's persisted allowance")
+        check(({do{try corrected.capturedHook!();return false}catch{return true}})() && correctedService.state.accounts[owner]?.calls == 4,"A finished run's correction hook claims nothing")
 
         let outage=FictionalHeartbeatWorld(),outageStore=try store(),outageService=make(outage,outageStore)
         outage.failureStage="email"

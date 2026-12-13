@@ -204,12 +204,193 @@ private let ClaudeAPIConnection_modelIDs = ["claude-sonnet-5-5", "claude-haiku-5
     api.usagePaused = true; check(!router.usagePaused, "a paused API does not pause the selected plan route"); try router.select(.claudeAPI); check(router.usagePaused, "paused follows the selection")
 }
 
+/// The shape of a context-page result: one anyOf branch per fictional page, as `ContextConsolidationRules.tools` builds it.
+private func pageSchema(_ index: Int) -> [String: Any] {
+    ["type": "object", "properties": [
+        "id": ["type": "string", "enum": ["page_\(index)"]],
+        "synopsis": ["type": "string", "maxLength": 300],
+        "markdown": ["type": "string", "minLength": 1, "maxLength": 4500],
+        "evidence": ["type": "array", "minItems": 1, "maxItems": 32, "items": ["type": "string", "enum": (0..<50).map { "passage_\(index)_\($0)" }]],
+        "purposeQuestion": ["type": ["string", "null"], "maxLength": 300]],
+     "required": ["id", "synopsis", "markdown", "evidence", "purposeQuestion"], "additionalProperties": false]
+}
+private let pagesSchema: [String: Any] = ["type": "object", "properties": ["pages": ["type": "array", "minItems": 2, "maxItems": 2, "items": ["anyOf": [pageSchema(0), pageSchema(1)]]]],
+                                          "required": ["pages"], "additionalProperties": false]
+private func page(_ index: Int, evidence: Int = 3) -> [String: Any] {
+    ["id": "page_\(index)", "synopsis": "Fictional optics notes", "markdown": "The fictional bench test moved to Friday.",
+     "evidence": (0..<evidence).map { "passage_\(index)_\($0)" }, "purposeQuestion": NSNull()]
+}
+private func pages(_ rows: [[String: Any]]) -> [String: Any] { ["pages": rows] }
+
+private func schemaChecks() {
+    func violations(_ value: Any, _ schema: [String: Any] = pagesSchema, limit: Int = TypedResultSchemaCheck.defaultLimit) -> [String] {
+        TypedResultSchemaCheck.violations(value, schema: schema, limit: limit)
+    }
+    check(violations(pages([page(0), page(1)])).isEmpty, "a valid result passes")
+    check(violations(pages([page(0, evidence: 32), page(1)])).isEmpty, "exactly the maximum passes")
+    // The failure behind 65 of 157 context-page jobs on the API (16 Nov to 10 Dec).
+    check(violations(pages([page(0, evidence: 41), page(1)])) == ["pages[0].evidence has 41 items; at most 32 are allowed"], "maxItems names the path and bound")
+    check(violations(pages([page(0), page(1, evidence: 33)])) == ["pages[1].evidence has 33 items; at most 32 are allowed"], "the closest anyOf branch is reported at its own index")
+    check(violations(pages([page(0)])) == ["pages has 1 item; at least 2 are required"], "minItems")
+    var empty = page(0); empty["evidence"] = [String]()
+    check(violations(pages([empty, page(1)])) == ["pages[0].evidence has 0 items; at least 1 is required"], "minItems of one")
+
+    // Characters as the decoders count them (`String.count`), not UTF-8 bytes.
+    var wide = page(0); wide["synopsis"] = String(repeating: "🧑🏽‍🔬", count: 300)
+    check(violations(pages([wide, page(1)])).isEmpty, "300 composed characters fit a 300-character bound")
+    wide["synopsis"] = String(repeating: "研", count: 301)
+    check(violations(pages([wide, page(1)])) == ["pages[0].synopsis has 301 characters; at most 300 are allowed"], "maxLength counts characters")
+    var blank = page(0); blank["markdown"] = ""
+    check(violations(pages([blank, page(1)])) == ["pages[0].markdown has 0 characters; at least 1 is required"], "minLength")
+
+    var missing = page(0); missing.removeValue(forKey: "markdown")
+    check(violations(pages([missing, page(1)])) == ["pages[0] is missing required field \"markdown\""], "required")
+    var omittedNull = page(0); omittedNull.removeValue(forKey: "purposeQuestion")
+    check(violations(pages([omittedNull, page(1)])).isEmpty, "an omitted nullable key counts as null, as fill treats it")
+    var extra = page(0); extra["notes"] = "fictional"
+    check(violations(pages([extra, page(1)])) == ["pages[0] has unexpected field \"notes\""], "additionalProperties false")
+    var foreign = page(0); foreign["evidence"] = ["passage_0_0", "passage_1_4"]
+    check(violations(pages([foreign, page(1)])) == ["pages[0].evidence[1] is not one of the allowed values"], "enum, without echoing the value")
+    var wrongType = page(0); wrongType["synopsis"] = 7
+    check(violations(pages([wrongType, page(1)])) == ["pages[0].synopsis must be string, not number"], "type")
+    var question = page(0); question["purposeQuestion"] = true
+    check(violations(pages([question, page(1)])) == ["pages[0].purposeQuestion must be string or null, not boolean"], "a list of types")
+    check(violations(["pages": [page(0), page(1)], "extra": 1]) == ["the result has unexpected field \"extra\""], "root path")
+    check(TypedResultSchemaCheck.violations(arguments: "[]", schema: pagesSchema) == ["the result must be object, not array"], "a non-object result")
+    check(TypedResultSchemaCheck.violations(arguments: "{\"pages\":", schema: pagesSchema) == ["the result is not valid JSON"], "unparseable arguments")
+    var many = page(0, evidence: 40); many["synopsis"] = String(repeating: "x", count: 400); many["notes"] = 1; many.removeValue(forKey: "markdown")
+    check(violations(pages([many, page(1, evidence: 40)])).count == 5 && violations(pages([many, page(1, evidence: 40)]), limit: 2).count == 2, "only the first few problems")
+
+    // $ref into $defs, nullable anyOf, pattern, boolean enum, integer and maxItems zero, as ProactiveResultRules builds them.
+    let review: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["kind", "calendarID", "newDate", "hasTime", "count", "handled"],
+        "$defs": ["kinds": ["type": ["string"], "enum": ["calendar", "reminder"]], "calendars": ["type": ["string"], "enum": ["cal_0"]]],
+        "properties": ["kind": ["$ref": "#/$defs/kinds"], "calendarID": ["anyOf": [["$ref": "#/$defs/calendars"], ["type": "null"]]],
+                       "newDate": ["type": ["string"], "maxLength": 40, "pattern": #"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"#],
+                       "hasTime": ["type": "boolean", "enum": [false]], "count": ["type": ["integer", "null"]], "handled": ["type": "array", "maxItems": 0, "items": ["type": "string"]]]]
+    let valid: [String: Any] = ["kind": "reminder", "calendarID": NSNull(), "newDate": "2026-12-13", "hasTime": false, "count": 2, "handled": [String]()]
+    check(violations(valid, review).isEmpty, "a valid review row passes")
+    var omitted = valid; omitted.removeValue(forKey: "calendarID")
+    check(violations(omitted, review).isEmpty, "a key that may be null through anyOf may be omitted")
+    func with(_ key: String, _ value: Any) -> [String: Any] { var row = valid; row[key] = value; return row }
+    check(violations(with("kind", "event"), review) == ["kind is not one of the allowed values"], "a $ref enum")
+    check(violations(with("calendarID", "cal_9"), review) == ["calendarID is not one of the allowed values"], "the closest anyOf branch")
+    check(violations(with("calendarID", "cal_0"), review).isEmpty, "an anyOf branch that fits")
+    check(violations(with("newDate", "13/12/2026"), review).first?.hasPrefix("newDate does not match the required format ^") == true, "pattern")
+    check(violations(with("hasTime", true), review) == ["hasTime is not one of the allowed values"] && violations(with("hasTime", 0), review) == ["hasTime must be boolean, not number"], "booleans are not numbers")
+    check(violations(with("count", 2.5), review) == ["count must be integer or null, not number"] && violations(with("count", NSNull()), review).isEmpty, "integer")
+    check(violations(with("handled", ["fictional"]), review) == ["handled has 1 item; none are allowed"], "maxItems zero")
+    check(violations(try! JSONSerialization.jsonObject(with: Data(json(valid).utf8)), review).isEmpty, "parsed JSON values compare like Swift literals")
+
+    // Keywords outside the subset are ignored, never rejected.
+    let unknown: [String: Any] = ["type": "object", "properties": ["email": ["type": "string", "format": "email", "x-fictional": true], "score": ["type": "number", "minimum": 10], "tags": ["type": "array", "uniqueItems": true, "items": ["type": "string"]]],
+                                  "minProperties": 9, "not": ["type": "object"]]
+    check(violations(["email": "not an address", "score": 1, "tags": ["a", "a"]], unknown).isEmpty, "unknown keywords are ignored")
+    let booleanProperty: [String: Any] = ["type": "object", "properties": ["flag": true], "additionalProperties": false]
+    check(violations(["flag": "anything"], booleanProperty).isEmpty && violations(["other": 1], booleanProperty) == ["the result has unexpected field \"other\""], "a listed key with a boolean schema is never unexpected")
+}
+
+private let typedTools: [[String: Any]] = [["type": "namespace", "name": "pa", "description": "Fictional", "tools": [
+    ["type": "function", "name": "prepare_fictional_pages", "description": "Return fictional pages.", "strict": true, "parameters": pagesSchema]]]]
+
+@MainActor private func correctionChecks() async throws {
+    let tool = try ClaudeCodeTranscript.typedTool(typedTools)
+    let definitions = try ClaudeCodeTranscript.definitions(typedTools)
+    let original: [[String: Any]] = [["role": "user", "content": "Fictional records for two pages."]]
+    var counter = 0
+    // Built exactly as `ClaudeAPIConnection.perform` builds a typed response, including `fill`.
+    func response(_ arguments: [String: Any]) throws -> PAResponse {
+        counter += 1
+        let call = try ClaudeCodeTranscript.call(id: "toolu_fictional\(counter)", name: ClaudeCodeTranscript.toolPrefix + tool.name, input: arguments, tools: definitions)
+        return .init(text: "", output: ClaudeCodeTranscript.output(text: "", calls: [call]), calls: [call])
+    }
+    final class Requests { var inputs: [[[String: Any]]] = []; var replies: [PAResponse] = [] }
+    func run(_ replies: [PAResponse], _ requests: Requests) async throws -> PAResponse {
+        requests.replies = replies
+        return try await ClaudeAPITypedCorrection.run(input: original, tool: tool) { input in
+            requests.inputs.append(input)
+            return requests.replies.removeFirst()
+        }
+    }
+    let good = try response(pages([page(0), page(1)]))
+    let broken = try response(pages([page(0, evidence: 41), page(1)]))
+
+    // A valid first answer: no extra request, returned untouched.
+    let once = Requests()
+    let kept = try await run([good], once)
+    check(once.inputs.count == 1 && kept.calls[0].id == good.calls[0].id && kept.calls[0].arguments == good.calls[0].arguments, "a valid answer makes no correction request")
+    // Claude omitted a nullable key; the call `fill`s it, so the app's decoded text is valid.
+    var omitted = pages([page(0), page(1)])
+    var rows = omitted["pages"] as! [[String: Any]]; rows[0].removeValue(forKey: "purposeQuestion"); omitted["pages"] = rows
+    let lenient = Requests()
+    _ = try await run([try response(omitted)], lenient)
+    check(lenient.inputs.count == 1, "an omitted nullable key is not a reason to correct")
+
+    // A broken answer gets one correction that shows its call and the problems, as a tool round does.
+    let fixed = try response(pages([page(0, evidence: 32), page(1)]))
+    let corrected = Requests()
+    let result = try await run([broken, fixed], corrected)
+    check(corrected.inputs.count == 2 && result.calls[0].id == fixed.calls[0].id, "one correction, whose answer is used")
+    let second = corrected.inputs[1]
+    check(second.count == 3 && second[0]["content"] as? String == "Fictional records for two pages.", "the correction resends the original input first")
+    check(second[1]["type"] as? String == "function_call" && second[1]["call_id"] as? String == broken.calls[0].id && second[1]["arguments"] as? String == broken.calls[0].arguments, "then the broken call as the app decoded it")
+    let output = second[2]["output"] as? String ?? ""
+    let error = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any] ?? [:]
+    check(second[2]["type"] as? String == "function_call_output" && second[2]["call_id"] as? String == broken.calls[0].id, "then a tool result for that call")
+    check(error["violations"] as? [String] == ["pages[0].evidence has 41 items; at most 32 are allowed"] && error["stage"] as? String == "result_schema"
+          && (error["instruction"] as? String)?.contains("Call prepare_fictional_pages again exactly once with the complete corrected result") == true, "the tool error lists each problem and asks for the whole result once")
+    // Rendered the way the API path sends every round: one user message with tagged blocks.
+    let rendered = try ClaudeCodeTranscript.request(input: second, instructions: "Fictional job instructions.", tools: typedTools)
+    let blocks = (rendered.message["message"] as! [String: Any])["content"] as! [[String: Any]]
+    let texts = blocks.compactMap { $0["text"] as? String }
+    check(rendered.system.hasPrefix("Fictional job instructions.") && rendered.system.contains(ClaudeCodeTranscript.transcriptGuide), "the correction is a transcript round")
+    check(texts.count == 3 && texts[0].hasPrefix("<human>Fictional records") && texts[1].hasPrefix("<tool_call id=\"\(broken.calls[0].id)\" name=\"prepare_fictional_pages\">")
+          && texts[2].hasPrefix("<tool_result id=\"\(broken.calls[0].id)\">") && texts[2].contains("at most 32 are allowed"), "call and tool error are rendered like a chat tool round")
+    let body = try ClaudeAPIRequest.body(model: apiModel, effort: "medium", system: rendered.system, content: blocks, tools: rendered.tools, cacheTail: false)
+    let messages = String(decoding: try JSONSerialization.data(withJSONObject: body["messages"]!), as: UTF8.self)
+    check((body["tools"] as? [[String: Any]])?.count == 1 && !messages.contains("cache_control"), "the correction offers the same one tool and caches no tail")
+
+    // A second broken answer fails, naming the bound; never a third request.
+    let twice = Requests()
+    do { _ = try await run([broken, try response(pages([page(0, evidence: 40), page(1)]))], twice); fatalError("Claude API check failed: a twice-broken result was accepted") }
+    catch let failure as ClaudeAPITypedCorrection.Failure {
+        check(failure.violations == ["pages[0].evidence has 40 items; at most 32 are allowed"], "the failure carries the remaining problem")
+        check(failure.localizedDescription.contains("pages[0].evidence has 40 items; at most 32 are allowed") && failure.localizedDescription.contains("after one correction"), "the error names the broken bound")
+    }
+    check(twice.inputs.count == 2, "no third attempt")
+
+    // The heartbeat allowance: claimed once before the correction; a refused claim skips it.
+    var claims = 0
+    let allowed = Requests()
+    _ = try await PAInferenceAllowance.$claim.withValue({ claims += 1 }) { try await run([broken, fixed], allowed) }
+    check(claims == 1 && allowed.inputs.count == 2, "a heartbeat correction claims one call first")
+    let exhausted = Requests()
+    let unchanged = try await PAInferenceAllowance.$claim.withValue({ claims += 1; throw ClaudeAPIStream.Failure.failed }) { try await run([broken, fixed], exhausted) }
+    check(claims == 2 && exhausted.inputs.count == 1 && unchanged.calls[0].arguments == broken.calls[0].arguments, "no allowance: no correction, and the first answer goes back for the job to judge as before")
+    let noValid = Requests()
+    _ = try? await PAInferenceAllowance.$claim.withValue({ claims += 1 }) { try await run([broken, broken], noValid) }
+    check(claims == 3 && noValid.inputs.count == 2, "a failed correction claims once and stops")
+    let valid = Requests()
+    _ = try await PAInferenceAllowance.$claim.withValue({ claims += 1 }) { try await run([good], valid) }
+    check(claims == 3 && valid.inputs.count == 1, "a valid answer claims nothing extra")
+    final class Count { var value = 0 }
+    let stoppedClaims = Count(), stopped = Requests()
+    let stoppedJob = Task { @MainActor in
+        try await PAInferenceAllowance.$claim.withValue({ stoppedClaims.value += 1 }) { try await run([broken, fixed], stopped) }
+    }
+    stoppedJob.cancel()
+    let stoppedResult = await stoppedJob.result
+    check(stoppedClaims.value == 0 && stopped.inputs.count == 1 && (try? stoppedResult.get()) == nil, "a stopped job spends no allowance and sends no correction")
+    check(PAInferenceAllowance.claim == nil, "outside a heartbeat there is no claim hook")
+}
+
 @main struct Checks {
     @MainActor static func main() async throws {
         try requestChecks()
         try streamChecks()
         errorChecks()
         pricingChecks()
+        schemaChecks()
+        try await correctionChecks()
         try await routerChecks()
         print("Claude API checks passed")
     }

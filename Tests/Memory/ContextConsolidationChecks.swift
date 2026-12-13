@@ -452,6 +452,13 @@ import Foundation
         rejectsCategory("consolidation evidence passage","An unissued segment index was repaired") {_=try ContextConsolidationRules.decode(ContextKnowledgeRules.json(["pages":badSingle]),targets:aliasTargets)}
         badSingle=singleRows;badSingle[0]["evidence"]=Array(repeating:"passage_0_0",count:33)
         rejectsCategory("consolidation page","Single-string evidence bypassed the thirty-two-passage bound") {_=try ContextConsolidationRules.decode(ContextKnowledgeRules.json(["pages":badSingle]),targets:aliasTargets)}
+        // The Claude API's typed-result check reads this exact schema (13 December): it accepts what decode accepts
+        // and names the evidence bound decode rejects, so the provider can ask for one correction.
+        let aliasParameters=(ContextConsolidationRules.tools(aliasTargets)[0]["tools"] as! [[String:Any]])[0]["parameters"] as! [String:Any]
+        check(TypedResultSchemaCheck.violations(arguments:ContextKnowledgeRules.json(["pages":singleRows]),schema:aliasParameters).isEmpty, "The typed-result check accepts a result that decodes")
+        var overCited=singleRows;overCited[1]["evidence"]=Array(repeating:(singleRows[1]["evidence"] as! [String])[0],count:41)
+        check(TypedResultSchemaCheck.violations(arguments:ContextKnowledgeRules.json(["pages":overCited]),schema:aliasParameters) == ["pages[1].evidence has 41 items; at most 32 are allowed"], "The typed-result check names the page and evidence bound on the real result schema")
+        rejectsCategory("consolidation page","Forty-one evidence passages decoded") {_=try ContextConsolidationRules.decode(ContextKnowledgeRules.json(["pages":overCited]),targets:aliasTargets)}
         var whitespace=aliasTargets[0];whitespace.records[0].text=String(repeating:" ",count:500)+"A useful original tail."
         let whitespaceTool=ContextConsolidationRules.tools([whitespace])[0]
         let whitespaceFunction=(whitespaceTool["tools"] as! [[String:Any]])[0]

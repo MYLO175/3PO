@@ -184,6 +184,61 @@ struct ClaudeAPIStream {
     }
 }
 
+/// One correction turn for a typed result that breaks its own schema (13 December). Claude Code's
+/// `--json-schema` enforces bounds such as `maxItems` and `maxLength`; the Messages API does not
+/// (and `strict` tools don't support them), so a context-page result citing more passages than
+/// allowed failed every run. A valid first answer comes back unchanged with no extra request.
+/// An invalid one gets exactly one more request showing Claude its call and a tool error listing
+/// the problems, the shape of a chat tool round; a second invalid answer fails naming the first
+/// broken bound. Never a third request. Inside a heartbeat the correction first claims a call from
+/// the run's allowance (`PAInferenceAllowance`); if none is left, the first answer goes back
+/// unchanged and the job's own decoding judges it, as it did before.
+enum ClaudeAPITypedCorrection {
+    struct Failure: LocalizedError, Equatable {
+        var violations: [String]
+        var errorDescription: String? {
+            "Claude's result still broke its limits after one correction (\(violations.first ?? "unknown problem")), so 3PO didn't use it. Nothing was saved from it."
+        }
+    }
+
+    /// What is wrong with a typed response's single call, measured on the filled arguments the job will decode.
+    static func violations(_ response: PAResponse, tool: (name: String, schema: [String: Any])) -> [String] {
+        guard response.calls.count == 1, let call = response.calls.first, call.namespace == ClaudeCodeTranscript.serverName, call.name == tool.name else { return [] }
+        return TypedResultSchemaCheck.violations(arguments: call.arguments, schema: tool.schema)
+    }
+
+    /// The original input, then Claude's call and a tool error naming each problem, as a chat tool round
+    /// passes earlier calls and outputs; `ClaudeCodeTranscript.request` renders it into one message.
+    static func input(_ input: [[String: Any]], response: PAResponse, tool name: String, violations: [String]) throws -> [[String: Any]] {
+        guard let call = response.calls.first else { throw ClaudeAPIStream.Failure.invalid }
+        let error: [String: Any] = [
+            "error": "This \(name) result breaks the tool's schema, so 3PO did not use it. Nothing was saved.",
+            "stage": "result_schema",
+            "violations": violations,
+            "instruction": "Call \(name) again exactly once with the complete corrected result: every field and item, not only the changed parts. Keep what was valid and fix each listed problem within the schema's limits. Do not reply with text.",
+        ]
+        let output = String(decoding: try JSONSerialization.data(withJSONObject: error, options: [.sortedKeys]), as: UTF8.self)
+        return input + response.output + [["type": "function_call_output", "call_id": call.id, "output": output]]
+    }
+
+    /// `request` sends one typed request (the provider's `perform`, so each one is in the usage log).
+    @MainActor static func run(input: [[String: Any]], tool: (name: String, schema: [String: Any]),
+                               request: ([[String: Any]]) async throws -> PAResponse) async throws -> PAResponse {
+        let first = try await request(input)
+        let problems = violations(first, tool: tool)
+        guard !problems.isEmpty else { return first }
+        // A stopped job spends no allowance on a correction it would never send.
+        try Task.checkCancellation()
+        if let claim = PAInferenceAllowance.claim {
+            do { try claim() } catch { return first }
+        }
+        let second = try await request(try self.input(input, response: first, tool: tool.name, violations: problems))
+        let remaining = violations(second, tool: tool)
+        guard remaining.isEmpty else { throw Failure(violations: remaining) }
+        return second
+    }
+}
+
 /// A rough cost for recorded calls, so the person can see how fast credits go.
 /// Prices are US dollars per million tokens as published on 3 November 2026; cache
 /// writes cost 1.25 times the input price. The Console holds the exact figure.
