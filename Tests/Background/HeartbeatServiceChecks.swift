@@ -85,7 +85,8 @@ import SwiftData
             for _ in 0..<20_000 {if condition() {return};await Task.yield()}
             preconditionFailure("Fictional heartbeat did not reach the expected boundary")
         }
-        let suite="com.mylomichael.missioncontrol.heartbeat-fixture.\(UUID().uuidString)"
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite=FileManager.default.temporaryDirectory.appendingPathComponent("com.mylomichael.missioncontrol.heartbeat-fixture.\(UUID().uuidString)").path
         let settings=UserDefaults(suiteName:suite)!
         defer {settings.removePersistentDomain(forName:suite)}
         let directory=URL(fileURLWithPath:ProcessInfo.processInfo.environment["TMPDIR"]!).appendingPathComponent("heartbeat-fictional-\(UUID().uuidString)",isDirectory:true)

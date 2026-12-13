@@ -169,7 +169,8 @@ private func pricingChecks() {
 private let ClaudeAPIConnection_modelIDs = ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"].map { PAProvider.claudeAPIModelTag + $0 }
 
 @MainActor private func routerChecks() async throws {
-    let suite = "missioncontrol-claude-api-checks-" + UUID().uuidString
+    // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+    let suite = FileManager.default.temporaryDirectory.appendingPathComponent("missioncontrol-claude-api-checks-" + UUID().uuidString).path
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let chatGPT = FictionalBackend(activeID: "fictional-account", selectedModel: "fictional-gpt")

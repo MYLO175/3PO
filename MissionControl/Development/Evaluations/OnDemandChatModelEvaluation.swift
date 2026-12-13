@@ -8,9 +8,10 @@ import SwiftData
     static func run(_ model: DashboardModel) async throws -> [String:Any] {
         let provider = BoundedChatInference(model.inference)
         guard provider.hasSession, provider.inferenceVerified, !provider.usagePaused else { throw IntegrationError.verification }
-        let suite="3PO.on-demand-chat."+UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let name="3PO.on-demand-chat."+UUID().uuidString,suite=FileManager.default.temporaryDirectory.appendingPathComponent(name).path
         guard let settings=UserDefaults(suiteName:suite) else {throw IntegrationError.verification}
-        let images=FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let images=FileManager.default.temporaryDirectory.appendingPathComponent(name)
         defer {settings.removePersistentDomain(forName:suite);try? FileManager.default.removeItem(at:images)}
         settings.set(true,forKey:"paMemoryEnabled");settings.set(true,forKey:"assistantContextEnabled")
         let container=try ModelContainer(for:CachedDashboard.self,configurations:ModelConfiguration(isStoredInMemoryOnly:true))

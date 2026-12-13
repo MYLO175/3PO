@@ -1055,10 +1055,12 @@ import SwiftData
         let sourcePort = ContextPagesNativeFixture(); sources = sourcePort
         model = DashboardModel(nativeSources: sourcePort)
         guard let container = model.container else { throw IntegrationError.verification }
-        suite = "3PO.context-pages-fixture." + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let name = "3PO.context-pages-fixture." + UUID().uuidString
+        suite = FileManager.default.temporaryDirectory.appendingPathComponent(name).path
         guard let settings = UserDefaults(suiteName: suite) else { throw IntegrationError.verification }
         self.settings = settings
-        images = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        images = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         settings.set(true, forKey: "assistantContextEnabled"); settings.set(true, forKey: "paMemoryEnabled")
         model.assistant = AssistantService(connection: provider, container: container, settings: settings, imageDirectory: images)
         model.emailSummaries = EmailSummaryService(container: container, memory: model.assistant.memory)

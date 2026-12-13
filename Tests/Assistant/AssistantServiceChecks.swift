@@ -128,7 +128,8 @@ private final class ObservationCounter:@unchecked Sendable {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("3po-assistant-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = "3po-assistant-fixture-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("3po-assistant-fixture-" + UUID().uuidString).path
         let settings = UserDefaults(suiteName: suite)!
         defer { settings.removePersistentDomain(forName: suite) }
         settings.set(true, forKey: "assistantContextEnabled")

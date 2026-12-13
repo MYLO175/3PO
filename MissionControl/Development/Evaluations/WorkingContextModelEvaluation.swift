@@ -80,7 +80,8 @@ import SwiftData
         guard Set(definitions.compactMap { $0["name"] as? String }) == allowed else { throw Failure.unavailableTool }
         let tools: [[String: Any]]=[["type":"namespace","name":"pa","description":"Local personal assistant read tools","tools":definitions]]
         let container=try ModelContainer(for: CachedDashboard.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let suite="WorkingContextModelEvaluation."+UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite=FileManager.default.temporaryDirectory.appendingPathComponent("WorkingContextModelEvaluation."+UUID().uuidString).path
         guard let settings=UserDefaults(suiteName: suite) else { throw Failure.fictionalStore }
         defer { settings.removePersistentDomain(forName: suite) }
         let memory=PAMemoryStore(container: container, settings: settings)

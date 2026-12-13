@@ -5,7 +5,8 @@ import SwiftData
     @MainActor static func main() throws {
         var assertions = 0
         func check(_ condition: Bool, _ text: String) { precondition(condition, text); assertions += 1 }
-        let settingsName = "working-context-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let settingsName = FileManager.default.temporaryDirectory.appendingPathComponent("working-context-" + UUID().uuidString).path
         let settings = UserDefaults(suiteName: settingsName)!
         defer { settings.removePersistentDomain(forName: settingsName) }
         let container = try ModelContainer(for: CachedDashboard.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

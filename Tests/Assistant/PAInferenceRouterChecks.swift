@@ -139,7 +139,8 @@ import Foundation
 
 @main struct Checks {
     @MainActor static func main() async throws {
-        let suite = "missioncontrol-router-checks-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("missioncontrol-router-checks-" + UUID().uuidString).path
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let claudeModel = PAProvider.claudeModelTag + "claude-sonnet-5-5"

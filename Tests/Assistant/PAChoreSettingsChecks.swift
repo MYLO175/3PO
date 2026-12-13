@@ -27,7 +27,8 @@ private func check(_ condition: Bool, _ name: String) {
 
 @main struct ChoreChecks {
     @MainActor static func main() async throws {
-        let suite = "missioncontrol-chore-models-" + UUID().uuidString
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("missioncontrol-chore-models-" + UUID().uuidString).path
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 

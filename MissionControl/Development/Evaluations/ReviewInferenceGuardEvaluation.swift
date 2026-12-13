@@ -53,7 +53,8 @@ import Foundation
         for mode in modes + ["nested-projects","selected-nested-project"] {
             let now=Date.now,reader=ReviewGuardNativeFixture(now:Date.now),hold=ReviewGuardHold(),model=DashboardModel(nativeSources:reader)
             model.inference.useChatGPTForFictionalEvaluation();model.chatGPT.activeID="fictional-review-guard-"+mode;model.chatGPT.inferenceVerified=true;model.chatGPT.selectedModel="fictional-model"
-            let suite="ReviewCapturedInput-"+UUID().uuidString
+            // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+            let suite=FileManager.default.temporaryDirectory.appendingPathComponent("ReviewCapturedInput-"+UUID().uuidString).path
             let settings=UserDefaults(suiteName:suite)!
             settings.set(true,forKey:"assistantContextEnabled")
             settings.set("Fictional concise prototype guidance",forKey:"assistantPreferences")
@@ -264,7 +265,7 @@ import Foundation
         var checks:[String:Bool]=[:]
         for mode in ["prompt","preferences","model","draft editing","writing","learning controls","memory controls","stop","account","source access"] {
             let reader=ReviewGuardNativeFixture(now:.now),model=DashboardModel(nativeSources:reader),hold=ReviewBriefGuardHold()
-            let suite="BriefCapturedInput-"+UUID().uuidString
+            let suite=FileManager.default.temporaryDirectory.appendingPathComponent("BriefCapturedInput-"+UUID().uuidString).path
             // Use a fresh named settings domain; never change personal controls.
             let isolated=UserDefaults(suiteName:suite)!
             isolated.set(true,forKey:"assistantContextEnabled");isolated.set("Fictional original preferences",forKey:"assistantPreferences")

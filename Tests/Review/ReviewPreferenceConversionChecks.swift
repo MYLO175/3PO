@@ -4,7 +4,10 @@ import SwiftData
 @main struct Checks {
     @MainActor static func main() throws {
         func check(_ value: Bool, line: UInt = #line) { precondition(value, "Conversion check failed at line \(line)") }
-        let settings = UserDefaults(suiteName: "fictional-conversion-\(UUID())")!
+        // Settings live at a path in this run's temporary folder: a bare suite name leaves a file in ~/Library/Preferences that removePersistentDomain empties but never deletes.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("fictional-conversion-\(UUID())").path
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
         let now = Date(timeIntervalSince1970: 1_900_000_000.123456)
         func fixture() throws -> (ModelContainer, LocalRecordRepository) {
             let container = try ModelContainer(for: CachedDashboard.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
