@@ -148,11 +148,16 @@ private final class ClaudeAPINoRedirects: NSObject, URLSessionTaskDelegate {
         try await perform(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose, mode: tools.isEmpty ? .text : .tools, onDelta: onDelta)
     }
     /// Current Claude models refuse a forced tool choice, so the single tool is offered
-    /// and the instructions require it. A reply without the call is not accepted.
+    /// and the instructions require it. A reply without the call is not accepted. The API
+    /// doesn't enforce the schema's bounds, so a result that breaks them gets one correction
+    /// request (`ClaudeAPITypedCorrection`), as Claude Code's `--json-schema` mode does.
     func typedResult(input: [[String: Any]], instructions: String, tools: [[String: Any]], model: String, effort: String, purpose: AIRequestPurpose) async throws -> PAResponse {
-        let name = try ClaudeCodeTranscript.typedTool(tools).name
-        let note = "Return your result by calling the \(name) tool exactly once. Do not reply with text."
-        return try await perform(input: input, instructions: instructions.isEmpty ? note : instructions + "\n\n" + note, tools: tools, model: model, effort: effort, purpose: purpose, mode: .typed, onDelta: { _ in })
+        let tool = try ClaudeCodeTranscript.typedTool(tools)
+        let note = "Return your result by calling the \(tool.name) tool exactly once. Do not reply with text."
+        let instructions = instructions.isEmpty ? note : instructions + "\n\n" + note
+        return try await ClaudeAPITypedCorrection.run(input: input, tool: tool) { input in
+            try await perform(input: input, instructions: instructions, tools: tools, model: model, effort: effort, purpose: purpose, mode: .typed, onDelta: { _ in })
+        }
     }
 
     private enum Mode { case text, tools, typed }
