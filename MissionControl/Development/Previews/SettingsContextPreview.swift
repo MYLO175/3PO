@@ -22,6 +22,7 @@ struct SettingsContextPreview: View {
         model.inference.useChatGPTForFictionalEvaluation()
         model.chatGPT.activeID = "fictional-settings-preview"
         try? MemoryInspectionPreview.seedContextPages(model)
+        ContextPagesView.previewOpensPageID = "area:recent"
         UserDefaults.standard.set(SettingsPage.memory.rawValue, forKey: "settingsSelectedPage")
         UserDefaults.standard.set(SettingsMemoryTab.knows.rawValue, forKey: "settingsMemoryTab")
     }

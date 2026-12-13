@@ -12,6 +12,10 @@ struct ContextPagesView: View {
     @AppStorage(RecentContextWindow.defaultsKey) private var recentWindowDays = RecentContextWindow.defaultDays
     @State private var expandedProjects = Set<UUID>()
     @State private var selection: ContextPageDestination?
+#if DEBUG
+    /// Fictional previews may open on one page, as a `pageID` would (13 December: "area:recent").
+    @MainActor static var previewOpensPageID: String?
+#endif
     @State private var editor: ContextPageEditRequest?
     @State private var history: ContextPageHistoryRequest?
     @State private var instructions: ContextPageInstructionRequest?
@@ -27,6 +31,9 @@ struct ContextPagesView: View {
     init(model: DashboardModel, registration: String? = nil, projectID: UUID? = nil, feature: ContextFeature? = nil, pageID: String? = nil, inSettings: Bool = false) {
         self.model = model
         self.inSettings = inSettings
+#if DEBUG
+        let pageID = pageID ?? Self.previewOpensPageID
+#endif
         let registration = registration ?? model.inference.activeID
         self.registration = registration
         storage = model.container.map(ObjectIdentifier.init)
@@ -256,6 +263,7 @@ struct ContextPagesView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text(ContextTopicRoute.named(key)?.title ?? "Topic context").font(.title2.weight(.semibold))
                 Text("Useful factual context will be maintained when relevant information is available. You can set guidance for this area now.").foregroundStyle(.secondary)
+                if key == "recent" { recentWindowPicker }
                 scopedInstructions(.topic(key), records: records)
             }
         case .overview:
@@ -491,7 +499,7 @@ struct ContextPagesView: View {
     }
     /// The only page with a time window: Recent covers a chosen span; topic and project pages are lasting summaries.
     private var recentWindowPicker: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
             Picker("Covers the last", selection: Binding(get: { RecentContextWindow.days(recentWindowDays) }, set: { recentWindowDays = $0 })) {
                 ForEach(RecentContextWindow.choices, id: \.self) { Text(RecentContextWindow.title($0)).tag($0) }
             }.fixedSize()

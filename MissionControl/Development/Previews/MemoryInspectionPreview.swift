@@ -51,6 +51,9 @@ struct MemoryInspectionPreview:View {
             var summary = ContextPage(registration: owner, kind: .project, key: project.id.uuidString, owner: .generated, title: project.title, synopsis: "Calibration comparison and next decision", markdown: "# Lark optics\n\nCompare two camera-calibration methods on the same rig. The next decision is which method supports repeatable measurements.\n\nNo completed experiment or attendance has been verified.", references: records.map(\.reference))
             summary.evidenceQuotes = records.map { .init(referenceID: $0.reference.id, quote: String($0.text.prefix(160))) }
             _ = try model.contextPages.save(summary, expectedRevision: nil)
+            var recent = ContextPage(registration: owner, kind: .topic, key: "recent", owner: .generated, title: "Recent context and recorded changes", synopsis: "What changed lately in the fictional projects", markdown: "# Recent\n\n- The Lark optics comparison is on its second calibration run.\n- Which method gives repeatable measurements is still undecided.", references: records.map(\.reference))
+            recent.evidenceQuotes = records.map { .init(referenceID: $0.reference.id, quote: String($0.text.prefix(160))) }
+            _ = try model.contextPages.save(recent, expectedRevision: nil)
         }
     }
     @MainActor static func seed(_ model:DashboardModel,registration:String) {

@@ -1,5 +1,11 @@
 # How 3PO works: detailed reference
 
+## 13 December: context pages stay current summaries
+
+- **Recent covers a chosen span.** The Recent context page only uses things from the last 1 week, 2 weeks (the default), 30 days or 90 days. Choose it on the Recent page in Settings → Memory → What 3PO knows ("Covers the last"). Older things stay on their own topic and project pages. A change takes effect when the page next updates. Topic and project pages are lasting summaries of their subject and have no time window. Before, Recent kept every source it had ever cited, so it filled the 32-source limit and every later update was rejected.
+- **Pages stay short.** When updating a page, the AI is asked to drop minor details and points the records show are finished, superseded or out of date, to use one good source per point, and, when more than 32 sources are relevant, to keep the most important and current ones. It never assumes something is finished just because time has passed.
+- **One bad page no longer blocks the rest.** Pages are updated up to four at a time. A page that breaks its own limits is now rejected on its own, with heartbeat history saying which limit (for example "cited 41 sources; at most 32 are allowed"). The other pages in the batch are saved; the rejected page keeps its new information waiting and is tried again the next day instead of heading every batch.
+
 ## 10 December: shorter Review cards, an item page with reply options, and a Notifications page
 
 - **Review cards.** A card shows its title, source line and up to two lines of explanation, with **Open** and **Dismiss**. View email, the emails inside an item, background context and source evidence are on the card's right-click menu. Below about 520 points wide (a third of the dashboard) the source line shows only the sender's name and the date; a widget two columns wide or two rows tall still shows the title-only glance.
