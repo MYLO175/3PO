@@ -320,6 +320,10 @@ import SwiftData
         catch { rejected = previous; self.error = "Retry progress could not be saved."; paused = true }
     }
     func monitored(_ model: DashboardModel) -> [MailMessage] { MailMonitoringRules.incoming(eligible(model),since:monitoringSince) }
+    /// Whether this message already has a header decision under the current fingerprint.
+    func hasDecision(_ message:MailMessage,registration:String)->Bool {
+        decisions.contains { $0.id == message.id && $0.registration == registration && $0.fingerprint == EmailSummary.fingerprint(message) }
+    }
     func reviewPermitted(_ message:MailMessage,model:DashboardModel,scope:MailReviewScope?)->Bool {
         guard let scope else {return true}
         guard scope.permits(message.accountID,index:model.mailIndex,snapshot:model.mailData,excluded:model.assistant.excludedAccounts),
@@ -332,6 +336,7 @@ import SwiftData
             guard reviewPermitted(message,model:model,scope:mailReview) else {return false}
             guard current(message,model:model) == nil,!rejected.contains(where:{$0.matches(message,registration:model.inference.activeID)}) else { return false }
             let decision=decisions.first { $0.id == message.id && $0.registration == model.inference.activeID && $0.fingerprint == EmailSummary.fingerprint(message) }
+            guard decision != nil || MailMonitoringRules.firstCheckDue(message) else { return false }
             return decision == nil || decision?.readBody == true || (message.received >= Date.now.addingTimeInterval(-30*86400) && decision.map{!headerDecisionCurrent($0,message:message,model:model)} == true) || mightConfirmOutstanding(message,model:model)
         } || highlights(model).contains {message,summary in reviewPermitted(message,model:model,scope:mailReview) && EmailReplyDraftRules.needsBackgroundDraft(summary,message:message)} || sourceAssessments(model,includeStale:true).contains {message,summary in !rejected.contains(where:{$0.matches(message,registration:model.inference.activeID)}) && reviewPermitted(message,model:model,scope:mailReview) && (actionEvidenceNeedsRecheck(summary,message:message,model:model) || preferenceNeedsRecheck(summary,message:message,model:model) || (summary.observedBodyFingerprint != nil && summary.observedBodyFingerprint != summary.bodyFingerprint) || (summary.completionEvidenceChecked != true && mightConfirmOutstanding(message,model:model)) || (resolutionSourceIDs(model).contains(message.id) && (summary.bodyCheckedAt ?? .distantPast) < Date.now.addingTimeInterval(-86400)))} }
     }
@@ -499,7 +504,7 @@ import SwiftData
     }
     func coverage(_ model: DashboardModel) -> String {
         let pending = monitored(model).filter { message in
-            current(message,model:model) == nil && !rejected.contains(where: { $0.matches(message,registration:model.inference.activeID) }) && !decisions.contains { $0.id == message.id && $0.registration == model.inference.activeID && $0.fingerprint == EmailSummary.fingerprint(message) && !$0.readBody }
+            current(message,model:model) == nil && (MailMonitoringRules.firstCheckDue(message) || hasDecision(message,registration:model.inference.activeID)) && !rejected.contains(where: { $0.matches(message,registration:model.inference.activeID) }) && !decisions.contains { $0.id == message.id && $0.registration == model.inference.activeID && $0.fingerprint == EmailSummary.fingerprint(message) && !$0.readBody }
         }.count
         return "New mail since \(monitoringSince.formatted(date:.abbreviated,time:.omitted)) · \(pending) awaiting assessment · \(memories(model).count) retained follow-ups. Historical inbox is not automatically analysed."
     }
@@ -563,7 +568,7 @@ import SwiftData
                 guard registration == model.inference.activeID, !model.assistant.busy, !model.inference.busy,!model.projectPlacement.busy else { return }
                 let messages = monitored(model).filter(permitted)
                 // Decisions older than 30 days stay settled; test that before rechecking a decision's saved context.
-                let unknown = withSharedAssessmentContext(model) { Array(messages.filter { message in current(message,model:model) == nil && !decisions.contains { $0.id == message.id && $0.registration == registration && $0.fingerprint == EmailSummary.fingerprint(message) && (message.received < Date.now.addingTimeInterval(-30*86400) || headerDecisionCurrent($0,message:message,model:model)) } }.prefix(20)) }
+                let unknown = withSharedAssessmentContext(model) { Array(messages.filter { message in current(message,model:model) == nil && (MailMonitoringRules.firstCheckDue(message) || hasDecision(message,registration:registration)) && !decisions.contains { $0.id == message.id && $0.registration == registration && $0.fingerprint == EmailSummary.fingerprint(message) && (message.received < Date.now.addingTimeInterval(-30*86400) || headerDecisionCurrent($0,message:message,model:model)) } }.prefix(20)) }
                 if !unknown.isEmpty {
                     phase = "Assessing incoming headers"
                     let aliases = Dictionary(uniqueKeysWithValues:unknown.enumerated().map { ("mail_\($0.offset)",$0.element) })
@@ -585,7 +590,7 @@ import SwiftData
                     }
                     do { try save() } catch { decisions = previous; throw error }
                 }
-                let newMessages = withSharedAssessmentContext(model) { messages.filter { message in current(message,model:model) == nil && (decisions.contains { $0.id == message.id && $0.registration == registration && $0.fingerprint == EmailSummary.fingerprint(message) && $0.readBody } || mightConfirmOutstanding(message,model:model)) && !rejected.contains { $0.matches(message,registration:registration) } } }
+                let newMessages = withSharedAssessmentContext(model) { messages.filter { message in current(message,model:model) == nil && (MailMonitoringRules.firstCheckDue(message) || hasDecision(message,registration:registration)) && (decisions.contains { $0.id == message.id && $0.registration == registration && $0.fingerprint == EmailSummary.fingerprint(message) && $0.readBody } || mightConfirmOutstanding(message,model:model)) && !rejected.contains { $0.matches(message,registration:registration) } } }
                 // Reserve one slot for bounded body-only change detection even during backlog indexing.
                 let rechecks = withSharedAssessmentContext(model) { sourceAssessments(model,includeStale:true).map(\.0).filter { message in
                     guard permitted(message) else {return false}

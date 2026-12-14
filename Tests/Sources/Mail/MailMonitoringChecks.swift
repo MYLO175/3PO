@@ -40,6 +40,22 @@ import Foundation
         var offline = MailIndexState()
         offline.prepare(accounts:accounts,now:now,calendar:calendar,lastCheck:now.addingTimeInterval(-40*86400))
         assert(offline.monitor("a")!.start == now.addingTimeInterval(-30*86400), "A known offline gap catches up once within cache retention")
+        // An interrupted scan stuck before the 30-day horizon is replaced, not retried forever;
+        // one still inside the horizon keeps its exact range (13 December).
+        var stuck = MailIndexState()
+        stuck.prepare(accounts:accounts,now:now.addingTimeInterval(-60*86400),calendar:calendar)
+        let stuckScan = stuck.monitor("a")!
+        _ = stuck.apply(MailBatch(messages:[],messageIDs:[1,2],nextOffset:1,complete:false,errors:[]),to:stuckScan.id,snapshot:MailSnapshot(messages:[],accounts:accounts,errors:[]),now:now.addingTimeInterval(-60*86400))
+        stuck.failed("a",detail:"Mail: Error: Mailbox dates changed or moved; retry this date window",now:now.addingTimeInterval(-60*86400))
+        stuck.prepare(accounts:accounts,now:now,calendar:calendar,lastCheck:now.addingTimeInterval(-60))
+        let freshScan = stuck.monitor("a")!
+        assert(freshScan.start == now.addingTimeInterval(-48*3600) && freshScan.end == now && freshScan.offset == 0 && freshScan.messageIDs == nil, "A stuck scan past the horizon starts afresh")
+        var recent = MailIndexState()
+        recent.prepare(accounts:accounts,now:now.addingTimeInterval(-86400),calendar:calendar)
+        let keptScan = recent.monitor("a")!
+        _ = recent.apply(MailBatch(messages:[],messageIDs:[1,2],nextOffset:1,complete:false,errors:[]),to:keptScan.id,snapshot:MailSnapshot(messages:[],accounts:accounts,errors:[]),now:now.addingTimeInterval(-86400))
+        recent.prepare(accounts:accounts,now:now,calendar:calendar)
+        assert(recent.monitor("a")!.end == keptScan.end && recent.monitor("a")!.offset == 1, "A scan inside the horizon keeps its exact range and cursor")
         // Partial scans retain unseen cache rows; complete exact ranges reconcile
         // deletions while leaving older rows and the other account untouched.
         func message(_ id:Int,account:String,received:Date) throws -> MailMessage {
