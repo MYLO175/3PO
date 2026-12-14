@@ -54,6 +54,11 @@ import Foundation
         assert(!restored.matches(changed,registration:"registration-a"))
         assert(MailMonitoringRules.incoming([message],since:message.received.addingTimeInterval(1)).isEmpty)
         assert(MailMonitoringRules.incoming([message],since:message.received).count == 1)
+        // Never-checked mail is first AI-checked only within a week of arriving (14 December 2026).
+        assert(MailMonitoringRules.firstCheckDue(message,now:message.received.addingTimeInterval(6*86400)))
+        assert(MailMonitoringRules.firstCheckDue(message,now:message.received.addingTimeInterval(7*86400)))
+        assert(!MailMonitoringRules.firstCheckDue(message,now:message.received.addingTimeInterval(7*86400+1)))
+        assert(!MailMonitoringRules.firstCheckDue(message,now:message.received.addingTimeInterval(30*86400)))
         let selected = try MailMonitoringRules.selections(#"{"readBodyIDs":["mail_1"]}"#,allowed:["mail_1","mail_2"])
         assert(selected == ["mail_1"])
         var unknownRejected = false
