@@ -2,7 +2,7 @@
 
 The MCP adapter exposes 3PO’s personal workspace to external assistants. It uses the official MCP SDK and a private, authenticated connection to the running Mac app. It makes no model requests of its own.
 
-For installable ChatGPT/Codex and Claude packages with thirteen workflow skills, see the [3PO plugins](../Integrations/3POPlugin/README.md). Both reuse this app-backed adapter; the standalone MCP connection remains available.
+For installable ChatGPT/Codex and Claude packages with ten everyday workflow skills, see the [3PO plugins](../Integrations/3POPlugin/README.md). Both reuse this app-backed adapter; the standalone MCP connection remains available.
 
 Tools cover Calendar and Reminders reads/writes, nested Projects and tasks, relationships, original and additional project notes, Review inbox reads and acknowledgements, personal memory, human context notes and editable feature/scoped instructions. Mail and selected WhatsApp chats are read-only: `list_mail` lists the Inbox mail 3PO has collected in a date window (last 30 days, with To/Cc), `search_mail` searches Mail by sender or subject. Generated context pages remain read-only; edit the underlying facts or human notes. `about_3po` supplies the live information map and capabilities, with a static guide resource and assistant prompt for hosts that support them.
 
