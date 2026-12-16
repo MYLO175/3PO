@@ -31,6 +31,14 @@ Settings groups its pages by what lives there, each with a coloured icon and a l
 
 Nothing about how these settings behave changed; only where they live. Settings opens on the page you last used, including pages saved under their earlier names.
 
+## 12–14 November: Review items, background work when something is new, and clear chat requests just run
+
+- **Clear chat requests just run.** Since 13 November a Calendar, Reminders, project, memory, undo or dismissal change asked for in chat needs no word-for-word quote and no second AI intent check: the chat model never sees an authorization field, and 3PO records your own message as the request's basis on its receipt. Exact current IDs, revision checks, verified readback, saved receipts and Undo are unchanged, and the Review conversation reply path keeps its intent check. Chat no longer turns a new request into an Approve card; cards saved earlier can still be approved. When a create needs the source read first, or an edit needs the item's details, 3PO reads it by itself before the change. MCP callers are unchanged.
+- **Review items.** Related emails now update one Review item instead of adding cards. Emails are linked by exact evidence first: the same thread, the same invite, or the same sender and subject once a Re:, Fwd:, Reminder:, Cancelled: or invite prefix is removed (within 72 hours, and only when one subject carried such a prefix). Otherwise the email's own assessment may name one of the open items it was shown; a title alone never links. An updated item moves up and shows **Updated** until seen, lists "N emails", and each email keeps its own View email and Explore. **Split out** separates an email and **Put back** returns it; Dismiss covers the whole item with one Undo, and a new card-worthy linked email reopens it. No extra AI request is made.
+- **Background AI starts when something is new.** Each email and WhatsApp message is compared for suggestions once; changed memory, other mail or Calendar records never make an old message new. Waiting cards are reconsidered beside new messages, or on their own at most once a day after a Calendar, Reminders or Projects change. New mail, WhatsApp or feedback starts a run after a 20-minute grouping window; the configured interval in Settings → Heartbeat stays the full review and the only run that does memory learning. Arrival checks make no AI call.
+- **The brief at set times.** The automatic brief is rewritten at 07:00, 12:00 and 17:00 (one to six times, editable in Settings), not whenever something changes; times missed while the Mac slept collapse into one catch-up. **Run heartbeat** and **Refresh today's brief** still rewrite it on request.
+- **Fewer tokens.** Suggestions and the brief send their input in a fixed order, and one-request background jobs on Claude Code or the Claude API no longer write a prompt cache that nothing reads back; chat and tool loops keep caching. The saving has not yet been measured over several days.
+
 ## 10 November: quieter, livelier and chat beside background work
 
 - **Chat beside background work.** Each AI provider now has a foreground lane for chat and setup and a background lane for the heartbeat, brief and queued work. A message you send no longer waits for a background request already with the provider: both run, the background one finishes and its job carries on afterwards. Stop ends only your reply. Background work between requests still hands over to your message, and Review conversation replies still wait for a running background request.
@@ -576,6 +584,8 @@ Mail collection now runs independently every five minutes while the app is runni
 
 
 ### When a PA tool fails
+
+Since 13 November chat requests no longer pass through intent validation or produce new Approve cards ([12–14 November](#1214-november-review-items-background-work-when-something-is-new-and-clear-chat-requests-just-run)). The description below still applies to the Review conversation reply path and to cards saved before then.
 
 Complete supported Calendar/Reminders and project changes that cannot pass intent validation are prepared as local chat proposals. The outline shows the action, destination, dates/mode and recurrence scope; longer notes remain expandable. **Approve actions** supplies human authority for those exact payloads and executes through the existing writers with zero inference. **Dismiss** leaves them unsaved. The composer draft is preserved. The same controls are available in a Review conversation, and its exact saved job receives the outcome. Direct understood requests still execute normally.
 

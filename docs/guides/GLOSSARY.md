@@ -23,7 +23,7 @@
 | **Revision** | Version marker or snapshot used to detect a change between read, review and save. |
 | **Occurrence / series** | One instance of a repeating native event / its repeating sequence. Write scope must be explicit. |
 | **Receipt** | Persisted identity and status of an operation or completed result. A pending receipt can represent an uncertain outcome. |
-| **Review conversation / Done** | Saved source discussion with editable checkboxes / approval of checked captured actions without AI, preserving an unsent draft. |
+| **Review item page / Approve** | An item's saved page with its summary, reply options and prepared actions / approval of one displayed action from its captured details without AI. |
 | **AI Activity / pill** | Five recent task slots and current action work / live work, unresolved attention or a six-second verified green success. |
 | **Queued feedback / Process now** | Explicit email interpretation at the next heartbeat, one per cycle / immediate priority through the same coordinator. |
 | **Dismiss / Feedback** | Acknowledgement of that displayed concern / an explicit editable preference about attention. Neither implies completion. |

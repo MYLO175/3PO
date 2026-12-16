@@ -25,11 +25,11 @@
 | Calendar and Reminders, a current brief, weather and a Review inbox | Nested projects, notes and local tasks with boards, deadlines and progress | One PA conversation, versioned memories, source evidence and inspectable context |
 
 - **Arrange your workspace.** Saved pages, movable/resizable widgets, focused viewing, independent light/dark palettes and named colour themes.
-- **Ask naturally.** Follow-ups, pasted screenshots, optional Life-area Focus, a dedicated setup interview and explicit queued work.
-- **Review what matters.** Email assessments and supported proposals share a card, with one saved checkbox/conversation sheet, direct Done approval without AI, local drafts, Dismiss and editable feedback preferences.
+- **Ask naturally.** Follow-ups, pasted screenshots and files, a quick-ask pill from any app (⌥⇧Space), optional Life-area Focus, a dedicated setup interview and explicit queued work. A clear change request just runs, with a receipt and Undo.
+- **Review what matters.** Email assessments and supported proposals share a short card, and related emails group into one Review item. Its page offers reply options to copy (nothing is sent), prepared actions with Approve and a hand Edit (no AI), a box to ask for changes, Dismiss with Undo, and the notifications you choose in Settings.
 - **See action outcomes.** Accepted never-started Review jobs run when idle; Activity shows five recent tasks. Verified success appears green for six seconds, with unresolved questions and failures retaining attention.
 - **Keep useful knowledge.** Inspect facts, corrections and evidence; preview which memories a question retrieves; connect memory to your existing projects.
-- **Make supported changes.** Native Calendar/Reminders operations and local project edits check exact identities, current revisions and saved results.
+- **Make supported changes.** Native Calendar/Reminders operations and local project edits check they act on the exact item you meant, then verify and save the result with Undo.
 - **Connect external assistants.** An optional local MCP bridge lets Claude Desktop, Claude Code or ChatGPT read and change your workspace (Calendar, Reminders, Projects, memory, context notes, instructions and the Review inbox; Mail and WhatsApp stay read-only), with installable plugins that add 3PO workflow skills. Permission is asked in the assistant you are talking to. [Connection setup](MCPBridge/README.md) · [plugins](Integrations/3POPlugin/README.md).
 
 Read the [feature guide](docs/guides/FEATURES.md) for controls, examples and the limits of each feature.
