@@ -1,5 +1,10 @@
 # How 3PO works: detailed reference
 
+## 14 December: Mail keeps collecting across a clock change, and old mail isn't first checked
+
+- **Clock changes.** Mail compares dates in local clock time, so a check window that crossed the autumn clock change could return a message from the repeated hour. 3PO treated that as a moved mailbox and retried the same window forever, so the account stopped collecting. Now a message whose date falls just outside the window is left out; a missing date or a changed message identity still stops the check. An interrupted check whose whole window is older than the 30-day horizon is replaced rather than retried.
+- **Old mail after a gap.** An email that 3PO has never judged is given its first AI check (headers, body or a Review card) only within a week of arriving. When collection has been down, older unjudged mail stays searchable but doesn't flood Review. Emails already judged keep their usual rechecks.
+
 ## 13 December: context pages stay current summaries
 
 - **Recent covers a chosen span.** The Recent context page only uses things from the last 1 week, 2 weeks (the default), 30 days or 90 days. Choose it on the Recent page in Settings → Memory → What 3PO knows ("Covers the last"). Older things stay on their own topic and project pages. A change takes effect when the page next updates. Topic and project pages are lasting summaries of their subject and have no time window. Before, Recent kept every source it had ever cited, so it filled the 32-source limit and every later update was rejected.
